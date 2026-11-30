@@ -291,6 +291,17 @@ fn check_flange(input: &BeamSpliceInput, context: &Context, found: &mut Findings
             },
         );
     }
+    if g1_ok {
+        check_g1_clear_of_neighbours(input, context, found);
+    }
+    if pattern == Some(FlangePattern::FourLines) && g2 < context.min_spacing {
+        found.add(
+            Field::G2,
+            Reason::GaugeTooSmall {
+                min: Length::mm(context.min_spacing),
+            },
+        );
+    }
     found.plate(Field::OuterThickness, flange.outer.t, context.grade);
     if found.positive(Field::OuterLength, flange.outer.length)
         && let (Some(pattern), true, Some(c)) = (pattern, n_f_ok, context.clearance)
@@ -332,7 +343,32 @@ fn check_flange(input: &BeamSpliceInput, context: &Context, found: &mut Findings
     inner_t_ok
 }
 
-/// ウェブの継手の欄。b3 の上限は内添板の厚さが正しいときだけ見る
+/// 内側のゲージ線の 2 本の孔が互いに 2.5·d 以上離れ（g1 ≥ 2.5·d）、ウェブとフィレットに掛からない
+/// （g1/2 − dh/2 ≥ tw/2 + r）か。g1 は正の有限値
+fn check_g1_clear_of_neighbours(input: &BeamSpliceInput, context: &Context, found: &mut Findings) {
+    let g1 = input.flange.g1.as_mm();
+    if g1 < context.min_spacing {
+        found.add(
+            Field::G1,
+            Reason::GaugeTooSmall {
+                min: Length::mm(context.min_spacing),
+            },
+        );
+    }
+    let section = input.section.dimensions();
+    let (tw, r) = (section.tw().as_mm(), section.r().as_mm());
+    let dh = input.bolt.size.hole_diameter().as_mm();
+    if g1 / 2.0 - dh / 2.0 < tw / 2.0 + r {
+        found.add(
+            Field::G1,
+            Reason::HoleOverWeb {
+                min: Length::mm(tw + 2.0 * r + dh),
+            },
+        );
+    }
+}
+
+/// ウェブの継手の欄。行が h2 に収まるかと b3 の上限は、内添板の厚さが正しいときだけ見る
 fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found: &mut Findings) {
     let web = &input.web;
     let m_w_ok = web.m_w >= 1;
@@ -343,7 +379,7 @@ fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found
     if !n_w_ok {
         found.add(Field::WebColumns, Reason::NotPositive);
     }
-    if m_w_ok && n_w_ok && web.m_w * web.n_w < 2 {
+    if m_w_ok && n_w_ok && web.m_w == 1 && web.n_w == 1 {
         found.add(Field::WebRows, Reason::TooFewWebBolts);
     }
     let pc_ok = match web.p_c {
@@ -367,13 +403,15 @@ fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found
         }
     };
     found.plate(Field::WebPlateThickness, web.plate.t, context.grade);
-    if found.positive(Field::WebPlateWidth, web.plate.width)
-        && let (true, true, true, Some(emin)) = (m_w_ok, pc_ok, inner_t_ok, context.emin)
-    {
+    let b3_ok = found.positive(Field::WebPlateWidth, web.plate.width);
+    if let (true, true, true, Some(emin)) = (m_w_ok, pc_ok, inner_t_ok, context.emin) {
         let min = row_span(web) + 2.0 * emin;
         let max = inner_clear_height(input);
         let b3 = web.plate.width.as_mm();
-        if b3 < min || b3 > max {
+        if min > max {
+            let (field, reason) = rows_that_fit(web, max - 2.0 * emin, context.min_spacing);
+            found.add(field, reason);
+        } else if b3_ok && (b3 < min || b3 > max) {
             found.add(
                 Field::WebPlateWidth,
                 Reason::WebPlateWidthOutOfRange {
@@ -396,6 +434,36 @@ fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found
             );
         }
     }
+}
+
+/// ボルトの行が収まらないときの欄と理由。`room` は最上行から最下行までに使える h2 − 2·emin [mm]。
+/// 負なら 1 行も置けない。ほかは mW の欄に Pc·(k − 1) ≤ room となる k の最大を言う（行が収まらないのは
+/// mW ≥ 2 で、Pc がある）。ただし k = 1 で nW = 1 だと、それに従えばボルトが 1 本になり行き止まるので、
+/// 今の mW のまま Pc を room/(mW − 1)（0.1 mm に切り捨て）まで詰めれば収まり、それが 2.5·d 以上なら
+/// Pc の欄に言う
+fn rows_that_fit(web: &WebSplice, room: f64, min_spacing: f64) -> (Field, Reason) {
+    let Some(p_c) = web.p_c.map(Length::as_mm).filter(|_| room >= 0.0) else {
+        return (Field::WebRows, Reason::NoRoomForWebRows);
+    };
+    let mut max = (room / p_c).floor() as u32 + 1;
+    while max > 1 && p_c * f64::from(max - 1) > room {
+        max -= 1;
+    }
+    while p_c * f64::from(max) <= room {
+        max += 1;
+    }
+    if max == 1 && web.n_w == 1 {
+        let pitch = (room / f64::from(web.m_w.max(2) - 1) * 10.0).floor() / 10.0;
+        if pitch >= min_spacing {
+            return (
+                Field::RowPitch,
+                Reason::RowPitchTooLarge {
+                    max: Length::mm(pitch),
+                },
+            );
+        }
+    }
+    (Field::WebRows, Reason::TooManyWebRows { max })
 }
 
 /// 存在応力。入れた値が有限の数か

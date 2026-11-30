@@ -153,6 +153,10 @@ pub enum Reason {
     EdgeDistanceBelowMinimum { min: Length },
     /// 千鳥の斜めの孔の間隔が 2.5·d より小さい
     StaggerTooClose { min: Length },
+    /// 孔の中心の間隔 g1、4 列の g2 が 2.5·d より小さい
+    GaugeTooSmall { min: Length },
+    /// フランジの孔がウェブかフィレットに掛かる（g1/2 − dh/2 < tw/2 + r）。`min` は g1 の最小 tw + 2·r + dh
+    HoleOverWeb { min: Length },
     /// 最小の長さより短い
     ShorterThanMinimum { min: Length },
     /// 呼称幅 125 mm 以下の断面に内添板がある
@@ -165,11 +169,17 @@ pub enum Reason {
     InnerPlateTooCloseToBolts { min: Length },
     /// mW·nW < 2
     TooFewWebBolts,
+    /// ボルトの行が h2 に収まらない（Pc·(mW − 1) + 2·emin > h2）。`max` は収まる mW の最大
+    TooManyWebRows { max: u32 },
+    /// h2 < 2·emin で 1 行も収まらない
+    NoRoomForWebRows,
     /// mW ≥ 2 で Pc が無い
     RowPitchRequired,
     /// Pc < 2.5·d
     RowPitchTooSmall { min: Length },
-    /// b3 が Pc·(mW − 1) + 2·emin 以上 h2 以下の外
+    /// 行が h2 に収まらず、nW = 1 で mW を 1 にできない。`max` は今の mW が収まる Pc の最大 (h2 − 2·emin)/(mW − 1)
+    RowPitchTooLarge { max: Length },
+    /// b3 が Pc·(mW − 1) + 2·emin 以上 h2 以下の外。下限が上限以下のときだけ
     WebPlateWidthOutOfRange { min: Length, max: Length },
 }
 
@@ -190,7 +200,14 @@ impl fmt::Display for Reason {
             Self::StaggerTooClose { min } => {
                 write!(f, "千鳥の斜めの孔の間隔が {} mm より小さい", mm(*min))
             }
-            Self::ShorterThanMinimum { min } => write!(f, "{} mm 以上にする", mm(*min)),
+            Self::ShorterThanMinimum { min } | Self::GaugeTooSmall { min } => {
+                write!(f, "{} mm 以上にする", mm(*min))
+            }
+            Self::HoleOverWeb { min } => write!(
+                f,
+                "孔がウェブかフィレットに掛かる。{} mm 以上にする",
+                mm(*min)
+            ),
             Self::InnerPlateNotAllowed => f.write_str("呼称幅 125 mm 以下の断面には付けない"),
             Self::InnerPlateRequired => f.write_str("呼称幅 125 mm を超える断面には付ける"),
             Self::InnerPlateTooWide => f.write_str("内添板がウェブ心を越える"),
@@ -200,8 +217,11 @@ impl fmt::Display for Reason {
                 mm(*min)
             ),
             Self::TooFewWebBolts => f.write_str("ウェブのボルトを 2 本以上にする"),
+            Self::TooManyWebRows { max } => write!(f, "{max} 以下にする"),
+            Self::NoRoomForWebRows => f.write_str("せい方向にボルトが収まらない"),
             Self::RowPitchRequired => f.write_str("せい方向に 2 本以上並べるときは入れる"),
             Self::RowPitchTooSmall { min } => write!(f, "{} mm 以上にする", mm(*min)),
+            Self::RowPitchTooLarge { max } => write!(f, "{} mm 以下にする", mm(*max)),
             Self::WebPlateWidthOutOfRange { min, max } => {
                 write!(f, "{} mm 以上 {} mm 以下にする", mm(*min), mm(*max))
             }

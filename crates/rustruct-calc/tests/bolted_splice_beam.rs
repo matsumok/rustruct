@@ -894,3 +894,205 @@ fn blank_forces_are_accepted() {
     };
     assert!(check(&input).is_ok());
 }
+
+/// 溶接組立 H 形鋼（フィレット r つき）
+fn built_up_with_fillet(h: f64, b: f64, tw: f64, tf: f64, r: f64) -> SectionInput {
+    SectionInput::from(SectionRef::BuiltUp(
+        HSection::new(mm(h), mm(b), mm(tw), mm(tf), mm(r)).unwrap(),
+    ))
+}
+
+/// 手計算 1 の継手を幅 300 の断面にし、内添板 12×130 を付ける。cI = 150 − 130 = 20、
+/// g1 92 で内側のゲージ線から内添板の縁まで 46 − 20 = 26 = emin
+fn wide_300(tw: f64) -> BeamSpliceInput {
+    let mut input = case_1();
+    input.section = built_up(400.0, 300.0, tw, 16.0);
+    input.flange.g1 = mm(92.0);
+    input.flange.inner = Some(InnerPlate {
+        t: mm(12.0),
+        width: mm(130.0),
+    });
+    input
+}
+
+/// 手計算 2 の継手を呼称幅 125 の断面（外添板だけ）にする。M16 で 2.5·d = 40、dh = 18、
+/// b3 164 は 120 + 2·22 = 164 以上、h2 = 250 − 18 = 232 以下
+fn narrow(section: SectionInput, g1: f64) -> BeamSpliceInput {
+    let mut input = case_2();
+    input.section = section;
+    input.flange.g1 = mm(g1);
+    input.flange.inner = None;
+    input.web.plate.width = mm(164.0);
+    input
+}
+
+/// 内添板の無い幅 120 の断面で g1 = 5 は、2 本の孔が重なり（5 < 2.5·20 = 50）、ウェブの中に来る。
+/// へりあき (120 − 5)/2 = 57.5 は足りるので、g1 の欄は孔の間隔で不正
+#[test]
+fn overlapping_holes_are_invalid_on_g1() {
+    let mut input = case_1();
+    input.section = built_up(400.0, 120.0, 9.0, 16.0);
+    input.flange.inner = None;
+    input.flange.g1 = mm(5.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::G1]);
+    assert_eq!(found[0].reason, Reason::GaugeTooSmall { min: mm(50.0) });
+    assert_eq!(found[0].to_string(), "50 mm 以上にする");
+}
+
+/// 4 列で g2 = 3 は隣の孔と重なる（3 < 50）。へりあき (300 − 92 − 6)/2 = 101 は足りる
+#[test]
+fn four_lines_with_overlapping_holes_are_invalid_on_g2() {
+    let mut input = wide_300(9.0);
+    input.flange.m_f = 4;
+    input.flange.g2 = Some(mm(3.0));
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::G2]);
+    assert_eq!(found[0].reason, Reason::GaugeTooSmall { min: mm(50.0) });
+}
+
+/// tw = 100 で g1 = 92 は、孔の内側の縁がウェブ心から 46 − 11 = 35 で、ウェブの面 50 の内に入る。
+/// 孔がウェブとフィレットに掛からない g1 の最小は tw + 2·r + dh = 100 + 0 + 22 = 122
+#[test]
+fn holes_over_the_web_are_invalid_on_g1() {
+    let found = invalid(&wide_300(100.0));
+    assert_eq!(fields(&found), [Field::G1]);
+    assert_eq!(found[0].reason, Reason::HoleOverWeb { min: mm(122.0) });
+    assert_eq!(
+        found[0].to_string(),
+        "孔がウェブかフィレットに掛かる。122 mm 以上にする"
+    );
+}
+
+/// mW = nW = 65536 は積が u32 を越えるが、落ちずに不正な欄を返す。
+/// 行は 60·65535 + 2·26 が h2 = 344 に収まらず、L3 も最小に届かない
+#[test]
+fn huge_web_bolt_counts_do_not_overflow() {
+    let mut input = case_1();
+    input.web.m_w = 65_536;
+    input.web.n_w = 65_536;
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows, Field::WebPlateLength]);
+    assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 5 });
+}
+
+/// mW = 7、Pc 60 は 60·6 + 2·26 = 412 > h2 = 344 で行が収まらない。b3 の欄の範囲（下限 412 > 上限 344）は
+/// 出さず、mW の欄に (344 − 52)/60 = 4.87 → 4 + 1 = 5 以下と言う。mW = 5（60·4 + 52 = 292）は通る
+#[test]
+fn rows_that_do_not_fit_are_invalid_on_web_rows() {
+    let mut input = case_1();
+    input.web.m_w = 7;
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows]);
+    assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 5 });
+    assert_eq!(found[0].to_string(), "5 以下にする");
+
+    input.web.m_w = 5;
+    input.web.plate.width = mm(300.0);
+    assert!(check(&input).is_ok());
+}
+
+/// 行の最小の幅 Pc·(mW − 1) + 2·emin が h2 にちょうど等しければ通る。Pc 73 で 73·4 + 52 = 344 = h2
+#[test]
+fn rows_that_just_fit_pass() {
+    let mut input = case_1();
+    input.web.m_w = 5;
+    input.web.p_c = Some(mm(73.0));
+    input.web.plate.width = mm(344.0);
+    assert!(check(&input).is_ok());
+    input.web.p_c = Some(mm(73.01));
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows]);
+    assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 4 });
+}
+
+/// 手計算 2 の継手を H = 190 にすると h2 = 190 − 18 − 18 = 154、h2 − 2·emin = 154 − 44 = 110 < Pc 120 で
+/// 2 行が収まらない。nW = 1 なので mW を 1 にするとボルトが 1 本になる。今の mW = 2 のまま Pc を
+/// 110 以下にすれば収まるので、Pc の欄に「110 mm 以下にする」と言う。Pc 110・b3 154 は通る
+#[test]
+fn rows_that_fit_only_with_a_smaller_pitch_are_invalid_on_the_pitch() {
+    let mut input = case_2();
+    input.section = built_up(190.0, 150.0, 6.0, 9.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::RowPitch]);
+    assert_eq!(found[0].reason, Reason::RowPitchTooLarge { max: mm(110.0) });
+    assert_eq!(found[0].to_string(), "110 mm 以下にする");
+
+    input.web.p_c = Some(mm(110.0));
+    input.web.plate.width = mm(154.0);
+    assert!(check(&input).is_ok());
+}
+
+/// nW = 2 なら mW = 1 で 2 本が残るので、同じ断面でも mW の欄に「1 以下にする」と言う
+#[test]
+fn rows_that_do_not_fit_with_two_columns_are_invalid_on_web_rows() {
+    let mut input = case_2();
+    input.section = built_up(190.0, 150.0, 6.0, 9.0);
+    input.web.n_w = 2;
+    input.web.plate.length = mm(1000.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows]);
+    assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 1 });
+}
+
+/// H = 110 では h2 = 110 − 36 = 74、h2 − 2·emin = 30 < 2.5·d = 40 で、2 行はどの Pc でも収まらない。
+/// Pc の欄には言えず、mW の欄の「1 以下にする」のまま（nW = 1 なら次に 2 本以上の理由が出る）
+#[test]
+fn rows_that_fit_with_no_pitch_stay_on_web_rows() {
+    let mut input = case_2();
+    input.section = built_up(110.0, 150.0, 6.0, 9.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows]);
+    assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 1 });
+}
+
+/// h2 が 2·emin より狭く 1 行も置けない。内添板の無い H-60×125×6×9 は h2 = 60 − 18 = 42 < 2·22 = 44 で、
+/// ウェブ 1×2 でも不正。b3 の欄の範囲（下限 44 > 上限 42）は出さない
+#[test]
+fn no_room_for_any_web_row_is_invalid_on_web_rows() {
+    let mut input = narrow(built_up(60.0, 125.0, 6.0, 9.0), 75.0);
+    input.web.m_w = 1;
+    input.web.n_w = 2;
+    input.web.p_c = None;
+    input.web.plate.width = mm(40.0);
+    input.web.plate.length = mm(2.0 * (40.0 + 60.0 + 40.0) + 10.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows]);
+    assert_eq!(found[0].reason, Reason::NoRoomForWebRows);
+}
+
+/// 孔の中心の間隔の境。g1 = 2.5·d = 40（M16）ちょうどは通り、39.99 は不正
+#[test]
+fn g1_spacing_boundary() {
+    let mut input = narrow(built_up(250.0, 125.0, 6.0, 9.0), 40.0);
+    assert!(check(&input).is_ok());
+    input.flange.g1 = mm(39.99);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::G1]);
+    assert_eq!(found[0].reason, Reason::GaugeTooSmall { min: mm(40.0) });
+}
+
+/// 4 列の g2 の境。g2 = 2.5·d = 50（M20）ちょうどは通り、49.99 は不正。へりあき (300 − 92 − 100)/2 = 54
+#[test]
+fn four_line_g2_spacing_boundary() {
+    let mut input = wide_300(9.0);
+    input.flange.m_f = 4;
+    input.flange.g2 = Some(mm(50.0));
+    assert!(check(&input).is_ok());
+    input.flange.g2 = Some(mm(49.99));
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::G2]);
+    assert_eq!(found[0].reason, Reason::GaugeTooSmall { min: mm(50.0) });
+}
+
+/// 孔がウェブとフィレットに掛からない境。tw 6、r 10、M16（dh 18）で g1 = 44 は
+/// g1/2 − dh/2 = 22 − 9 = 13 = tw/2 + r ちょうどで通り、43.99 は不正（2.5·d = 40 は満たす）
+#[test]
+fn hole_clear_of_web_and_fillet_boundary() {
+    let mut input = narrow(built_up_with_fillet(250.0, 125.0, 6.0, 9.0, 10.0), 44.0);
+    assert!(check(&input).is_ok());
+    input.flange.g1 = mm(43.99);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::G1]);
+    assert_eq!(found[0].reason, Reason::HoleOverWeb { min: mm(44.0) });
+}
