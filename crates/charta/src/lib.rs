@@ -19,10 +19,16 @@
 //!    [`Scene::place`] で絵と一緒にずれる。[`Scene::locate`]`(p)` が、シーンの座標の点の当たった範囲の番号と
 //!    データの点（[`Plot::to_data`]）を返す。当たる物は描く範囲だけ
 //!
+//! 製図の部品（ADR charta-0002。継手の姿図から）:
+//!
+//! 8. 破線: [`Stroke::dashed`]。線の属性で、SVG の `stroke-dasharray` になる
+//! 9. [`Dimension::items`]: 2 点と離れと文字から、寸法補助線・寸法線・端末・数値の文字の [`Item`] の並び
+//!
 //! 色と書体の値は charta に無い。呼び手が役割名と値の表 [`Theme`] を作って渡す。
 
 pub mod color;
 pub mod contour;
+pub mod dimension;
 pub mod distribution;
 pub mod grid;
 mod label;
@@ -35,6 +41,7 @@ pub mod svg;
 pub mod theme;
 
 pub use contour::{Band, Isoline, contour};
+pub use dimension::{Dimension, DimensionStyle};
 pub use distribution::distribution;
 pub use grid::{Grid, GridError};
 pub use label::HALO_WIDTH;

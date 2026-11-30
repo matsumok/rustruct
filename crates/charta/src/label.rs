@@ -133,7 +133,7 @@ pub(crate) fn cross(a: Pt, b: Pt, p: Pt, q: Pt) -> Option<(f64, Pt, f64)> {
 }
 
 /// 角度を [−90°, 90°) に収める（文字が逆さにならない。縦の線では下から上へ読む）。
-fn upright(angle: f64) -> f64 {
+pub(crate) fn upright(angle: f64) -> f64 {
     let mut a = angle;
     while a >= 90.0 {
         a -= 180.0;
