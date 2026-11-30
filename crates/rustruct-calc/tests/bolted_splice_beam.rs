@@ -440,7 +440,7 @@ fn web_rows_are_symmetric_about_the_web_centre() {
     assert_relative(step_value(&s.stages(), "ΔIW"), 3_231_558.0, REL, "ΔIW");
 }
 
-/// 計算書の段の名と順
+/// 計算書の段の名と順。存在応力が空欄なので存在応力の検定の段は無い
 #[test]
 fn stages_are_named_in_order() {
     let names: Vec<String> = solve(&case_1())
@@ -460,6 +460,9 @@ fn stages_are_named_in_order() {
             "ウェブの継手",
             "継手の許容耐力",
             "伝達の比",
+            "最大曲げ耐力",
+            "最大せん断耐力と Lq",
+            "横補剛",
         ]
     );
 }
@@ -498,7 +501,8 @@ fn solution_values_are_the_stage_values() {
             assert_eq!(step_value(&stages, symbol), value, "{symbol}");
         }
         let checks: Vec<bool> = stages
-            .last()
+            .iter()
+            .find(|stage| stage.name == "伝達の比")
             .unwrap()
             .rows
             .iter()
@@ -1095,4 +1099,482 @@ fn hole_clear_of_web_and_fillet_boundary() {
     let found = invalid(&input);
     assert_eq!(fields(&found), [Field::G1]);
     assert_eq!(found[0].reason, Reason::HoleOverWeb { min: mm(44.0) });
+}
+
+/// 存在応力を入れた手計算 1 の継手。短期 M 200 kN·m、長期 Q 100 kN
+fn case_1_with_forces() -> BeamSpliceInput {
+    let mut input = case_1();
+    input.forces.short.m = Some(Moment::knm(200.0));
+    input.forces.long.q = Some(Force::kn(100.0));
+    input
+}
+
+/// 手計算 1 の最大耐力・Lq・横補剛。nF = 3 = nW + 2 なのでウェブの孔は控除しない。
+/// Abe = 0.75·π·20²/4 = 235.619、σu = 400、bσu = 1000、γ = 2（内添板あり）。
+/// Zpe = 1,533,504 − 2·22·16·384 = 1,263,168、M1 = Zpe·400 = 505,267,200。
+/// A1 = 2·3·2·0.75·235.619·1000 = 2,120,575.04、A2 = 3·2·40·16·400 = 1,536,000、A3 = 3264·400 = 1,305,600、
+/// FP = A3。ウェブ 4 行 y = −90・−30・30・90、中央より上の行 2 つで bHw = 2·(30 + 90)/2 = 120。
+/// B1 = 2·1·4·0.75·235.619·1000 = 1,413,716.69、B2 = 1·4·40·9·400 = 576,000、
+/// PL_Zpe = 2·9·260²/4 − 2·9·22·(90 + 30 + 30 + 90) = 304,200 − 95,040 = 209,160、B3 = 209,160·400/60 = 1,394,400、
+/// WP = B2。M2 = 1,305,600·384 + 576,000·60 = 535,910,400、Mu = M1 → 505 kN·m。
+/// Mp = 1,533,504·235 = 360,373,440 → 360 kN·m、αJ = 1.4020656 → 1.40 ≥ 1.2 → 表示 1.4。
+/// C1 = 3096·400/√3 = 714,990.57、C2 = 2520·400/√3 = 581,969.07、C3 = 2·1·4·0.75·235.619·1000 = 1,413,716.69、
+/// Qu = C2、Lq = 2·1.3·360,373,440/581,969.07 = 1610.0013 mm → 1.62 m（切り上げの境のすぐ上）。
+/// iy = 46.8924、L1 = 170·46.8924 = 7971.71 → 7.97 m、L2 = min(250·3200/400 = 2000, 65·46.8924 = 3048.0) → 2.00 m
+#[test]
+fn case_1_ultimate_strength() {
+    let s = solve(&case_1());
+    let u = &s.ultimate;
+    let stages = s.stages();
+
+    assert_eq!(step_value(&stages, "σu"), 400.0);
+    assert_eq!(step_value(&stages, "bσu"), 1000.0);
+    assert_relative(step_value(&stages, "Abe"), 235.619_449_019_2, REL, "Abe");
+
+    assert_relative(u.zpe.as_mm3(), 1_263_168.0, REL, "Zpe");
+    assert_relative(u.base.as_nmm(), 505_267_200.0, REL, "M1");
+    assert_relative(u.flange_bolts.as_n(), 2_120_575.041_173, REL, "A1");
+    assert_relative(u.flange_end.as_n(), 1_536_000.0, REL, "A2");
+    assert_relative(u.flange_plates.as_n(), 1_305_600.0, REL, "A3");
+    assert_relative(u.flange.as_n(), 1_305_600.0, REL, "FP");
+    let web = u.web.expect("mW = 4 はウェブの項を持つ");
+    assert_relative(web.lever_arm.as_mm(), 120.0, REL, "bHw");
+    assert_relative(web.bolts.as_n(), 1_413_716.694_115, REL, "B1");
+    assert_relative(web.end.as_n(), 576_000.0, REL, "B2");
+    assert_relative(web.plate_plastic_modulus.as_mm3(), 209_160.0, REL, "PL_Zpe");
+    assert_relative(web.plates.as_n(), 1_394_400.0, REL, "B3");
+    assert_relative(web.capacity.as_n(), 576_000.0, REL, "WP");
+    assert_relative(u.joint.as_nmm(), 535_910_400.0, REL, "M2");
+    assert_relative(u.mu.as_nmm(), 505_267_200.0, REL, "Mu");
+    assert_relative(u.mp.as_nmm(), 360_373_440.0, REL, "Mp");
+    assert_relative(u.alpha_j, 1.402_065_590_627, REL, "αJ");
+
+    let q = &s.ultimate_shear;
+    assert_relative(q.web_plates.as_n(), 714_990.573_364, REL, "C1");
+    assert_relative(q.base.as_n(), 581_969.071_343, REL, "C2");
+    assert_relative(q.bolts.as_n(), 1_413_716.694_115, REL, "C3");
+    assert_relative(q.qu.as_n(), 581_969.071_343, REL, "Qu");
+    assert_relative(q.lq.as_mm(), 1_610.001_270_063, REL, "Lq");
+
+    assert_relative(s.bracing.l1.as_mm(), 7_971.707_989_348, REL, "L1");
+    assert_relative(s.bracing.l2.as_mm(), 2000.0, REL, "L2");
+
+    assert_eq!(s.shown.mu.as_knm(), 505.0);
+    assert_eq!(s.shown.mp.as_knm(), 360.0);
+    assert_eq!(s.shown.alpha_j, 1.4);
+    assert!(s.shown.alpha_j_holds);
+    assert!(!s.shown.base_below_alpha);
+    assert_eq!(s.shown.lq.as_m(), 1.62);
+    assert_eq!(s.shown.l1.as_m(), 7.97);
+    assert_eq!(s.shown.l2.as_m(), 2.0);
+}
+
+/// 手計算 2 の最大耐力・Lq・横補剛。nF = 2 < nW + 2 = 3 なのでウェブの孔を控除する（y = ±60、偶数の行）。
+/// Abe = 0.75·π·16²/4 = 150.796、σu = 490、bσu = 800、γ = 2。
+/// Zpe = 512,136 − 2·18·9·291 − (60 + 60)·18·6 = 512,136 − 94,284 − 12,960 = 404,892、M1 = 198,397,080。
+/// A1 = 2·2·2·0.75·150.796·800 = 723,822.95、A2 = 2·2·40·9·490 = 705,600、A3 = 1782·490 = 873,180、FP = A2。
+/// bHw = 2·60/1 = 120、B1 = 2·1·2·0.75·150.796·800 = 361,911.47、B2 = 1·2·40·6·490 = 235,200、
+/// PL_Zpe = 2·6·200²/4 − 2·6·18·120 = 94,080、B3 = 94,080·490/60 = 768,320、WP = B2。
+/// M2 = 705,600·291 + 235,200·60 = 219,441,600、Mu = M1 → 198 kN·m、Mp = 512,136·325 = 166,444,200 → 166 kN·m、
+/// αJ = 1.1919735 → 1.19 ≥ 1.1 → 表示 1.1。
+/// C1 = 2·6·(200 − 36)·490/√3 = 556,750.41、C2 = 1476·490/√3 = 417,562.81、C3 = 361,911.47（ボルトで決まる）、
+/// Lq = 2·1.2·166,444,200/361,911.47 = 1103.767 mm → 1.11 m。
+/// iy = √(5,067,576/4392) = 33.9679、L1 = 130·33.9679 = 4415.83 → 4.41 m、
+/// L2 = min(200·1350/300 = 900, 50·33.9679 = 1698.4) → 0.90 m
+#[test]
+fn case_2_ultimate_strength() {
+    let s = solve(&case_2());
+    let u = &s.ultimate;
+
+    assert_relative(u.zpe.as_mm3(), 404_892.0, REL, "Zpe");
+    assert_relative(u.base.as_nmm(), 198_397_080.0, REL, "M1");
+    assert_relative(u.flange_bolts.as_n(), 723_822.947_387, REL, "A1");
+    assert_relative(u.flange_end.as_n(), 705_600.0, REL, "A2");
+    assert_relative(u.flange_plates.as_n(), 873_180.0, REL, "A3");
+    assert_relative(u.flange.as_n(), 705_600.0, REL, "FP");
+    let web = u.web.expect("mW = 2 はウェブの項を持つ");
+    assert_relative(web.lever_arm.as_mm(), 120.0, REL, "bHw");
+    assert_relative(web.bolts.as_n(), 361_911.473_694, REL, "B1");
+    assert_relative(web.end.as_n(), 235_200.0, REL, "B2");
+    assert_relative(web.plates.as_n(), 768_320.0, REL, "B3");
+    assert_relative(u.joint.as_nmm(), 219_441_600.0, REL, "M2");
+    assert_relative(u.mu.as_nmm(), 198_397_080.0, REL, "Mu");
+    assert_relative(u.mp.as_nmm(), 166_444_200.0, REL, "Mp");
+    assert_relative(u.alpha_j, 1.191_973_526_263, REL, "αJ");
+
+    let q = &s.ultimate_shear;
+    assert_relative(q.web_plates.as_n(), 556_750.411_585, REL, "C1");
+    assert_relative(q.base.as_n(), 417_562.808_689, REL, "C2");
+    assert_relative(q.bolts.as_n(), 361_911.473_694, REL, "C3");
+    assert_relative(q.qu.as_n(), 361_911.473_694, REL, "Qu");
+    assert_relative(q.lq.as_mm(), 1_103.767_382_457, REL, "Lq");
+
+    assert_relative(s.bracing.l1.as_mm(), 4_415.829_758_835, REL, "L1");
+    assert_relative(s.bracing.l2.as_mm(), 900.0, REL, "L2");
+
+    assert_eq!(s.shown.mu.as_knm(), 198.0);
+    assert_eq!(s.shown.mp.as_knm(), 166.0);
+    assert_eq!(s.shown.alpha_j, 1.1);
+    assert!(s.shown.alpha_j_holds);
+    assert!(!s.shown.base_below_alpha);
+    assert_eq!(s.shown.lq.as_m(), 1.11);
+    assert_eq!(s.shown.l1.as_m(), 4.41);
+    assert_eq!(s.shown.l2.as_m(), 0.9);
+}
+
+/// 存在応力の検定比は、表示した（丸めた）継手の許容耐力で割る。手計算 1 の継手で短期 M 200 kN·m は
+/// 200/260 = 0.7692 → 0.77、長期 Q 100 kN は 100/227 = 0.4405 → 0.45（小数 2 桁に切り上げ）。空欄の量は出さない
+#[test]
+fn case_1_demand_ratios() {
+    let s = solve(&case_1_with_forces());
+    let demand = s.demand.expect("入れた量があるので検定する");
+    assert_relative(
+        demand.short_term.moment.unwrap(),
+        200.0 / 260.0,
+        REL,
+        "短期 M",
+    );
+    assert_relative(
+        demand.long_term.shear.unwrap(),
+        100.0 / 227.0,
+        REL,
+        "長期 Q",
+    );
+    assert_eq!(demand.short_term.shear, None);
+    assert_eq!(demand.long_term.moment, None);
+
+    let shown = s.shown.demand.unwrap();
+    assert_eq!(shown.short_term.moment, Some(0.77));
+    assert_eq!(shown.long_term.shear, Some(0.45));
+    assert_eq!(shown.short_term.shear, None);
+    assert_eq!(shown.long_term.moment, None);
+    assert_eq!(s.shown.demand_ok, Some(true));
+}
+
+/// 存在応力の符号を反転しても検定比は同じ（絶対値で検定する）。検定比 1.00 を超えると否。
+/// 短期 M 261 kN·m は 261/260 = 1.0038 → 1.01 > 1.00
+#[test]
+fn demand_ratios_ignore_the_sign() {
+    let mut input = case_1_with_forces();
+    input.forces.long.m = Some(Moment::knm(150.0));
+    input.forces.short.q = Some(Force::kn(300.0));
+    let positive = solve(&input);
+    input.forces.short.m = Some(Moment::knm(-200.0));
+    input.forces.long.q = Some(Force::kn(-100.0));
+    input.forces.long.m = Some(Moment::knm(-150.0));
+    input.forces.short.q = Some(Force::kn(-300.0));
+    let negative = solve(&input);
+    assert_eq!(positive.demand, negative.demand);
+    assert_eq!(positive.shown.demand, negative.shown.demand);
+
+    input.forces.short.m = Some(Moment::knm(-261.0));
+    let over = solve(&input);
+    assert_eq!(over.shown.demand.unwrap().short_term.moment, Some(1.01));
+    assert_eq!(over.shown.demand_ok, Some(false));
+}
+
+/// 存在応力が全部空欄なら検定しない（検定比も存在応力の検定の段も無い）。梁継手は N を検定に使わない
+#[test]
+fn blank_forces_are_not_checked() {
+    let mut input = case_1();
+    input.forces.short.n = Some(Force::kn(500.0));
+    let s = solve(&input);
+    assert_eq!(s.demand, None);
+    assert_eq!(s.shown.demand, None);
+    assert_eq!(s.shown.demand_ok, None);
+    assert!(
+        s.stages()
+            .iter()
+            .all(|stage| stage.name != "存在応力の検定")
+    );
+}
+
+/// 最大曲げ耐力は nF を増やして下がらない（控除の条件が変わらない範囲）。
+/// 手計算 1（nW = 1）の nF = 3〜6 はどれも nF ≥ nW + 2 で控除しない。
+/// 呼称幅 125 の継手（外添板だけで γ = 1、F8T M16、ウェブ 2×2）の nF = 2・3 はどちらも nF < nW + 2 = 4 で控除する。
+/// nF = 2 は A1 = 1·2·2·0.75·150.796·800 = 361,911 で決まり、nF = 3 は A1 = 542,867 が A3 = 801·490 = 392,490 を
+/// 越えて A3 で決まるので、Mu が増える
+#[test]
+fn more_flange_columns_do_not_lower_mu() {
+    let mut previous = None;
+    for n_f in 3..=6 {
+        let mut input = case_1();
+        input.flange.n_f = n_f;
+        input.flange.outer.length = mm(2.0 * (40.0 + 60.0 * f64::from(n_f - 1) + 40.0) + 10.0);
+        let s = solve(&input);
+        assert!(!s.effective.web_holes_deducted);
+        let mu = s.ultimate.mu.as_nmm();
+        if let Some(before) = previous {
+            assert!(
+                mu >= before,
+                "nF = {n_f} で Mu が {before} から {mu} に下がる"
+            );
+        }
+        previous = Some(mu);
+    }
+
+    let mut narrow = case_2();
+    narrow.section = built_up(250.0, 125.0, 6.0, 9.0);
+    narrow.flange.g1 = mm(75.0);
+    narrow.flange.inner = None;
+    narrow.web.n_w = 2;
+    narrow.web.plate.width = mm(164.0);
+    narrow.web.plate.length = mm(2.0 * (40.0 + 60.0 + 40.0) + 10.0);
+    let two = solve(&narrow);
+    narrow.flange.n_f = 3;
+    narrow.flange.outer.length = mm(2.0 * (40.0 + 120.0 + 40.0) + 10.0);
+    let three = solve(&narrow);
+    assert!(two.effective.web_holes_deducted && three.effective.web_holes_deducted);
+    assert!(three.ultimate.mu > two.ultimate.mu);
+}
+
+/// フランジ添板を厚くすると A3 が増える。ウェブ添板を厚くすると B3 と C1 が増える（手計算 1 の 12 → 16、9 → 12）
+#[test]
+fn thicker_plates_raise_their_ultimate_strength() {
+    let base = solve(&case_1());
+    let mut input = case_1();
+    input.flange.outer.t = mm(16.0);
+    input.flange.inner = Some(InnerPlate {
+        t: mm(16.0),
+        width: mm(80.0),
+    });
+    let thick_flange = solve(&input);
+    assert!(thick_flange.ultimate.flange_plates > base.ultimate.flange_plates);
+
+    let mut input = case_1();
+    input.web.plate.t = mm(12.0);
+    let thick_web = solve(&input);
+    assert!(thick_web.ultimate.web.unwrap().plates > base.ultimate.web.unwrap().plates);
+    assert!(thick_web.ultimate_shear.web_plates > base.ultimate_shear.web_plates);
+}
+
+/// Zpe のウェブの孔の控除は nF < nW + 2 のときだけ。手計算 1（nW = 1）で nF = 2 = nW + 1 は控除し、
+/// nF = 3 = nW + 2 は控除しない。4 行（偶数）なので控除は Σ|y|·dh·tw = (90 + 30 + 30 + 90)·22·9 = 47,520
+#[test]
+fn zpe_deducts_web_holes_only_below_nw_plus_two() {
+    let without = solve(&case_1());
+    let mut input = case_1();
+    input.flange.n_f = 2;
+    input.flange.outer.length = mm(2.0 * (40.0 + 60.0 + 40.0) + 10.0);
+    let with = solve(&input);
+    assert_relative(without.ultimate.zpe.as_mm3(), 1_263_168.0, REL, "控除なし");
+    assert_relative(
+        with.ultimate.zpe.as_mm3(),
+        1_263_168.0 - 47_520.0,
+        REL,
+        "控除あり",
+    );
+}
+
+/// 奇数の行のウェブの孔の控除は、中央の行の孔の tw·dh²/4 を足す。手計算 1 を nF = 2（控除あり）、ウェブ 3×1・Pc 90
+/// にすると Σ|y| = 2·90 = 180 で、控除は 180·22·9 + 9·22²/4 = 35,640 + 1089 = 36,729。
+/// ウェブ添板 PL_Zpe = 2·9·260²/4 − 2·9·22·180 − 2·9·22²/4 = 304,200 − 71,280 − 2178 = 230,742、
+/// bHw = 2·90/1 = 180（中央より上の行は 1 つ）
+#[test]
+fn odd_web_rows_deduct_the_middle_hole() {
+    let mut input = case_1();
+    input.flange.n_f = 2;
+    input.flange.outer.length = mm(2.0 * (40.0 + 60.0 + 40.0) + 10.0);
+    input.web.m_w = 3;
+    input.web.p_c = Some(mm(90.0));
+    let s = solve(&input);
+    assert_relative(s.ultimate.zpe.as_mm3(), 1_263_168.0 - 36_729.0, REL, "Zpe");
+    let web = s.ultimate.web.unwrap();
+    assert_relative(web.plate_plastic_modulus.as_mm3(), 230_742.0, REL, "PL_Zpe");
+    assert_relative(web.lever_arm.as_mm(), 180.0, REL, "bHw");
+}
+
+/// αJ は小数 2 桁に四捨五入して α と比べる。手計算 1 の外添板 t1 を細かく決めて、Mu = M2 が 1.195·Mp になる継手を作る。
+/// t1 で PL_AeF = 200·t1 + 2·80·12 − 2·22·(t1 + 12) = 156·t1 + 1392、FP = A3 = PL_AeF·400（A2 = 1,536,000 より小さい）、
+/// WP = B2 = 576,000 なので M2 = 156·t1·400·384 + 1392·400·384 + 576,000·60。Mp = 360,373,440 は t1 に依らない
+/// （最大の板厚は tF = 16 のまま）。αJ = 1.195 は 1.20 として α = 1.2 を満たし、表示 1.2。αJ = 1.1949 は 1.19 で満たさず、
+/// 2 桁のまま 1.19
+#[test]
+fn alpha_j_is_rounded_to_two_places_before_the_check() {
+    let mp = 360_373_440.0;
+    let at = |alpha_j: f64| {
+        let t1 = ((alpha_j * mp - 576_000.0 * 60.0) / (400.0 * 384.0) - 1392.0) / 156.0;
+        let mut input = case_1();
+        input.flange.outer.t = mm(t1);
+        solve(&input)
+    };
+
+    let s = at(1.195);
+    assert_relative(s.ultimate.alpha_j, 1.195, REL, "αJ");
+    assert_relative(
+        s.ultimate.mu.as_nmm(),
+        s.ultimate.joint.as_nmm(),
+        REL,
+        "Mu = M2",
+    );
+    assert!(s.shown.alpha_j_holds);
+    assert_eq!(s.shown.alpha_j, 1.2);
+
+    let s = at(1.1949);
+    assert!(!s.shown.alpha_j_holds);
+    assert_eq!(s.shown.alpha_j, 1.19);
+}
+
+/// M1/Mp を小数 2 桁に四捨五入した値が α 未満なら、母材の有効断面で決まり継手では満たせないと計算書に書く。
+/// 手計算 2 の呼び径を M22（dh 24）にすると、Zpe = 512,136 − 2·24·9·291 − 120·24·6 = 369,144、
+/// M1/Mp = 369,144·490/(512,136·325) = 1.0867 → 1.09 < 1.1
+#[test]
+fn base_below_alpha_is_noted() {
+    let note = "母材の有効断面で決まり、継手では満たせない";
+    let has_note = |s: &BeamSpliceSolution| {
+        s.stages()
+            .iter()
+            .flat_map(|stage| &stage.rows)
+            .any(|row| matches!(row, Row::Note(text) if text == note))
+    };
+    let mut input = case_2();
+    input.bolt.size = BoltSize::M22;
+    let s = solve(&input);
+    assert_relative(s.ultimate.zpe.as_mm3(), 369_144.0, REL, "Zpe");
+    assert!(s.shown.base_below_alpha);
+    assert!(!s.shown.alpha_j_holds);
+    assert!(has_note(&s));
+
+    assert!(!has_note(&solve(&case_1())));
+    assert!(!has_note(&solve(&case_2())));
+}
+
+/// L2 = min(k·Af/H, λ2·iy) は 2 つが入れ替わる所でも連続。手計算 1 をウェブ 2×1・Pc 60・b3 120 にして、
+/// H を 230〜270 mm で 0.02 mm 刻みに動かす（250·3200/H と 65·iy は H ≒ 245 で入れ替わる）。
+/// 250·3200/H の H に対する傾きは高々 800,000/230² = 15.2、65·iy の傾きはそれより小さいので、
+/// 0.02 mm ごとの L2 の変化は高々 15.2·0.02 = 0.304 mm
+#[test]
+fn l2_is_continuous_where_its_terms_swap() {
+    let mut input = case_1();
+    input.web.m_w = 2;
+    input.web.plate.width = mm(120.0);
+    let mut previous: Option<(f64, bool)> = None;
+    let mut switched = false;
+    for i in 0..=2000 {
+        let h = 230.0 + f64::from(i) * 0.02;
+        input.section = built_up(h, 200.0, 9.0, 16.0);
+        let s = solve(&input);
+        let by_af = 250.0 * s.full.af.as_mm2() / h;
+        let by_iy = 65.0 * s.full.iy.as_mm();
+        let l2 = s.bracing.l2.as_mm();
+        assert_relative(l2, by_af.min(by_iy), REL, "L2 は 2 つの最小");
+        let governed_by_af = by_af <= by_iy;
+        if let Some((before, was_by_af)) = previous {
+            assert!(
+                (l2 - before).abs() <= 0.304,
+                "H = {h} で L2 が {before} から {l2} に飛ぶ"
+            );
+            switched |= was_by_af != governed_by_af;
+        }
+        previous = Some((l2, governed_by_af));
+    }
+    assert!(switched, "範囲の中で決まる項が入れ替わる");
+}
+
+/// mW = 1 の継手は WP の項が 0（M2 = FP·(H − tF)）で、最大耐力・Lq は Pc に依らない
+#[test]
+fn single_web_row_has_no_web_term() {
+    let mut input = case_1();
+    input.web.m_w = 1;
+    input.web.n_w = 2;
+    input.web.p_c = None;
+    input.web.plate.width = mm(100.0);
+    input.web.plate.length = mm(2.0 * (40.0 + 60.0 + 40.0) + 10.0);
+    let without = solve(&input);
+    assert_eq!(without.ultimate.web, None);
+    assert_relative(
+        without.ultimate.joint.as_nmm(),
+        without.ultimate.flange.as_n() * 384.0,
+        REL,
+        "M2 = FP·(H − tF)",
+    );
+    input.web.p_c = Some(mm(90.0));
+    let with = solve(&input);
+    assert_eq!(without.ultimate, with.ultimate);
+    assert_eq!(without.ultimate_shear, with.ultimate_shear);
+}
+
+/// 段 10〜13 は #171 の段の後に続く
+#[test]
+fn ultimate_stages_follow_in_order() {
+    let names: Vec<String> = solve(&case_1_with_forces())
+        .stages()
+        .into_iter()
+        .map(|stage| stage.name)
+        .collect();
+    assert_eq!(
+        names[9..],
+        [
+            "最大曲げ耐力",
+            "最大せん断耐力と Lq",
+            "横補剛",
+            "存在応力の検定",
+        ]
+    );
+    assert_eq!(names.len(), 13);
+}
+
+/// 最大耐力・Lq・横補剛・検定比の解の値は計算書の行の値と同じ。判定の行の可否は表示値の判定と同じ
+#[test]
+fn ultimate_values_are_the_stage_values() {
+    for input in [case_1_with_forces(), case_2()] {
+        let s = solve(&input);
+        let stages = s.stages();
+        let u = &s.ultimate;
+        let web = u.web.unwrap();
+        let q = &s.ultimate_shear;
+        let pairs = [
+            ("Zpe", u.zpe.as_mm3()),
+            ("M1", u.base.as_nmm()),
+            ("A1", u.flange_bolts.as_n()),
+            ("A2", u.flange_end.as_n()),
+            ("A3", u.flange_plates.as_n()),
+            ("FP", u.flange.as_n()),
+            ("bHw", web.lever_arm.as_mm()),
+            ("B1", web.bolts.as_n()),
+            ("B2", web.end.as_n()),
+            ("PLZpe", web.plate_plastic_modulus.as_mm3()),
+            ("B3", web.plates.as_n()),
+            ("WP", web.capacity.as_n()),
+            ("M2", u.joint.as_nmm()),
+            ("Mu", u.mu.as_nmm()),
+            ("Mp", u.mp.as_nmm()),
+            ("αJ", u.alpha_j),
+            ("C1", q.web_plates.as_n()),
+            ("C2", q.base.as_n()),
+            ("C3", q.bolts.as_n()),
+            ("Qu", q.qu.as_n()),
+            ("Lq", q.lq.as_mm()),
+            ("L1", s.bracing.l1.as_mm()),
+            ("L2", s.bracing.l2.as_mm()),
+        ];
+        for (symbol, value) in pairs {
+            assert_eq!(step_value(&stages, symbol), value, "{symbol}");
+        }
+        let checks_of = |name: &str| -> Vec<bool> {
+            stages
+                .iter()
+                .find(|stage| stage.name == name)
+                .map(|stage| {
+                    stage
+                        .rows
+                        .iter()
+                        .filter_map(|row| match row {
+                            Row::Check(check) => Some(check.ok()),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(checks_of("最大曲げ耐力"), [s.shown.alpha_j_holds]);
+        let demand_checks = checks_of("存在応力の検定");
+        match s.shown.demand_ok {
+            Some(ok) => {
+                assert_eq!(demand_checks.len(), 2);
+                assert_eq!(demand_checks.iter().all(|&c| c), ok);
+            }
+            None => assert!(demand_checks.is_empty()),
+        }
+    }
 }

@@ -119,7 +119,7 @@ bolt_sizes! {
 /// 孔径が軸径より 3 mm 大きくなる軸径の下限
 const WIDE_HOLE_FROM: Length = Length::mm(27.0);
 /// ねじ部の有効断面積の軸断面積に対する比
-const THREAD_AREA_RATIO: f64 = 0.75;
+pub const THREAD_AREA_RATIO: f64 = 0.75;
 
 impl BoltSize {
     /// 記号（"M20" など）から呼び径を引く。大文字と小文字は区別する
