@@ -1,9 +1,11 @@
-//! 高力ボルト継手の Model（継手リスト）と保存形式。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、
-//! Model の範囲は ADR bolted-splice-0001、保存形式は ADR site-0003。
+//! 高力ボルト継手の Model（継手リスト）と保存形式、標準の継手の表の型と引き方。
+//! 言葉は `docs/tools/bolted-splice/GLOSSARY.md`、Model の範囲は ADR bolted-splice-0001、
+//! 保存形式は ADR site-0003、標準の継手の表は ADR bolted-splice-0002。
 //! 型は値を持つだけで、断面性能・F・継手の性能・検定比は持たない（導出できる値は保存しない）。
 //! 継手の諸元の規則（nF ≥ 2 など）は計算核の入口が見る。
 
 mod file;
+mod standard;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -14,6 +16,10 @@ use crate::quantity::{Force, Length, Moment};
 use crate::steel::SteelClass;
 
 pub use file::SpliceListFile;
+pub use standard::{
+    FixedOuterMarks, SectionDims, SpliceKey, StandardSpliceRow, StandardSpliceTable, rules_origin,
+    standard_splice,
+};
 
 /// 母材の断面。一覧の断面は一覧の行を指し、保存するのは一覧の種類と断面の名だけ
 /// （寸法は一覧から引く。一覧の行を消さない約束が支える）。
