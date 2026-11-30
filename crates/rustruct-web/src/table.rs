@@ -8,7 +8,7 @@
 //!   「—」は `Table` が決める。数の書き方（有効数字、3 桁区切り、E）は `numerus` で、値を作る側が決める
 //! - 本文は1単位（`width-column`）の列（`Column`）を `Columns` で並べ、「入力＋結果」と根拠の間に `Divider`
 //! - 表や式は `Block` に、見出し（`Caption`）、表や式、注記（`Notes`）の順で置く。出典は画面に出さない
-//! - 列の見出しで並べ替える表は `SortableTable`（ADR site-0022）。形は `Table` と同じで、見出しがボタンになる
+//! - 列の見出しで並べ替える表は `SortableTable`（ADR site-0023）。形は `Table` と同じで、見出しがボタンになる
 
 use std::cmp::Ordering;
 
@@ -156,7 +156,7 @@ pub(crate) fn Table(
     draw(&columns, lines, fixed, None)
 }
 
-/// 列の見出しで並べ替えられる表示用の表（README「表」、ADR site-0022）。形は `Table` と同じで、列の見出しが
+/// 列の見出しで並べ替えられる表示用の表（README「表」、ADR site-0023）。形は `Table` と同じで、列の見出しが
 /// 押せるボタンになる。押すとその列の昇順、もう一度で降順、もう一度で一覧の順（`rows` の順）に戻る
 /// （`Sort::after_press`）。並べ方は表が持ち、行が替わっても（一覧を切り替えても）同じ列と向きのまま。
 /// SSG の HTML は一覧の順で、並べ替えは WASM が起きてから。行は `SortableRow::key` を key にして描く

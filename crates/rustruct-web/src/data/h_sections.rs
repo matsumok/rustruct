@@ -1,6 +1,6 @@
 //! `/data/h-sections`。圧延 H 形鋼と外法一定 H 形鋼の一覧を、寸法・断面性能・幅厚比種別の表で示す（Issue #169）。
 //! 値はすべて `rustruct-types` の一覧と `HSection` から引き、ここでは表示の桁だけを決める（ADR materials-0006 の
-//! 「表示の丸め」）。表は列の見出しで並べ替えられる（`SortableTable`、ADR site-0022）。
+//! 「表示の丸め」）。表は列の見出しで並べ替えられる（`SortableTable`、ADR site-0023）。
 
 use dioxus::prelude::*;
 use numerus::{fixed, significant};
@@ -73,15 +73,6 @@ fn availability_mark(availability: Availability) -> Option<&'static str> {
     }
 }
 
-/// 要相談の印の意味の順（印なし、要相談（SS・SM）、要相談）
-fn availability_order(availability: Availability) -> usize {
-    match availability {
-        Availability::Regular => 0,
-        Availability::OnRequestNotSn => 1,
-        Availability::OnRequest => 2,
-    }
-}
-
 /// 印の列の文字。裏サイズの「裏」、要相談の印の順に「、」でつなぐ。どちらも無ければ空
 fn marks(section: ListedHSection) -> String {
     let back = section.is_back_size().then_some("裏");
@@ -95,8 +86,17 @@ fn marks(section: ListedHSection) -> String {
 
 /// 印の列の意味の順。セルの文字の順と同じく、裏サイズかで分け、その中を要相談の印の順に（印なし、
 /// 要相談（SS・SM）、要相談、裏、裏・要相談（SS・SM）、裏・要相談）
+/// 組ごとに番号を書くので、印の種類が増えると match が通らなくなる
 fn marks_order(section: ListedHSection) -> usize {
-    usize::from(section.is_back_size()) * 3 + availability_order(section.availability())
+    use Availability::{OnRequest, OnRequestNotSn, Regular};
+    match (section.is_back_size(), section.availability()) {
+        (false, Regular) => 0,
+        (false, OnRequestNotSn) => 1,
+        (false, OnRequest) => 2,
+        (true, Regular) => 3,
+        (true, OnRequestNotSn) => 4,
+        (true, OnRequest) => 5,
+    }
 }
 
 fn member_name(member: Member) -> &'static str {
@@ -211,14 +211,14 @@ impl HColumn {
     /// 一覧の `at` 番目の断面 `section` のセルと並べ替えの値
     fn entry(self, at: usize, section: ListedHSection) -> (Cell, SortKey) {
         let d = section.dimensions();
-        let order = |order: usize| Some(order as f64);
+        let rank_of = |i: usize| Some(i as f64);
         match self {
-            Self::Designation => (section.designation().into(), order(at)),
+            Self::Designation => (section.designation().into(), rank_of(at)),
             Self::Series => (
                 series_name(section.series()).into(),
-                order(series_order(section.series())),
+                rank_of(series_order(section.series())),
             ),
-            Self::Marks => (marks(section).into(), order(marks_order(section))),
+            Self::Marks => (marks(section).into(), rank_of(marks_order(section))),
             Self::Depth => dimension(d.h().as_mm()),
             Self::FlangeWidth => dimension(d.b().as_mm()),
             Self::WebThickness => dimension(d.tw().as_mm()),
