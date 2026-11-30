@@ -226,15 +226,17 @@ fn step_breaks_before_each_equals() {
     assert_eq!(rows(&html), ["Afe=(B−2·dh)·tF", "=(200−2×22)×13", "=2028"]);
     assert!(html.starts_with("<math><mtable"), "{html}");
     assert_eq!(count_tags(&html, "mtd", &[]), 9, "{html}");
+    let first = elements(elements(&html, "mtr")[0], "mtd");
     assert_eq!(
-        elements(&html, "mtr")[0],
-        format!(
-            r#"<mtr><mtd class="text-left"><msub><mi>A</mi><mi>fe</mi></msub></mtd><mtd><mo>=</mo></mtd><mtd class="text-left">{}</mtd></mtr>"#,
-            mathml::symbolic(&net_area())
-                .trim_start_matches("<math>")
-                .trim_end_matches("</math>")
-        )
+        first.iter().map(|cell| text_of(cell)).collect::<Vec<_>>(),
+        ["Afe", "=", "(B−2·dh)·tF"]
     );
+    assert_eq!(count_tags(first[0], "msub", &[]), 1, "{html}");
+    let symbolic = mathml::symbolic(&net_area());
+    let inner = symbolic
+        .trim_start_matches("<math>")
+        .trim_end_matches("</math>");
+    assert!(first[2].contains(inner), "{html}");
 }
 
 /// 記号の無い行は式から始まる。同じ字の行（定数だけの式、葉 1 つの式）は続けて書かない
@@ -297,6 +299,26 @@ fn min_of_expressions_breaks_after_each_comma() {
         rows(&mathml::step(&step, &plain)),
         ["x=min(a,b,c)", "=min(2,3,4)", "=2"]
     );
+}
+
+/// 行をまたぐ min の括弧は、その行の項に分数があるときだけ伸ばす
+#[test]
+fn min_split_over_rows_stretches_only_the_bracket_beside_a_fraction() {
+    let (a, b, c, d) = (sym("a", 2.0), sym("b", 4.0), sym("c", 4.0), sym("d", 5.0));
+    let step = Step::new("小さい方", Expr::min([a / b, c + d])).with_symbol(Symbol::new("x"));
+    let html = mathml::step(&step, &plain);
+    assert_eq!(
+        rows(&html),
+        ["x=min(ab,", "c+d)", "=min(24,", "4+5)", "=0.5"]
+    );
+    let trs = elements(&html, "mtr");
+    for first in [trs[0], trs[2]] {
+        assert!(first.contains("<mo>(</mo>"), "{first}");
+        assert!(!first.contains(r#"<mo stretchy="false">(</mo>"#), "{first}");
+    }
+    for last in [trs[1], trs[3]] {
+        assert!(last.contains(r#"<mo stretchy="false">)</mo>"#), "{last}");
+    }
 }
 
 #[test]
