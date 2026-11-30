@@ -2,8 +2,9 @@
 //! 継手の諸元から求める。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、有効断面・継手の許容耐力・伝達の比・
 //! 丸めの判断は ADR bolted-splice-0004。
 //!
-//! 梁継手の入口は [`beam::check`] と [`beam::evaluate`]。継手の諸元は、手で入れたものでも標準の継手の表や
-//! 標準の決め方のものでも同じ型（`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。
+//! 梁継手の入口は [`beam::check`] と [`beam::evaluate`]、柱継手の入口は [`column::check`] と
+//! [`column::evaluate`]。継手の諸元は、手で入れたものでも標準の継手の表や標準の決め方のものでも同じ型
+//! （`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。
 //! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。表示値は [`display`] の規則で
 //! 丸める。
 //!
@@ -11,6 +12,7 @@
 //! [`WebSplice`]: rustruct_types::bolted_splice::WebSplice
 
 pub mod beam;
+pub mod column;
 mod section;
 
 use std::fmt;
@@ -51,11 +53,15 @@ pub mod display {
     pub const DESIGN_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfEven);
     /// 設計用せん断断面積 dAw（cm²）。有効 4 桁、規則 A
     pub const DESIGN_SHEAR_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
+    /// 柱の設計用断面積 dA（cm²）。有効 4 桁、規則 A
+    pub const DESIGN_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
+    /// 柱の弱軸の設計用断面係数 dZy（cm³）。有効 3 桁、規則 A
+    pub const DESIGN_WEAK_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfEven);
     /// 断面性能の断面積（cm²）。有効 4 桁、規則 A
     pub const SECTION_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
     /// 断面積でない断面性能（cm³・cm⁴・cm）。有効 3 桁、規則 A
     pub const SECTION_PROPERTY: Rounding = Rounding::significant(3, Mode::HalfEven);
-    /// 耐力（My・Qy・Rs など、kN·m・kN）。有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨てる
+    /// 耐力（My・Qy・Ny・Myy・Rs など、kN·m・kN）。有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨てる
     pub const CAPACITY: Rounding = Rounding::significant(3, Mode::Down);
     /// 伝達の比。有効 3 桁、規則 A。丸めた値が 1.00 以上で可
     pub const TRANSFER_RATIO: Rounding = Rounding::significant(3, Mode::HalfEven);

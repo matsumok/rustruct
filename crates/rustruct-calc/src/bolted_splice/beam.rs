@@ -52,7 +52,7 @@ impl CheckedBeamSplice {
 
 /// フランジのボルトの並び。g2 と mF から導く
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FlangePattern {
+pub(super) enum FlangePattern {
     /// g2 が無く mF = 2
     TwoLines,
     /// g2 があり mF = 2
@@ -63,7 +63,7 @@ enum FlangePattern {
 
 impl FlangePattern {
     /// 並び。mF が 2・4 の外か、mF = 4 で g2 が無ければ `None`
-    fn of(flange: &FlangeSplice) -> Option<Self> {
+    pub(super) fn of(flange: &FlangeSplice) -> Option<Self> {
         match (flange.m_f, flange.g2.is_some()) {
             (2, false) => Some(Self::TwoLines),
             (2, true) => Some(Self::Staggered),
@@ -72,7 +72,7 @@ impl FlangePattern {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::TwoLines => "2 列",
             Self::Staggered => "千鳥",
@@ -124,7 +124,7 @@ fn web_min_length(web: &WebSplice, clearance: f64) -> f64 {
 }
 
 /// 級の基準強度 F を引く鋼種。400 級は SN400B、490 級は SN490B
-fn grade_of(class: SteelClass) -> SteelGrade {
+pub(super) fn grade_of(class: SteelClass) -> SteelGrade {
     match class {
         SteelClass::C400 => SteelGrade::Sn400B,
         SteelClass::C490 => SteelGrade::Sn490B,
@@ -133,7 +133,7 @@ fn grade_of(class: SteelClass) -> SteelGrade {
 
 /// フランジの摩擦面。呼称幅 125 mm 以下は外添板だけの 1 面、ほかは 2 面。
 /// 検査が内添板を呼称幅 125 mm 以下では不正にし、ほかでは求めるので、内添板の有無と食い違わない
-fn flange_planes(input: &BeamSpliceInput) -> FrictionPlanes {
+pub(super) fn flange_planes(input: &BeamSpliceInput) -> FrictionPlanes {
     if input.section.nominal_width() <= OUTER_PLATE_ONLY_WIDTH {
         FrictionPlanes::One
     } else {
@@ -513,7 +513,7 @@ fn inner_clear_height(input: &BeamSpliceInput) -> f64 {
 }
 
 /// 計算書と式の記号
-mod sym {
+pub(super) mod sym {
     use rustruct_types::report::Symbol;
 
     pub const H: Symbol = Symbol::new("H");
@@ -639,17 +639,22 @@ mod sym {
 }
 
 /// 記号と単位のある計算の行
-fn step(name: impl Into<String>, symbol: Symbol, unit: &'static str, expr: Expr) -> Step {
+pub(super) fn step(
+    name: impl Into<String>,
+    symbol: Symbol,
+    unit: &'static str,
+    expr: Expr,
+) -> Step {
     Step::new(name, expr).with_symbol(symbol).with_unit(unit)
 }
 
 /// 無次元の計算の行
-fn ratio_step(name: impl Into<String>, symbol: Symbol, expr: Expr) -> Step {
+pub(super) fn ratio_step(name: impl Into<String>, symbol: Symbol, expr: Expr) -> Step {
     Step::new(name, expr).with_symbol(symbol)
 }
 
 /// 行を次の式の葉にする
-fn leaf(step: &Step) -> Expr {
+pub(super) fn leaf(step: &Step) -> Expr {
     step.as_sym().expect("計算の行は記号を持つ")
 }
 
@@ -974,7 +979,7 @@ impl BeamSpliceSolution {
 }
 
 /// 短期の丸めない値から長期を作る
-fn allowable<T>(short: f64, make: fn(f64) -> T) -> Allowable<T> {
+pub(super) fn allowable<T>(short: f64, make: fn(f64) -> T) -> Allowable<T> {
     Allowable {
         long_term: make(short / LONG_OVER_SHORT_DIVISOR),
         short_term: make(short),
@@ -982,11 +987,195 @@ fn allowable<T>(short: f64, make: fn(f64) -> T) -> Allowable<T> {
 }
 
 /// 長期は短期 / 1.5
-const LONG_OVER_SHORT_DIVISOR: f64 = 1.5;
+pub(super) const LONG_OVER_SHORT_DIVISOR: f64 = 1.5;
+
+/// 梁継手と柱継手に共通の計算書の段（材料から最大せん断耐力と Lq まで）。柱継手は段に行を足す
+pub(super) struct CommonStages {
+    pub(super) materials: Stage,
+    pub(super) properties: Stage,
+    pub(super) effective: Stage,
+    pub(super) base: Stage,
+    pub(super) shares: Stage,
+    pub(super) flange: Stage,
+    pub(super) web: Stage,
+    pub(super) joint: Stage,
+    pub(super) transfer: Stage,
+    pub(super) ultimate: Stage,
+    pub(super) shear: Stage,
+}
+
+/// 共通の計算の行のうち、梁継手と柱継手が後の式の葉にするもの
+pub(super) struct CommonSteps {
+    pub(super) f: Step,
+    pub(super) dh: Step,
+    pub(super) rs_f: Step,
+    pub(super) rs_w: Step,
+    pub(super) area: Step,
+    pub(super) iy: Step,
+    pub(super) af: Step,
+    pub(super) gauge: Step,
+    pub(super) aew: Step,
+    pub(super) mf: Step,
+    pub(super) p_f_plate: Step,
+    pub(super) p_f_bolt: Step,
+    pub(super) pl_aew: Step,
+}
+
+/// 共通の計算の解の値（丸めない）
+pub(super) struct CommonValues {
+    pub(super) full: FullSection,
+    pub(super) effective: EffectiveSection,
+    pub(super) f: Stress,
+    pub(super) rs: BoltShear,
+    pub(super) base: BaseCapacity,
+    pub(super) shares: Shares,
+    pub(super) parts: PartCapacities,
+    pub(super) joint: JointCapacity,
+    pub(super) ratios: TransferRatios,
+    pub(super) ultimate: UltimateMoment,
+    pub(super) ultimate_shear: UltimateShear,
+    pub(super) layout: BoltLayout,
+    pub(super) warnings: Vec<Warning>,
+}
+
+/// 共通の計算の表示値。意味は [`Shown`] の同じ名の欄
+pub(super) struct CommonShown {
+    pub(super) dz: SectionModulus,
+    pub(super) daw: Area,
+    pub(super) area: Area,
+    pub(super) i0: SecondMomentOfArea,
+    pub(super) iw: SecondMomentOfArea,
+    pub(super) zp0: SectionModulus,
+    pub(super) iy: Length,
+    pub(super) af: Area,
+    pub(super) rs: BoltShear,
+    pub(super) base: BaseCapacity,
+    pub(super) joint: JointCapacity,
+    pub(super) ratios: TransferRatios,
+    /// 丸めた伝達の比（参考の 2 つを除く 5 つ）がすべて 1.00 以上
+    pub(super) transfers: bool,
+    pub(super) mu: Moment,
+    pub(super) mp: Moment,
+    pub(super) alpha_j: f64,
+    pub(super) alpha_j_holds: bool,
+    pub(super) base_below_alpha: bool,
+    pub(super) lq: Length,
+}
+
+/// 梁継手と柱継手に共通の計算。材料から最大せん断耐力と Lq までの段・行・解の値・表示値
+pub(super) struct Common {
+    pub(super) pattern: FlangePattern,
+    pub(super) stages: CommonStages,
+    pub(super) steps: CommonSteps,
+    pub(super) values: CommonValues,
+    pub(super) shown: CommonShown,
+}
 
 /// 検査を通った梁継手の性能
 pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
     let input = &checked.input;
+    let Common {
+        stages: common_stages,
+        steps,
+        values,
+        shown: common_shown,
+        ..
+    } = evaluate_common(input);
+    let hh = input.section.dimensions().h().as_mm();
+    let inp = |symbol, value| Expr::sym(symbol, value);
+    let bracing_limits = bracing_limits(input.grade);
+    let l1 = step(
+        "横補剛の要らない長さ",
+        sym::L1,
+        "mm",
+        inp(sym::LAMBDA, bracing_limits.lambda) * leaf(&steps.iy),
+    );
+    let l2 = step(
+        "梁端の横補剛の間隔",
+        sym::L2,
+        "mm",
+        Expr::min([
+            inp(sym::K, bracing_limits.k) * leaf(&steps.af) / inp(sym::H, hh),
+            inp(sym::LAMBDA2, bracing_limits.lambda2) * leaf(&steps.iy),
+        ]),
+    );
+    let bracing_stage = Stage::new("横補剛", vec![Row::Step(l1.clone()), Row::Step(l2.clone())]);
+    let (demand, demand_stage) = demand(input.forces, &common_shown.joint);
+    let mut stages = common_stages.into_vec();
+    stages.push(bracing_stage);
+    stages.extend(demand_stage);
+
+    let bracing = LateralBracing {
+        l1: Length::mm(l1.value()),
+        l2: Length::mm(l2.value()),
+    };
+    let shown = Shown {
+        dz: common_shown.dz,
+        daw: common_shown.daw,
+        area: common_shown.area,
+        i0: common_shown.i0,
+        iw: common_shown.iw,
+        zp0: common_shown.zp0,
+        iy: common_shown.iy,
+        af: common_shown.af,
+        rs: common_shown.rs,
+        base: common_shown.base,
+        joint: common_shown.joint,
+        ratios: common_shown.ratios,
+        transfers: common_shown.transfers,
+        mu: common_shown.mu,
+        mp: common_shown.mp,
+        alpha_j: common_shown.alpha_j,
+        alpha_j_holds: common_shown.alpha_j_holds,
+        base_below_alpha: common_shown.base_below_alpha,
+        lq: common_shown.lq,
+        l1: Length::m(display::BRACING.apply(bracing.l1.as_m())),
+        l2: Length::m(display::BRACING.apply(bracing.l2.as_m())),
+        demand: demand.map(DemandCheck::shown),
+    };
+
+    BeamSpliceSolution {
+        full: values.full,
+        effective: values.effective,
+        f: values.f,
+        rs: values.rs,
+        base: values.base,
+        shares: values.shares,
+        parts: values.parts,
+        joint: values.joint,
+        ratios: values.ratios,
+        ultimate: values.ultimate,
+        ultimate_shear: values.ultimate_shear,
+        bracing,
+        demand,
+        layout: values.layout,
+        warnings: values.warnings,
+        shown,
+        stages,
+    }
+}
+
+impl CommonStages {
+    /// 段の順の並び
+    pub(super) fn into_vec(self) -> Vec<Stage> {
+        vec![
+            self.materials,
+            self.properties,
+            self.effective,
+            self.base,
+            self.shares,
+            self.flange,
+            self.web,
+            self.joint,
+            self.transfer,
+            self.ultimate,
+            self.shear,
+        ]
+    }
+}
+
+/// 梁継手と柱継手に共通の性能。柱継手は梁継手と同じ欄の入力をこの形で渡す
+pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
     let section = input.section.dimensions();
     let flange = &input.flange;
     let web = &input.web;
@@ -1295,8 +1484,8 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         "フランジの継手",
         vec![
             Row::Step(pl_aef.clone()),
-            Row::Step(p_f_plate),
-            Row::Step(p_f_bolt),
+            Row::Step(p_f_plate.clone()),
+            Row::Step(p_f_bolt.clone()),
             Row::Step(mf_cap.clone()),
             Row::Check(Check::new(
                 "フランジの継手が分担を伝えるか（参考）",
@@ -1577,7 +1766,6 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
     );
 
     let limits = ductility(input.grade);
-    let bracing_limits = bracing_limits(input.grade);
     let sigma_u_leaf = || leaf(&sigma_u);
     let fracture = || Expr::num(BOLT_SHEAR_FRACTURE_RATIO) * leaf(&abe) * leaf(&b_sigma_u);
     let e_leaf = || inp(sym::E, END_DISTANCE.as_mm());
@@ -1796,44 +1984,24 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         ],
     );
 
-    let l1 = step(
-        "横補剛の要らない長さ",
-        sym::L1,
-        "mm",
-        inp(sym::LAMBDA, bracing_limits.lambda) * leaf(&iy),
-    );
-    let l2 = step(
-        "梁端の横補剛の間隔",
-        sym::L2,
-        "mm",
-        Expr::min([
-            inp(sym::K, bracing_limits.k) * leaf(&af) / inp(sym::H, hh),
-            inp(sym::LAMBDA2, bracing_limits.lambda2) * leaf(&iy),
-        ]),
-    );
-    let bracing_stage = Stage::new("横補剛", vec![Row::Step(l1.clone()), Row::Step(l2.clone())]);
-
     let joint = JointCapacity {
         my: allowable(my.value(), Moment::nmm),
         qy: allowable(qy.value(), Force::n),
     };
     let shown_joint = shown_capacity(&joint);
-    let (demand, demand_stage) = demand(input.forces, &shown_joint);
-    let mut stages = vec![
+    let stages = CommonStages {
         materials,
         properties,
-        effective_stage,
-        base_stage,
-        share_stage,
-        flange_stage,
-        web_stage,
-        joint_stage,
-        transfer_stage,
-        ultimate_stage,
-        shear_stage,
-        bracing_stage,
-    ];
-    stages.extend(demand_stage);
+        effective: effective_stage,
+        base: base_stage,
+        shares: share_stage,
+        flange: flange_stage,
+        web: web_stage,
+        joint: joint_stage,
+        transfer: transfer_stage,
+        ultimate: ultimate_stage,
+        shear: shear_stage,
+    };
 
     let ultimate = UltimateMoment {
         zpe: SectionModulus::mm3(zpe.value()),
@@ -1855,10 +2023,6 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         bolts: Force::n(c3.value()),
         qu: Force::n(qu.value()),
         lq: Length::mm(lq.value()),
-    };
-    let bracing = LateralBracing {
-        l1: Length::mm(l1.value()),
-        l2: Length::mm(l2.value()),
     };
 
     let full = FullSection {
@@ -1914,7 +2078,7 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
     let prop = display::SECTION_PROPERTY;
     let rounded_ratios = ratios.rounded();
     let alpha_j_rounded = display::ALPHA_J_CHECK.apply(ultimate.alpha_j);
-    let shown = Shown {
+    let shown = CommonShown {
         dz: SectionModulus::cm3(display::DESIGN_SECTION_MODULUS.apply(effective.ze.as_cm3())),
         daw: Area::cm2(display::DESIGN_SHEAR_AREA.apply(effective.aew.as_cm2())),
         area: Area::cm2(display::SECTION_AREA.apply(full.area.as_cm2())),
@@ -1944,29 +2108,42 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         alpha_j_holds,
         base_below_alpha,
         lq: Length::m(display::LQ.apply(ultimate_shear.lq.as_m())),
-        l1: Length::m(display::BRACING.apply(bracing.l1.as_m())),
-        l2: Length::m(display::BRACING.apply(bracing.l2.as_m())),
-        demand: demand.map(DemandCheck::shown),
     };
 
-    BeamSpliceSolution {
-        full,
-        effective,
-        f: Stress::n_per_mm2(f.value()),
-        rs,
-        base,
-        shares,
-        parts,
-        joint,
-        ratios,
-        ultimate,
-        ultimate_shear,
-        bracing,
-        demand,
-        layout,
-        warnings,
-        shown,
+    Common {
+        pattern,
         stages,
+        steps: CommonSteps {
+            f,
+            dh,
+            rs_f,
+            rs_w,
+            area,
+            iy,
+            af,
+            gauge,
+            aew,
+            mf,
+            p_f_plate,
+            p_f_bolt,
+            pl_aew,
+        },
+        values: CommonValues {
+            full,
+            effective,
+            f: Stress::n_per_mm2(f_value),
+            rs,
+            base,
+            shares,
+            parts,
+            joint,
+            ratios,
+            ultimate,
+            ultimate_shear,
+            layout,
+            warnings,
+        },
+        shown,
     }
 }
 
@@ -2183,12 +2360,12 @@ fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
 }
 
 /// 耐力の表示値（kN で有効 3 桁に切り捨て）
-fn cap_force(f: Force) -> Force {
+pub(super) fn cap_force(f: Force) -> Force {
     Force::kn(display::CAPACITY.apply(f.as_kn()))
 }
 
 /// 曲げの耐力の表示値（kN·m で有効 3 桁に切り捨て）
-fn cap_moment(m: Moment) -> Moment {
+pub(super) fn cap_moment(m: Moment) -> Moment {
     Moment::knm(display::CAPACITY.apply(m.as_knm()))
 }
 
