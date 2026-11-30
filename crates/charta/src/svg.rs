@@ -215,12 +215,24 @@ impl Paints<'_> {
         };
         Ok(match stroke {
             Some(s) => format!(
-                r#"{} stroke-width="{}" stroke-linejoin="round" stroke-linecap="round""#,
+                r#"{} stroke-width="{}" stroke-linejoin="round" stroke-linecap="round"{}"#,
                 self.attrs(&[("fill", fill), ("stroke", self.paint(&s.paint)?)]),
-                num(s.width)
+                num(s.width),
+                dash_array(s.dash.as_deref())
             ),
             None => self.attrs(&[("fill", fill)]),
         })
+    }
+}
+
+/// 破線の模様の属性。実線（`None` か空の列）は何も書かない
+fn dash_array(dash: Option<&[f64]>) -> String {
+    match dash {
+        Some(pattern) if !pattern.is_empty() => {
+            let lengths: Vec<String> = pattern.iter().map(|v| num(*v)).collect();
+            format!(r#" stroke-dasharray="{}""#, lengths.join(" "))
+        }
+        _ => String::new(),
     }
 }
 
@@ -422,6 +434,45 @@ mod tests {
         assert!(
             svg.contains(r##"<circle cx="4" cy="5.5" r="3.5" fill="#ffffff" stroke="#1c2024" stroke-width="1""##),
             "{svg}"
+        );
+    }
+
+    #[test]
+    fn a_solid_stroke_is_written_without_a_dash_pattern() {
+        let mut scene = Scene::new(10.0, 10.0);
+        scene.items.push(line(Stroke::new("ink", 0.25)));
+        assert!(values(&scene).contains(
+            "<path d=\"M0 0L10 5.5\" fill=\"none\" stroke=\"#1c2024\" stroke-width=\"0.25\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>\n"
+        ));
+        assert!(!variables(&scene).contains("dasharray"));
+    }
+
+    #[test]
+    fn a_dashed_stroke_writes_its_pattern_as_the_dash_array() {
+        let mut scene = Scene::new(10.0, 10.0);
+        scene
+            .items
+            .push(line(Stroke::dashed("ink", 0.5, &[4.0, 1.5])));
+        scene.items.push(Item::Rect {
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 4.0,
+            fill: None,
+            stroke: Some(Stroke::dashed("muted", 1.0, &[2.0, 2.0])),
+        });
+        let svg = values(&scene);
+        assert!(
+            svg.contains(
+                "<path d=\"M0 0L10 5.5\" fill=\"none\" stroke=\"#1c2024\" stroke-width=\"0.5\" stroke-linejoin=\"round\" stroke-linecap=\"round\" stroke-dasharray=\"4 1.5\"/>\n"
+            ),
+            "{svg}"
+        );
+        assert!(svg.contains(r#"stroke-dasharray="2 2"/>"#), "{svg}");
+        assert!(
+            variables(&scene).contains(
+                r#"style="fill: none; stroke: var(--color-ink)" stroke-width="0.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 1.5"/>"#
+            )
         );
     }
 

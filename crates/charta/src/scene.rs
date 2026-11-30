@@ -38,18 +38,31 @@ impl Paint {
     }
 }
 
-/// 線の色と太さ。
+/// 線の色と太さと、破線の模様。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stroke {
     pub paint: Paint,
     pub width: f64,
+    /// 破線の模様: 線と隙間の長さを交互に、図の単位で（SVG の `stroke-dasharray`）。`None` と空の列は実線。
+    /// 線の端は丸いので、線の長さは見た目では両端に太さの半分ずつ伸びる。文字の白抜きの縁では使わない
+    pub dash: Option<Vec<f64>>,
 }
 
 impl Stroke {
+    /// 実線。
     pub fn new(role: &str, width: f64) -> Self {
         Self {
             paint: Paint::role(role),
             width,
+            dash: None,
+        }
+    }
+
+    /// 破線。`pattern` は線と隙間の長さを交互に（ADR charta-0002）。
+    pub fn dashed(role: &str, width: f64, pattern: &[f64]) -> Self {
+        Self {
+            dash: Some(pattern.to_vec()),
+            ..Self::new(role, width)
         }
     }
 }
