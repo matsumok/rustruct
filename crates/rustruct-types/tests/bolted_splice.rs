@@ -1,0 +1,595 @@
+//! 継手リストと保存形式（version 1）。JSON の往復、読めない入力の理由、id の振り方。
+//! 継手の諸元の数は形を示すための例で、標準の継手の表の値ではない。
+
+use rustruct_types::bolted_splice::{
+    BoltSpec, FileError, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate,
+    SectionRef, Splice, SpliceError, SpliceList, SpliceListFile, StandardTable, WebPlate,
+    WebSplice,
+};
+use rustruct_types::h_section::{HSection, HSectionError, HSectionList, ListedHSection, Member};
+use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
+use rustruct_types::quantity::{Force, Length, Moment};
+use rustruct_types::steel::SteelClass;
+
+/// Issue の例のまま（整形も Issue のまま）
+const EXAMPLE: &str = r#"{
+  "version": 1,
+  "tool": "bolted-splice",
+  "splices": [
+    {
+      "id": 1,
+      "member": "beam",
+      "section": {"list": "rolled", "designation": "H-400×200×8×13"},
+      "grade": "400",
+      "bolt": {"kind": "S10T", "size": "M20"},
+      "clearance_mm": 10,
+      "auto": true,
+      "origin": {"kind": "rules", "outside_table": false},
+      "flange": {"n_f": 3, "m_f": 2, "g1_mm": 120, "g2_mm": null,
+                 "outer": {"t_mm": 9, "length_mm": 410},
+                 "inner": {"t_mm": 9, "width_mm": 80}},
+      "web": {"m_w": 3, "n_w": 1, "p_c_mm": 60, "shifted": false,
+              "plate": {"t_mm": 6, "width_mm": 200, "length_mm": 170}},
+      "forces": {"long":  {"m_knm": null, "q_kn": null, "n_kn": null},
+                 "short": {"m_knm": 120,  "q_kn": 80,   "n_kn": null}},
+      "remark": "2 階 大梁",
+      "detailed": false
+    }
+  ]
+}"#;
+
+/// Issue の例を、書くときの整形（2 字下げ、キーは Issue の順）にしたもの
+const EXAMPLE_WRITTEN: &str = r#"{
+  "version": 1,
+  "tool": "bolted-splice",
+  "splices": [
+    {
+      "id": 1,
+      "member": "beam",
+      "section": {
+        "list": "rolled",
+        "designation": "H-400×200×8×13"
+      },
+      "grade": "400",
+      "bolt": {
+        "kind": "S10T",
+        "size": "M20"
+      },
+      "clearance_mm": 10,
+      "auto": true,
+      "origin": {
+        "kind": "rules",
+        "outside_table": false
+      },
+      "flange": {
+        "n_f": 3,
+        "m_f": 2,
+        "g1_mm": 120,
+        "g2_mm": null,
+        "outer": {
+          "t_mm": 9,
+          "length_mm": 410
+        },
+        "inner": {
+          "t_mm": 9,
+          "width_mm": 80
+        }
+      },
+      "web": {
+        "m_w": 3,
+        "n_w": 1,
+        "p_c_mm": 60,
+        "shifted": false,
+        "plate": {
+          "t_mm": 6,
+          "width_mm": 200,
+          "length_mm": 170
+        }
+      },
+      "forces": {
+        "long": {
+          "m_knm": null,
+          "q_kn": null,
+          "n_kn": null
+        },
+        "short": {
+          "m_knm": 120,
+          "q_kn": 80,
+          "n_kn": null
+        }
+      },
+      "remark": "2 階 大梁",
+      "detailed": false
+    }
+  ]
+}"#;
+
+fn read(text: &str) -> Result<rustruct_types::bolted_splice::Loaded, FileError> {
+    SpliceList::read(serde_json::from_str::<SpliceListFile>(text))
+}
+
+fn read_all(text: &str) -> SpliceList {
+    let loaded = read(text).expect("ファイルが読める");
+    assert!(loaded.rejected.is_empty(), "{:?}", loaded.rejected);
+    loaded.list
+}
+
+fn write(list: &SpliceList) -> String {
+    serde_json::to_string_pretty(list).expect("書ける")
+}
+
+fn mm(value: f64) -> Length {
+    Length::mm(value)
+}
+
+fn listed(list: HSectionList, designation: &str) -> SectionRef {
+    SectionRef::Listed(
+        ListedHSection::find(list, designation)
+            .unwrap_or_else(|| panic!("{designation} が一覧に無い")),
+    )
+}
+
+/// Issue の例と同じ継手
+fn example_splice() -> Splice {
+    Splice {
+        id: 1,
+        member: Member::Beam,
+        section: listed(HSectionList::Rolled, "H-400×200×8×13"),
+        grade: SteelClass::C400,
+        bolt: BoltSpec {
+            kind: BoltKind::S10T,
+            size: BoltSize::M20,
+        },
+        clearance: mm(10.0),
+        auto: true,
+        origin: Origin::Rules {
+            outside_table: false,
+        },
+        flange: FlangeSplice {
+            n_f: 3,
+            m_f: 2,
+            g1: mm(120.0),
+            g2: None,
+            outer: OuterPlate {
+                t: mm(9.0),
+                length: mm(410.0),
+            },
+            inner: Some(InnerPlate {
+                t: mm(9.0),
+                width: mm(80.0),
+            }),
+        },
+        web: WebSplice {
+            m_w: 3,
+            n_w: 1,
+            p_c: Some(mm(60.0)),
+            shifted: false,
+            plate: WebPlate {
+                t: mm(6.0),
+                width: mm(200.0),
+                length: mm(170.0),
+            },
+        },
+        forces: Forces {
+            long: ForceSet::default(),
+            short: ForceSet {
+                m: Some(Moment::knm(120.0)),
+                q: Some(Force::kn(80.0)),
+                n: None,
+            },
+        },
+        remark: "2 階 大梁".to_owned(),
+        detailed: false,
+    }
+}
+
+fn list_of(splices: Vec<Splice>) -> SpliceList {
+    SpliceList::from_splices(splices)
+}
+
+/// 書いて読み戻すと同じ継手で、読み戻したものを書くと同じ JSON
+fn assert_round_trip(splice: Splice) {
+    let list = list_of(vec![splice]);
+    let written = write(&list);
+    let back = read_all(&written);
+    assert_eq!(back, list, "{written}");
+    assert_eq!(write(&back), written);
+}
+
+#[test]
+fn the_example_reads_as_the_splice_it_describes() {
+    assert_eq!(read_all(EXAMPLE), list_of(vec![example_splice()]));
+}
+
+#[test]
+fn the_example_writes_back_with_its_key_order_indented_by_two() {
+    assert_eq!(write(&read_all(EXAMPLE)), EXAMPLE_WRITTEN);
+    assert_eq!(write(&read_all(EXAMPLE_WRITTEN)), EXAMPLE_WRITTEN);
+}
+
+#[test]
+fn an_empty_list_writes_the_version_and_the_tool() {
+    assert_eq!(
+        write(&SpliceList::default()),
+        "{\n  \"version\": 1,\n  \"tool\": \"bolted-splice\",\n  \"splices\": []\n}"
+    );
+}
+
+#[test]
+fn a_built_up_section_round_trips_with_its_five_dimensions() {
+    let section =
+        HSection::new(mm(650.0), mm(250.0), mm(12.0), mm(25.0), mm(0.0)).expect("寸法の規則");
+    let splice = Splice {
+        section: SectionRef::BuiltUp(section),
+        ..example_splice()
+    };
+    let written = write(&list_of(vec![splice.clone()]));
+    assert!(
+        written.contains(
+            "\"section\": {\n        \"list\": \"built_up\",\n        \"h_mm\": 650,\n        \
+             \"b_mm\": 250,\n        \"tw_mm\": 12,\n        \"tf_mm\": 25,\n        \"r_mm\": 0\n      }"
+        ),
+        "{written}"
+    );
+    assert_round_trip(splice);
+}
+
+#[test]
+fn a_fixed_outer_section_round_trips_by_its_designation() {
+    assert_round_trip(Splice {
+        section: listed(HSectionList::FixedOuter, "H-600×200×9×19"),
+        ..example_splice()
+    });
+}
+
+#[test]
+fn each_origin_round_trips() {
+    let origins = [
+        Origin::Standard {
+            table: StandardTable::Beam,
+            name: Some("名の例-1".to_owned()),
+        },
+        Origin::Standard {
+            table: StandardTable::Column,
+            name: Some("名の例-2".to_owned()),
+        },
+        Origin::Standard {
+            table: StandardTable::FixedOuterBeam,
+            name: None,
+        },
+        Origin::Rules {
+            outside_table: true,
+        },
+        Origin::Rules {
+            outside_table: false,
+        },
+        Origin::Manual,
+    ];
+    for origin in origins {
+        assert_round_trip(Splice {
+            origin,
+            ..example_splice()
+        });
+    }
+}
+
+#[test]
+fn origins_are_written_with_their_kind_first() {
+    let written = |origin| {
+        write(&list_of(vec![Splice {
+            origin,
+            ..example_splice()
+        }]))
+    };
+    let standard = written(Origin::Standard {
+        table: StandardTable::FixedOuterBeam,
+        name: None,
+    });
+    assert!(
+        standard.contains(
+            "\"origin\": {\n        \"kind\": \"standard\",\n        \"table\": \"sh-beam\",\n        \
+             \"name\": null\n      }"
+        ),
+        "{standard}"
+    );
+    let manual = written(Origin::Manual);
+    assert!(
+        manual.contains("\"origin\": {\n        \"kind\": \"manual\"\n      }"),
+        "{manual}"
+    );
+    for (table, key) in [
+        (StandardTable::Beam, "standard-beam"),
+        (StandardTable::Column, "standard-column"),
+    ] {
+        let text = written(Origin::Standard { table, name: None });
+        assert!(text.contains(&format!("\"table\": \"{key}\"")), "{text}");
+    }
+}
+
+#[test]
+fn a_flange_without_inner_plates_and_with_g2_round_trips() {
+    let example = example_splice();
+    let splice = Splice {
+        flange: FlangeSplice {
+            m_f: 2,
+            g2: Some(mm(60.0)),
+            inner: None,
+            ..example.flange
+        },
+        ..example
+    };
+    let written = write(&list_of(vec![splice.clone()]));
+    assert!(written.contains("\"g2_mm\": 60"), "{written}");
+    assert!(written.contains("\"inner\": null"), "{written}");
+    assert_round_trip(splice);
+}
+
+#[test]
+fn a_web_with_one_bolt_per_row_round_trips_without_pc() {
+    let example = example_splice();
+    let splice = Splice {
+        web: WebSplice {
+            m_w: 1,
+            n_w: 2,
+            p_c: None,
+            shifted: true,
+            ..example.web
+        },
+        ..example
+    };
+    let written = write(&list_of(vec![splice.clone()]));
+    assert!(written.contains("\"p_c_mm\": null"), "{written}");
+    assert_round_trip(splice);
+}
+
+#[test]
+fn a_column_with_axial_forces_round_trips() {
+    assert_round_trip(Splice {
+        member: Member::Column,
+        grade: SteelClass::C490,
+        bolt: BoltSpec {
+            kind: BoltKind::F8T,
+            size: BoltSize::M22,
+        },
+        forces: Forces {
+            long: ForceSet {
+                m: Some(Moment::knm(35.5)),
+                q: Some(Force::kn(12.3)),
+                n: Some(Force::kn(850.7)),
+            },
+            short: ForceSet {
+                m: Some(Moment::knm(-142.25)),
+                q: Some(Force::kn(-60.9)),
+                n: Some(Force::kn(-120.4)),
+            },
+        },
+        ..example_splice()
+    });
+}
+
+#[test]
+fn quantities_are_written_in_the_units_typed_on_the_screen() {
+    let splice = Splice {
+        clearance: mm(7.5),
+        forces: Forces {
+            long: ForceSet::default(),
+            short: ForceSet {
+                m: Some(Moment::knm(0.7)),
+                q: Some(Force::kn(0.7)),
+                n: Some(Force::kn(2.3)),
+            },
+        },
+        ..example_splice()
+    };
+    let written = write(&list_of(vec![splice]));
+    for line in [
+        "\"clearance_mm\": 7.5",
+        "\"m_knm\": 0.7",
+        "\"q_kn\": 0.7",
+        "\"n_kn\": 2.3",
+    ] {
+        assert!(written.contains(line), "{line} が無い: {written}");
+    }
+}
+
+#[test]
+fn a_file_of_another_tool_is_not_a_splice_list() {
+    let text = EXAMPLE.replace("\"bolted-splice\"", "\"kirchhoff-plate\"");
+    assert_eq!(read(&text).unwrap_err(), FileError::NotSpliceList);
+    assert_eq!(read("{}").unwrap_err(), FileError::NotSpliceList);
+}
+
+#[test]
+fn a_newer_version_is_refused_without_reading_its_splices() {
+    let text = EXAMPLE
+        .replace("\"version\": 1", "\"version\": 2")
+        .replace("\"splices\": [", "\"splices\": {\"joints\": [")
+        .replace("  ]\n}", "  ]}\n}");
+    assert_eq!(read(&text).unwrap_err(), FileError::NewerVersion(2));
+}
+
+#[test]
+fn broken_json_is_malformed() {
+    let text = &EXAMPLE[..EXAMPLE.len() - 3];
+    assert!(matches!(read(text).unwrap_err(), FileError::Malformed(_)));
+    assert!(matches!(
+        read(&format!("{EXAMPLE},")).unwrap_err(),
+        FileError::Malformed(_)
+    ));
+}
+
+/// 3 つの継手（id 1・2・3）の 2 番目だけを `edit` で変えたファイル
+fn three_with_second(edit: impl Fn(&str) -> String) -> String {
+    let mut list = SpliceList::default();
+    for _ in 0..3 {
+        list.add(example_splice());
+    }
+    let written = write(&list);
+    let start = written.find("\"id\": 2").expect("2 番目");
+    let end = written.find("\"id\": 3").expect("3 番目");
+    format!(
+        "{}{}{}",
+        &written[..start],
+        edit(&written[start..end]),
+        &written[end..]
+    )
+}
+
+fn assert_second_rejected(text: &str, reason: SpliceError) {
+    let loaded = read(text).expect("ファイルは読める");
+    let ids: Vec<u32> = loaded.list.splices().iter().map(|s| s.id).collect();
+    assert_eq!(ids, [1, 3], "ほかの継手は読める");
+    assert_eq!(loaded.rejected.len(), 1);
+    let rejected = &loaded.rejected[0];
+    assert_eq!(rejected.position, 1);
+    assert_eq!(rejected.id, Some(2));
+    assert_eq!(rejected.reason, reason);
+}
+
+#[test]
+fn a_section_name_not_in_its_list_rejects_only_that_splice() {
+    let text = three_with_second(|s| s.replace("H-400×200×8×13", "H-401×200×8×13"));
+    assert_second_rejected(
+        &text,
+        SpliceError::UnknownSection {
+            list: HSectionList::Rolled,
+            designation: "H-401×200×8×13".to_owned(),
+        },
+    );
+    let text = three_with_second(|s| s.replace("\"rolled\"", "\"fixed_outer\""));
+    assert_second_rejected(
+        &text,
+        SpliceError::UnknownSection {
+            list: HSectionList::FixedOuter,
+            designation: "H-400×200×8×13".to_owned(),
+        },
+    );
+}
+
+#[test]
+fn an_unknown_bolt_size_rejects_only_that_splice() {
+    let text = three_with_second(|s| s.replace("\"M20\"", "\"M99\""));
+    assert_second_rejected(&text, SpliceError::UnknownBoltSize("M99".to_owned()));
+}
+
+#[test]
+fn unknown_words_reject_only_their_splice_with_the_word() {
+    let cases = [
+        (
+            "\"S10T\"",
+            "\"F10T\"",
+            SpliceError::UnknownBoltKind("F10T".to_owned()),
+        ),
+        (
+            "\"grade\": \"400\"",
+            "\"grade\": \"520\"",
+            SpliceError::UnknownGrade("520".to_owned()),
+        ),
+        (
+            "\"beam\"",
+            "\"brace\"",
+            SpliceError::UnknownMember("brace".to_owned()),
+        ),
+        (
+            "\"rolled\"",
+            "\"welded\"",
+            SpliceError::UnknownList("welded".to_owned()),
+        ),
+    ];
+    for (from, to, reason) in cases {
+        let text = three_with_second(|s| s.replace(from, to));
+        assert_second_rejected(&text, reason);
+    }
+    let text = three_with_second(|s| {
+        s.replace(
+            "\"kind\": \"rules\",\n        \"outside_table\": false",
+            "\"kind\": \"standard\",\n        \"table\": \"other-beam\",\n        \"name\": null",
+        )
+    });
+    assert_second_rejected(
+        &text,
+        SpliceError::UnknownStandardTable("other-beam".to_owned()),
+    );
+}
+
+#[test]
+fn a_built_up_section_off_the_dimension_rules_rejects_only_that_splice() {
+    let text = three_with_second(|s| {
+        s.replace(
+            "\"list\": \"rolled\",\n        \"designation\": \"H-400×200×8×13\"",
+            "\"list\": \"built_up\", \"h_mm\": 400, \"b_mm\": 200, \"tw_mm\": 200, \
+             \"tf_mm\": 13, \"r_mm\": 0",
+        )
+    });
+    assert_second_rejected(
+        &text,
+        SpliceError::InvalidBuiltUp(HSectionError::WebNotThinnerThanFlange),
+    );
+}
+
+#[test]
+fn a_splice_missing_a_field_rejects_only_that_splice() {
+    let text = three_with_second(|s| s.replace("\"auto\": true,", ""));
+    assert_second_rejected(&text, SpliceError::Malformed);
+}
+
+#[test]
+fn adding_to_an_empty_list_gives_id_1() {
+    let mut list = SpliceList::default();
+    assert_eq!(list.add(example_splice()), 1);
+    assert_eq!(list.splices()[0].id, 1);
+}
+
+#[test]
+fn adding_after_ids_1_and_4_gives_5_at_the_end() {
+    let mut list = list_of(vec![
+        example_splice(),
+        Splice {
+            id: 4,
+            ..example_splice()
+        },
+    ]);
+    assert_eq!(
+        list.add(Splice {
+            id: 1,
+            ..example_splice()
+        }),
+        5
+    );
+    let ids: Vec<u32> = list.splices().iter().map(|s| s.id).collect();
+    assert_eq!(ids, [1, 4, 5]);
+}
+
+#[test]
+fn repeated_ids_are_renumbered_when_read() {
+    let mut text = three_with_second(|s| s.replace("\"id\": 2", "\"id\": 1"));
+    text = text.replace("\"id\": 3", "\"id\": 7");
+    let ids: Vec<u32> = read_all(&text).splices().iter().map(|s| s.id).collect();
+    assert_eq!(ids, [1, 8, 7]);
+}
+
+#[test]
+fn list_kinds_and_tables_are_read_and_written_by_their_keys() {
+    for (list, key) in [
+        (HSectionList::Rolled, "\"rolled\""),
+        (HSectionList::FixedOuter, "\"fixed_outer\""),
+    ] {
+        assert_eq!(serde_json::to_string(&list).expect("書ける"), key);
+        assert_eq!(
+            serde_json::from_str::<HSectionList>(key).expect("読める"),
+            list
+        );
+    }
+    for (table, key) in [
+        (StandardTable::Beam, "\"standard-beam\""),
+        (StandardTable::Column, "\"standard-column\""),
+        (StandardTable::FixedOuterBeam, "\"sh-beam\""),
+    ] {
+        assert_eq!(serde_json::to_string(&table).expect("書ける"), key);
+        assert_eq!(
+            serde_json::from_str::<StandardTable>(key).expect("読める"),
+            table
+        );
+    }
+    assert!(serde_json::from_str::<HSectionList>("\"JIS\"").is_err());
+}
