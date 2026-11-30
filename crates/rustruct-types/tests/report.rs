@@ -18,7 +18,7 @@ fn sub(base: &'static str, sub: &'static str, value: f64) -> Expr {
 
 /// (B − 2·dh)·tF に B = 200、dh = 22、tF = 13 を入れる。(200 − 44) × 13 = 156 × 13 = 2028
 #[test]
-fn net_flange_area_reads_and_evaluates_by_hand() {
+fn net_area_reads_and_evaluates_by_hand() {
     let e = (sym("B", 200.0) - 2.0 * sub("d", "h", 22.0)) * sub("t", "F", 13.0);
     assert_eq!(e.value(), 2028.0);
     assert_eq!(e.symbolic_text(), "(B − 2·dh)·tF");
@@ -32,6 +32,34 @@ fn quotient_brackets_a_sum_above_and_a_product_below() {
     assert_eq!(e.value(), 2.0);
     assert_eq!(e.symbolic_text(), "(a + b)/(2·c)");
     assert_eq!(e.numeric_text(&plain), "(3 + 5)/(2 × 2)");
+}
+
+/// 積の項になった商には括弧が付き、商の分子の積には付かない。a = 6、b = 2、c = 3 で
+/// (a/b)·c = 9、a·(b/c) = 4、a·b/c = 4
+#[test]
+fn quotient_inside_a_product_is_bracketed() {
+    let (a, b, c) = (sym("a", 6.0), sym("b", 2.0), sym("c", 3.0));
+
+    let e = a.clone() / b.clone() * c.clone();
+    assert_eq!(e.value(), 9.0);
+    assert_eq!(e.symbolic_text(), "(a/b)·c");
+    assert_eq!(e.numeric_text(&plain), "(6/2) × 3");
+
+    let e = a.clone() * (b.clone() / c.clone());
+    assert_eq!(e.value(), 4.0);
+    assert_eq!(e.symbolic_text(), "a·(b/c)");
+    assert_eq!(e.numeric_text(&plain), "6 × (2/3)");
+
+    let e = a.clone() * b.clone() / c.clone();
+    assert_eq!(e.value(), 4.0);
+    assert_eq!(e.symbolic_text(), "a·b/c");
+
+    // 差の右と商の分子の商には付かない
+    assert_eq!(
+        (a.clone() - b.clone() / c.clone()).symbolic_text(),
+        "a − b/c"
+    );
+    assert_eq!((a / b / c).symbolic_text(), "a/b/c");
 }
 
 /// √(I/A) に I = 200、A = 8 を入れる。√25 = 5
@@ -128,12 +156,12 @@ fn symbol_text_is_base_then_subscript() {
 #[test]
 fn step_value_is_the_value_of_its_expression() {
     let expr = (sym("B", 200.0) - 2.0 * sub("d", "h", 22.0)) * sub("t", "F", 13.0);
-    let step = Step::new("フランジの有効断面積", expr.clone())
+    let step = Step::new("有効断面積", expr.clone())
         .with_symbol(Symbol::with_sub("A", "e"))
         .with_unit("mm²");
     assert_eq!(step.value(), expr.value());
     assert_eq!(step.value(), 2028.0);
-    assert_eq!(step.name(), "フランジの有効断面積");
+    assert_eq!(step.name(), "有効断面積");
     assert_eq!(step.symbol(), Some(Symbol::with_sub("A", "e")));
     assert_eq!(step.unit(), Some("mm²"));
     assert_eq!(step.expr(), &expr);
@@ -157,13 +185,12 @@ fn a_step_becomes_a_leaf_with_its_own_symbol_and_value() {
 /// 丸めた値で比べる判定は、丸めた値を葉に持つ。αJ = 1.1987 を小数 2 桁に四捨五入して 1.20 ≧ 1.2
 #[test]
 fn a_check_on_a_rounded_value_compares_the_rounded_leaf() {
-    let alpha_j =
-        Step::new("継手の伝達の比", Expr::num(1.1987)).with_symbol(Symbol::with_sub("α", "J"));
+    let alpha_j = Step::new("比", Expr::num(1.1987)).with_symbol(Symbol::with_sub("α", "J"));
     let rounded = alpha_j
         .as_rounded_sym(Rounding::places(2, Mode::HalfUp))
         .expect("記号がある");
     assert_eq!(rounded.value(), 1.2);
-    let check = Check::new("保有耐力接合", rounded, Relation::AtLeast, sym("α", 1.2));
+    let check = Check::new("比の下限", rounded, Relation::AtLeast, sym("α", 1.2));
     assert!(check.ok());
     assert_eq!(check.lhs().symbolic_text(), "αJ");
     assert_eq!(check.relation().symbol(), "≧");
@@ -196,7 +223,7 @@ fn stage_keeps_its_rows_in_order() {
         vec![
             Row::Step(step),
             Row::Check(check),
-            Row::Note("ボルト孔は 2 本".to_string()),
+            Row::Note("孔は 2 つ".to_string()),
         ],
     );
     assert_eq!(stage.name, "有効断面");

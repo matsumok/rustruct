@@ -42,7 +42,8 @@ impl fmt::Display for Symbol {
 }
 
 /// 式の木。葉は記号と値の組（[`Expr::Sym`]）か式の中の定数（[`Expr::Num`]）。
-/// 演算子（`+`・`-`・`*`・`/`）で組み、f64 は定数の葉になる（`2.0 * dh` は `2·dh`）
+/// 演算子（`+`・`-`・`*`・`/`）で組み、f64 は定数の葉になる（`2.0 * dh` は `2·dh`）。
+/// 地の文の括弧は結びの強さで付き、積の項になった商にも付く（`η·(Iw/I0)·MyB`）
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     /// 記号と、その値。数値の式では値を書く。π のような定数も記号で持てる
@@ -198,6 +199,9 @@ enum Precedence {
     /// 数値の式の中の負の数。どこに置いても括弧に入る
     Negative,
     Additive,
+    /// 商。積の項になれば括弧に入る（`a·(b/c)`、`(a/b)·c`）。地の文で `a·b/c` を `a/(b·c)` と読ませない
+    Quotient,
+    /// 積
     Multiplicative,
     /// 冪と平方根
     Power,
@@ -220,7 +224,8 @@ impl TextWriter<'_> {
             Expr::Num(value) if *value < 0.0 => Precedence::Negative,
             Expr::Sym { .. } | Expr::Num(_) => Precedence::Atom,
             Expr::Add(..) | Expr::Sub(..) => Precedence::Additive,
-            Expr::Mul(..) | Expr::Div(..) => Precedence::Multiplicative,
+            Expr::Mul(..) => Precedence::Multiplicative,
+            Expr::Div(..) => Precedence::Quotient,
             Expr::Pow(..) | Expr::Sqrt(..) => Precedence::Power,
             Expr::Min(_) | Expr::Max(_) | Expr::Paren(_) => Precedence::Atom,
         }
@@ -239,14 +244,9 @@ impl TextWriter<'_> {
             Expr::Add(l, r) => {
                 self.infix(l, " + ", r, Precedence::Additive, Precedence::Additive, out)
             }
-            Expr::Sub(l, r) => self.infix(
-                l,
-                " − ",
-                r,
-                Precedence::Additive,
-                Precedence::Multiplicative,
-                out,
-            ),
+            Expr::Sub(l, r) => {
+                self.infix(l, " − ", r, Precedence::Additive, Precedence::Quotient, out)
+            }
             Expr::Mul(l, r) => self.infix(
                 l,
                 self.times,
@@ -255,14 +255,7 @@ impl TextWriter<'_> {
                 Precedence::Multiplicative,
                 out,
             ),
-            Expr::Div(l, r) => self.infix(
-                l,
-                "/",
-                r,
-                Precedence::Multiplicative,
-                Precedence::Power,
-                out,
-            ),
+            Expr::Div(l, r) => self.infix(l, "/", r, Precedence::Quotient, Precedence::Power, out),
             Expr::Pow(base, exponent) => {
                 self.operand(base, Precedence::Atom, out);
                 out.push_str(&superscript(*exponent));
