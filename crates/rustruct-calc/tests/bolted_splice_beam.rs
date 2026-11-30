@@ -1243,12 +1243,12 @@ fn case_1_demand_ratios() {
     assert_eq!(demand.short_term.shear, None);
     assert_eq!(demand.long_term.moment, None);
 
-    let shown = s.shown.demand.unwrap();
+    let shown = s.shown.demand.unwrap().ratios;
     assert_eq!(shown.short_term.moment, Some(0.77));
     assert_eq!(shown.long_term.shear, Some(0.45));
     assert_eq!(shown.short_term.shear, None);
     assert_eq!(shown.long_term.moment, None);
-    assert_eq!(s.shown.demand_ok, Some(true));
+    assert!(s.shown.demand.unwrap().ok);
 }
 
 /// 存在応力の符号を反転しても検定比は同じ（絶対値で検定する）。検定比 1.00 を超えると否。
@@ -1269,8 +1269,9 @@ fn demand_ratios_ignore_the_sign() {
 
     input.forces.short.m = Some(Moment::knm(-261.0));
     let over = solve(&input);
-    assert_eq!(over.shown.demand.unwrap().short_term.moment, Some(1.01));
-    assert_eq!(over.shown.demand_ok, Some(false));
+    let over = over.shown.demand.unwrap();
+    assert_eq!(over.ratios.short_term.moment, Some(1.01));
+    assert!(!over.ok);
 }
 
 /// 存在応力が全部空欄なら検定しない（検定比も存在応力の検定の段も無い）。梁継手は N を検定に使わない
@@ -1281,7 +1282,6 @@ fn blank_forces_are_not_checked() {
     let s = solve(&input);
     assert_eq!(s.demand, None);
     assert_eq!(s.shown.demand, None);
-    assert_eq!(s.shown.demand_ok, None);
     assert!(
         s.stages()
             .iter()
@@ -1569,7 +1569,7 @@ fn ultimate_values_are_the_stage_values() {
         };
         assert_eq!(checks_of("最大曲げ耐力"), [s.shown.alpha_j_holds]);
         let demand_checks = checks_of("存在応力の検定");
-        match s.shown.demand_ok {
+        match s.shown.demand.map(|d| d.ok) {
             Some(ok) => {
                 assert_eq!(demand_checks.len(), 2);
                 assert_eq!(demand_checks.iter().all(|&c| c), ok);

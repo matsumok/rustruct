@@ -863,6 +863,30 @@ impl DemandRatios {
     }
 }
 
+/// 表示する存在応力の検定。丸めた検定比とその可否を一組で持つ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DemandCheck {
+    /// 検定比（小数 2 桁に切り上げ）。空欄の量は `None`
+    pub ratios: Allowable<DemandRatios>,
+    /// 丸めた検定比がすべて 1.00 以下
+    pub ok: bool,
+}
+
+impl DemandCheck {
+    fn shown(demand: Allowable<DemandRatios>) -> Self {
+        let ratios = Allowable {
+            long_term: demand.long_term.rounded(),
+            short_term: demand.short_term.rounded(),
+        };
+        let ok = ratios
+            .long_term
+            .values()
+            .chain(ratios.short_term.values())
+            .all(|r| r <= 1.0);
+        Self { ratios, ok }
+    }
+}
+
 /// 表示値。[`display`] の規則で丸めた値。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown {
@@ -909,10 +933,8 @@ pub struct Shown {
     pub l1: Length,
     /// L2（m で小数 2 桁に切り捨て）
     pub l2: Length,
-    /// 検定比（小数 2 桁に切り上げ）。存在応力の M・Q が全部空欄なら `None`
-    pub demand: Option<Allowable<DemandRatios>>,
-    /// 丸めた検定比がすべて 1.00 以下。検定しなければ `None`
-    pub demand_ok: Option<bool>,
+    /// 存在応力の検定（丸めた検定比と可否）。存在応力の M・Q が全部空欄なら `None`
+    pub demand: Option<DemandCheck>,
 }
 
 /// 梁継手の性能。値は計算書の段の式の木から取る。
@@ -1891,11 +1913,7 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
     let warnings = warnings(input, &layout);
     let prop = display::SECTION_PROPERTY;
     let rounded_ratios = ratios.rounded();
-    let shown_demand = demand.map(|d| Allowable {
-        long_term: d.long_term.rounded(),
-        short_term: d.short_term.rounded(),
-    });
-    let alpha_j_check = display::ALPHA_J_CHECK.apply(ultimate.alpha_j);
+    let alpha_j_rounded = display::ALPHA_J_CHECK.apply(ultimate.alpha_j);
     let shown = Shown {
         dz: SectionModulus::cm3(display::DESIGN_SECTION_MODULUS.apply(effective.ze.as_cm3())),
         daw: Area::cm2(display::DESIGN_SHEAR_AREA.apply(effective.aew.as_cm2())),
@@ -1919,22 +1937,16 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         mu: cap_moment(ultimate.mu),
         mp: cap_moment(ultimate.mp),
         alpha_j: if alpha_j_holds {
-            display::ALPHA_J_HOLDS.apply(alpha_j_check)
+            display::ALPHA_J_HOLDS.apply(alpha_j_rounded)
         } else {
-            alpha_j_check
+            alpha_j_rounded
         },
         alpha_j_holds,
         base_below_alpha,
         lq: Length::m(display::LQ.apply(ultimate_shear.lq.as_m())),
         l1: Length::m(display::BRACING.apply(bracing.l1.as_m())),
         l2: Length::m(display::BRACING.apply(bracing.l2.as_m())),
-        demand: shown_demand,
-        demand_ok: shown_demand.map(|d| {
-            d.long_term
-                .values()
-                .chain(d.short_term.values())
-                .all(|r| r <= 1.0)
-        }),
+        demand: demand.map(DemandCheck::shown),
     };
 
     BeamSpliceSolution {
