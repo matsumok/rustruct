@@ -155,8 +155,8 @@ pub enum Field {
 }
 
 impl Field {
-    /// 欄の名と記号。標準の決め方の範囲外の理由に書く
-    pub(super) fn name(self) -> &'static str {
+    /// 欄の名と記号。標準の決め方の範囲外の理由と、継手リストの計算できない継手の理由に書く
+    pub fn name(self) -> &'static str {
         match self {
             Self::Section => "断面",
             Self::BoltSize => "呼び径",
