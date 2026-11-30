@@ -45,11 +45,13 @@ pub struct BoltSpec {
 /// フランジ添板の継手の諸元（継手の片側）。外添板の幅は呼称幅（圧延 H 形鋼・外法一定 H 形鋼）か
 /// B（溶接組立 H 形鋼）なので持たない。内添板の長さは外添板と同じなので持たない。
 /// 千鳥は g2 があり m_f = 2 の並び（持たずに導く）。
+/// 材軸方向のピッチ p とはしあき e も持たない。GLOSSARY の継手の諸元はピッチ・はしあきを含むが、
+/// 継手ごとに変えない標準の値で、計算核が決める。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FlangeSplice {
-    /// 材軸方向のボルトの本数 nF
+    /// 継手の片側の材軸方向の列数 nF
     pub n_f: u32,
-    /// 材軸と直交する方向のボルトの列の数 mF
+    /// 幅方向の本数 mF
     pub m_f: u32,
     /// ゲージ g1
     pub g1: Length,
@@ -78,7 +80,8 @@ pub struct InnerPlate {
     pub width: Length,
 }
 
-/// ウェブ添板の継手の諸元（継手の片側）。
+/// ウェブ添板の継手の諸元（継手の片側）。材軸方向のピッチ PL とはしあき e は持たない
+/// （フランジと同じく、継手ごとに変えない標準の値で計算核が決める）。持つピッチはせい方向の Pc だけ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WebSplice {
     /// せい方向のボルトの本数 mW

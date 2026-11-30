@@ -111,7 +111,10 @@ impl Serialize for SpliceList {
     }
 }
 
-/// 書く数。有効数字 15 桁に丸めて単位の換算の 2 進の誤差を落とし、整数は整数で書く
+/// 書く数。有効数字 15 桁に丸めて単位の換算の 2 進の誤差を落とし、整数は整数で書く。
+/// 15 桁はエージェントの判断（ADR site-0003）。表示の丸めの [`crate::rounding::CLEAN_FIGURES`]（12 桁）とは
+/// 別の規則で、保存は打った入力をそのまま残すので、f64 が 10 進に戻せる 15 桁までを残す。
+/// 有限でない数は書かない（JSON に無く、`null` になって読み戻せない）。画面の入力の検査が先に断る。
 #[derive(Debug, Clone, Copy)]
 struct Number(f64);
 
@@ -120,6 +123,7 @@ const EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
 
 impl Serialize for Number {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        debug_assert!(self.0.is_finite(), "有限でない数は保存しない: {}", self.0);
         let rounded: f64 = format!("{:.14e}", self.0).parse().unwrap_or(self.0);
         if rounded.fract() == 0.0 && rounded.abs() < EXACT_INTEGER {
             serializer.serialize_i64(rounded as i64)

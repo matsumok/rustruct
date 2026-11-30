@@ -29,7 +29,61 @@ H 形鋼の梁継手と柱継手（高力ボルト摩擦接合の添板継手）
 
 ## 保存
 
-ブラウザに自動で保存し、ファイルに書き出して読み込める。形式は ADR site-0003 の JSON で、形式バージョンは 1 から始める。形は保存形式の Issue（#167）で決める。サーバーには置かない（ADR site-0002）。
+ブラウザに自動で保存し、ファイルに書き出して読み込める。形式は ADR site-0003 の JSON で、形式バージョンは 1 から始める。形は下の節「保存形式」。サーバーには置かない（ADR site-0002）。
+
+## 保存形式」の節を足す -->
+
+## 保存形式
+
+形式は ADR site-0003 の JSON で、version 1（2026-12-01、#167）。量のキーと単位、数の書き方も ADR site-0003。
+
+```json
+{
+  "version": 1,
+  "tool": "bolted-splice",
+  "splices": [
+    {
+      "id": 1,
+      "member": "beam",
+      "section": {"list": "rolled", "designation": "H-400×200×8×13"},
+      "grade": "400",
+      "bolt": {"kind": "S10T", "size": "M20"},
+      "clearance_mm": 10,
+      "auto": true,
+      "origin": {"kind": "rules", "outside_table": false},
+      "flange": {"n_f": 3, "m_f": 2, "g1_mm": 120, "g2_mm": null,
+                 "outer": {"t_mm": 9, "length_mm": 410},
+                 "inner": {"t_mm": 9, "width_mm": 80}},
+      "web": {"m_w": 3, "n_w": 1, "p_c_mm": 60, "shifted": false,
+              "plate": {"t_mm": 6, "width_mm": 200, "length_mm": 170}},
+      "forces": {"long":  {"m_knm": null, "q_kn": null, "n_kn": null},
+                 "short": {"m_knm": 120,  "q_kn": 80,   "n_kn": null}},
+      "remark": "2 階 大梁",
+      "detailed": false
+    }
+  ]
+}
+```
+
+諸元の数は形を示すための例で、標準の継手の表の値ではない。書くときは 2 字下げで、キーは上の順。
+
+- `splices` の並びが継手リストの順
+- `section`: 一覧の断面は `{"list": "rolled" | "fixed_outer", "designation": 断面の名}`。寸法は保存せず一覧から引く（一覧の行を消さない約束、ADR materials-0006）。溶接組立 H 形鋼は `{"list": "built_up", "h_mm", "b_mm", "tw_mm", "tf_mm", "r_mm"}`。一覧の種類の字は標準の継手の表の `shape` と同じ。画面の呼び名（JIS・SH・BH）は保存しない
+- `origin`: `{"kind": "standard", "table": "standard-beam" | "standard-column" | "sh-beam", "name": 表の中の名 | null}`、`{"kind": "rules", "outside_table": 標準の継手の表を読めて行が無かったか}`、`{"kind": "manual"}`
+- 外添板の幅、内添板の長さ、千鳥かどうかは保存しない（呼称幅か B、外添板の長さ、g2 と mF から導く）
+- 空欄の存在応力は `null`。N は符号つきで圧縮が正、M・Q は負も受ける
+- 継手の諸元を保存する理由は節「Model」
+
+### id
+
+- 継手を足すときは今の最大 + 1（空なら 1）。消した継手の id は、最大でなければ再び使わない
+- 読むときに重なった id は、前の継手の id を残し、後の継手を並びの最大 + 1 に振り直す。重ならない id は変えない
+
+### 読み方
+
+- `tool` と `version` を先に確かめ、継手の形はその後に見る。`tool` が `bolted-splice` でないか、`tool`・`version` が無ければ「継手リストのファイルではない」、`version` が 1 より大きければ「新しい版のファイルで読めない」。JSON として読めなければ「ファイルの形が読めない」。どれもリスト全体を読まない
+- 古い版を読む変換はここに置く（version 1 の間は無い）
+- 読めない継手: 一覧に無い断面の名、知らない部材・一覧の種類・級・ボルトの種類・呼び径・標準の継手の表、寸法の規則を外れた溶接組立 H 形鋼、欄が足りないか値の形が違う継手は、その継手だけを、ファイルの中の位置と書かれた id と理由を添えて返す。ほかの継手は読む。読めない継手が 1 つあればリスト全体を捨てる案は、1 つの継手のためにほかの記録を失うので退けた
 
 ## 出典
 
