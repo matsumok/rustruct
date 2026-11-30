@@ -53,6 +53,13 @@ impl SectionInput {
     pub fn is_built_up(self) -> bool {
         self.built_up
     }
+
+    /// 標準の値を引く呼称幅。圧延 H 形鋼と外法一定 H 形鋼は呼称幅 Bs が標準の値の表にあればそれ、
+    /// 溶接組立 H 形鋼は B の最寄りの呼称幅（ちょうど中間は大きい方）で、差が 12.5 mm 以下のとき。
+    /// ほかは `None`。標準の決め方と、呼称幅の標準の呼び径の警告が使う。外添板の幅 b1 は呼称幅 Bs のまま
+    pub fn standard_width(self) -> Option<Length> {
+        super::standard::standard_width(self)
+    }
 }
 
 /// 母材の全断面の断面性能。A・I0・Iy・iy・Zp0 はフィレットを含む [`HSection`] の値、
