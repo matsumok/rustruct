@@ -73,10 +73,12 @@ pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
     );
 
     out.push_str(
-        "/* 状態: 組み込みの variant が無いもの。ARIA の無い要素の data-state と、今いるページの aria-current。\n\
+        "/* 状態: 組み込みの variant が無いもの。ARIA の無い要素の data-state と、今いるページの aria-current と、\n\
+         \x20  一覧から選ぶ欄の一覧でキーボードやポインタが指している行の data-highlighted（primitives が付ける）。\n\
          \x20  クラスは 1 本にし、状態の差分だけをこの variant で書く（ADR site-0016） */\n\
          @custom-variant error (&[data-state=\"error\"]);\n\
-         @custom-variant here (&[aria-current=\"page\"]);\n\n",
+         @custom-variant here (&[aria-current=\"page\"]);\n\
+         @custom-variant highlighted (&[data-highlighted=\"true\"]);\n\n",
     );
 
     // static: クラスで使わない色も変数を出す。図の SVG が `var(--color-seq-3)` で引く（charta の CSS 変数の書き方）
@@ -127,6 +129,13 @@ pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
     for (name, value) in &tokens.shell {
         out.push_str(&format!("  --spacing-{name}: {value};\n"));
     }
+    out.push_str(
+        "  /* 一覧から選ぶ欄の一覧の高さ: 欄と同じ高さ（h-6）の行 8 つ。max-h-listbox */\n",
+    );
+    out.push_str(&format!(
+        "  --spacing-listbox: {}px;\n",
+        listbox_height(&tokens)?
+    ));
 
     out.push_str("\n  /* 角丸: radius-<n> を rounded-<n> で使う */\n");
     out.push_str("  --radius-*: initial;\n");
@@ -340,6 +349,18 @@ fn page_width(tokens: &Tokens, gap: &str) -> Result<u32, Error> {
     let column = px(&tokens.widths, "column", "width-column")?;
     let gutter = px(&tokens.shell, gap, gap)?;
     Ok(column * 2 + gutter * 2 + 1)
+}
+
+/// 一覧から選ぶ欄の一覧の高さ（px）。行の高さは欄と同じ `space-6`（`h-6`）で、8 行。行の高さと行の数から
+/// 決まるので、tokens.json には持たずに導く（ADR site-0022）
+fn listbox_height(tokens: &Tokens) -> Result<u32, Error> {
+    let row: u32 = tokens
+        .spacing
+        .iter()
+        .find(|(n, _)| n == "6")
+        .and_then(|(_, v)| v.strip_suffix("px")?.parse().ok())
+        .ok_or_else(|| Error::Shape("space-6 が px の整数でない".into()))?;
+    Ok(row * 8)
 }
 
 impl Tokens {
@@ -622,6 +643,7 @@ mod tests {
         for line in [
             r#"@custom-variant error (&[data-state="error"]);"#,
             r#"@custom-variant here (&[aria-current="page"]);"#,
+            r#"@custom-variant highlighted (&[data-highlighted="true"]);"#,
         ] {
             assert!(css.contains(line), "{line} が無い:\n{css}");
         }
@@ -826,6 +848,12 @@ mod tests {
         }
     }
 
+    /// 一覧から選ぶ欄の一覧の高さは、欄と同じ高さ（space-6）の行 8 つ。max-h-listbox で使う
+    #[test]
+    fn the_listbox_is_eight_rows_as_tall_as_a_field() {
+        assert!(css().contains("--spacing-listbox: 224px;"), "{}", css()); // 8 × 28
+    }
+
     #[test]
     fn layout_widths_are_usable_as_tailwind_container_sizes() {
         // 本文の1単位（ui-decisions「列の単位」）。max-w-column / w-column で使う
@@ -841,7 +869,8 @@ mod tests {
     fn the_page_width_follows_the_gap_of_the_layout_not_a_fixed_space_step() {
         // gap を space-1 と space-2 にすると、本文の箱は 2 × 335 + 2 × 4 + 1 と 2 × 335 + 2 × 8 + 1
         let json = r##"{"color":{"tokens":[]},"type":{"families":{},"groups":[]},
-            "spacing":{"tokens":[{"name":"space-1","value":"4px"},{"name":"space-2","value":"8px"}]},
+            "spacing":{"tokens":[{"name":"space-1","value":"4px"},{"name":"space-2","value":"8px"},
+                {"name":"space-6","value":"28px"}]},
             "radius":{"tokens":[]},
             "layout":{"tokens":[{"name":"width-column","value":"335px"},
                 {"name":"gap","value":{"md":"{space-1}","lg":"{space-2}"}}]},

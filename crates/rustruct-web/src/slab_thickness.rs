@@ -353,7 +353,7 @@ pub(crate) fn SlabThicknessPage() -> Element {
                 Column {
                     InputGroup {
                         inputs,
-                        layout: Layout::RowHeads(SlabField::on(SlabSheet::Conditions).map(|field| vec![field]).collect()),
+                        layout: Layout::RowHeads(SlabField::on(SlabSheet::Conditions).map(|field| vec![field].into()).collect()),
                         notes: vec![
                             "変形角とたわみ絶対量は空欄にすると判定に加えない".into(),
                             "変形増大係数は弾性たわみに乗じる".into(),

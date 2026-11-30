@@ -24,7 +24,7 @@ use crate::Route;
 use crate::chart::{self, PointTerm, PointValue, PointedFigure, Pointer, use_pointer};
 use crate::data;
 use crate::inputs::{
-    Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, use_inputs,
+    Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, use_inputs,
 };
 use crate::page::Page;
 use crate::sheet::Switch;
@@ -529,7 +529,7 @@ pub(crate) fn KirchhoffPlatePage() -> Element {
                                 onpress: move |index: usize| switch_material(&mut inputs.write(), Material::ALL[index]),
                             }
                         },
-                        layout: Layout::RowHeads(rows(chosen)),
+                        layout: Layout::RowHeads(rows(chosen).into_iter().map(Row::from).collect()),
                         record: outcome.read().record.clone(),
                         Block {
                             Caption { "最大値" }
