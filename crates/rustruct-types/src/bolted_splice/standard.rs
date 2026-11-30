@@ -23,7 +23,8 @@ const TABLE_BOLT_KIND: BoltKind = BoltKind::S10T;
 const TABLE_BOLT_SIZES: &[BoltSize] = &[BoltSize::M16, BoltSize::M20, BoltSize::M22];
 
 /// 標準の継手の表 1 つ。JSON の `{"schema", "table", "revision", "rows"}` を読む。
-/// `schema` が 1 でない表は理由を添えて読まない。`schema` が `rows` より前にあれば、`rows` の形を問わない
+/// `schema` が 1 でない表は理由を添えて読まない。`schema` は `rows` より前に置く（`rows` を読む前に形の版を確かめるため）。
+/// `rows` が `schema` より前にある表は、`schema` が 1 でなければその理由で、1 なら並びを理由に読まない
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandardSpliceTable {
     /// 表の形の版。読めるのは 1 だけ
@@ -36,7 +37,7 @@ pub struct StandardSpliceTable {
 
 /// 標準の継手の表の行。鍵（[`SpliceKey`]）と継手の諸元。
 /// 外法一定 H 形鋼の梁継手の表は `name`・`shape`・`shifted` を省き、`shape` は外法一定、`shifted` は無しと読む。
-/// 行だけを読むときも同じ既定で読む（どの表の行かを知らないため）
+/// 行は表を通してだけ読む（どの表の行かで既定が変わるため）
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandardSpliceRow {
     /// 表の中の継手名称。外法一定 H 形鋼の梁継手の表は持たない
@@ -177,6 +178,8 @@ pub fn rules_origin(member: Member, section: SectionRef, tables: &[StandardSplic
 enum TableError {
     /// 読めない形の版
     Schema(u32),
+    /// `rows` が `schema` より前にある
+    RowsBeforeSchema,
     /// 行を読めない。`index` は `rows` の中の位置（0 から）
     Row { index: usize, reason: RowError },
 }
@@ -199,6 +202,7 @@ impl fmt::Display for TableError {
                 f,
                 "標準の継手の表の形 schema {schema} は読めない（読めるのは schema {SCHEMA}）"
             ),
+            Self::RowsBeforeSchema => f.write_str("schema が rows より前に無い"),
             Self::Row { index, reason } => write!(f, "rows[{index}]: {reason}"),
         }
     }
@@ -288,22 +292,14 @@ impl RowRecord {
     }
 }
 
-/// 行だけを読む。どの表の行かを知らないので、外法一定 H 形鋼の梁継手の表の既定で読む
-impl<'de> Deserialize<'de> for StandardSpliceRow {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        RowRecord::deserialize(deserializer)?
-            .into_row(StandardTable::FixedOuterBeam)
-            .map_err(de::Error::custom)
-    }
-}
-
 impl<'de> Deserialize<'de> for StandardSpliceTable {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_map(TableVisitor)
     }
 }
 
-/// 表をキーの順に読む。`schema` を先に読んでいて 1 でなければ、`rows` を読まずに飛ばす
+/// 表をキーの順に読む。`rows` は `schema` を読んで 1 のときだけ読み、ほかは飛ばす。
+/// `schema` より前の `rows` は飛ばして覚えておき、`schema` が 1 なら並びを理由に断る
 struct TableVisitor;
 
 impl<'de> Visitor<'de> for TableVisitor {
@@ -318,12 +314,17 @@ impl<'de> Visitor<'de> for TableVisitor {
         let mut table: Option<String> = None;
         let mut revision: Option<String> = None;
         let mut rows: Option<Vec<RowRecord>> = None;
+        let mut rows_before_schema = false;
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
                 "schema" => schema = Some(map.next_value()?),
                 "table" => table = Some(map.next_value()?),
                 "revision" => revision = Some(map.next_value()?),
-                "rows" if schema.is_none_or(|s| s == SCHEMA) => rows = Some(map.next_value()?),
+                "rows" if schema == Some(SCHEMA) => rows = Some(map.next_value()?),
+                "rows" => {
+                    rows_before_schema |= schema.is_none();
+                    map.next_value::<IgnoredAny>()?;
+                }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }
@@ -332,6 +333,9 @@ impl<'de> Visitor<'de> for TableVisitor {
         let schema = schema.ok_or_else(|| de::Error::missing_field("schema"))?;
         if schema != SCHEMA {
             return Err(de::Error::custom(TableError::Schema(schema)));
+        }
+        if rows_before_schema {
+            return Err(de::Error::custom(TableError::RowsBeforeSchema));
         }
         let table = table.ok_or_else(|| de::Error::missing_field("table"))?;
         let table = StandardTable::deserialize(table.as_str().into_deserializer())?;

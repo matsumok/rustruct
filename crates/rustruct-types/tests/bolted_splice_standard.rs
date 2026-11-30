@@ -276,21 +276,18 @@ fn a_row_of_an_unknown_grade_or_bolt_size_is_refused() {
 }
 
 #[test]
-fn a_row_read_alone_takes_the_fixed_outer_beam_defaults() {
-    let row = r#"{
-      "grade": "400",
-      "section": {"h_mm": 600, "b_mm": 250, "tw_mm": 12, "tf_mm": 16},
-      "bolt": "M22",
-      "flange": {"n_f": 3, "m_f": 4, "g1_mm": 143, "g2_mm": 53,
-                 "outer": {"t_mm": 21, "length_mm": 473}, "inner": null},
-      "web": {"m_w": 3, "n_w": 3, "p_c_mm": 93,
-              "plate": {"t_mm": 13, "width_mm": 473, "length_mm": 293}},
-      "performance": {"my_knm": 4.5}
-    }"#;
-    let row: StandardSpliceRow = serde_json::from_str(row).expect("行が読める");
-    assert_eq!(row.shape, HSectionList::FixedOuter);
-    assert!(!row.web.shifted);
-    assert_eq!(row.marks, None);
+fn a_table_of_another_schema_with_its_rows_first_is_refused_for_the_schema() {
+    let text = r#"{"rows": [{"joint": "TEST-9"}], "schema": 2,
+                   "table": "standard-beam", "revision": "2000-01-01"}"#;
+    let error = read_error(text);
+    assert!(error.contains("schema 2"), "{error}");
+}
+
+#[test]
+fn a_table_with_its_rows_before_the_schema_is_refused_for_the_order() {
+    let text = r#"{"rows": [], "schema": 1, "table": "standard-beam", "revision": "2000-01-01"}"#;
+    let error = read_error(text);
+    assert!(error.contains("schema が rows より前に無い"), "{error}");
 }
 
 #[test]
