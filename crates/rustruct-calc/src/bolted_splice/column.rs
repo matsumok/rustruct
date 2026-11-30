@@ -33,17 +33,17 @@ pub struct ColumnSpliceInput {
     pub forces: Forces,
 }
 
-impl ColumnSpliceInput {
-    /// 同じ欄の梁継手の入力。検査と共通の計算はこの形で行う
-    fn as_beam(&self) -> BeamSpliceInput {
+/// 同じ欄の梁継手の入力。検査と共通の計算はこの形で行う
+impl From<&ColumnSpliceInput> for BeamSpliceInput {
+    fn from(input: &ColumnSpliceInput) -> Self {
         BeamSpliceInput {
-            section: self.section,
-            grade: self.grade,
-            bolt: self.bolt,
-            clearance: self.clearance,
-            flange: self.flange,
-            web: self.web,
-            forces: self.forces,
+            section: input.section,
+            grade: input.grade,
+            bolt: input.bolt,
+            clearance: input.clearance,
+            flange: input.flange,
+            web: input.web,
+            forces: input.forces,
         }
     }
 }
@@ -64,7 +64,7 @@ impl CheckedColumnSplice {
 /// 柱継手を検査する。欄の規則は梁継手と同じ（存在応力の N・M・Q が有限の数でないものも不正）で、
 /// 不正な欄をすべて欄の順に返すか、検査を通った継手を返す
 pub fn check(input: &ColumnSpliceInput) -> Result<CheckedColumnSplice, Vec<InvalidInput>> {
-    beam::check(&input.as_beam()).map(|_| CheckedColumnSplice { input: *input })
+    beam::check(&BeamSpliceInput::from(input)).map(|_| CheckedColumnSplice { input: *input })
 }
 
 /// 柱継手の計算書の記号（梁継手と共通の記号は `beam` の側）
@@ -363,18 +363,13 @@ fn inner_line_factor(pattern: FlangePattern) -> Option<f64> {
     }
 }
 
-/// 計算書の行の位置。`rows` の最初の判定の行の前（判定が無ければ末尾）
-fn before_checks(rows: &[Row]) -> usize {
-    rows.iter()
-        .position(|row| matches!(row, Row::Check(_)))
-        .unwrap_or(rows.len())
-}
-
-/// 計算書の行の位置。記号 `symbol` の行の次（その行が無ければ末尾）
+/// 計算書の行の位置。共通の段の記号 `symbol` の行の次。柱の行はこの行に続けて置くので、共通の段から
+/// この行が無くなれば、黙って位置を変えずに止まる
 fn after_symbol(rows: &[Row], symbol: Symbol) -> usize {
     rows.iter()
         .position(|row| matches!(row, Row::Step(step) if step.symbol() == Some(symbol)))
-        .map_or(rows.len(), |i| i + 1)
+        .map(|i| i + 1)
+        .unwrap_or_else(|| panic!("共通の段に記号 {symbol} の行が無い"))
 }
 
 /// 検査を通った柱継手の性能
@@ -386,7 +381,7 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         steps,
         values,
         shown: common_shown,
-    } = beam::evaluate_common(&input.as_beam());
+    } = beam::evaluate_common(&BeamSpliceInput::from(input));
     let section = input.section.dimensions();
     let web = &input.web;
     let (hh, bb, tw, tf) = (
@@ -470,7 +465,7 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         "N",
         Expr::min([leaf(&steps.p_f_plate), leaf(&steps.p_f_bolt)]),
     );
-    let at = before_checks(&common.flange.rows);
+    let at = after_symbol(&common.flange.rows, bsym::MF_CAP);
     common.flange.rows.insert(at, Row::Step(f_cap.clone()));
     let nw_cap = step(
         "ウェブの継手が伝えられる軸力",
@@ -514,7 +509,7 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         sym::RHO_NW,
         leaf(&nw_cap) / leaf(&nw),
     );
-    let at = before_checks(&common.transfer.rows);
+    let at = after_symbol(&common.transfer.rows, bsym::RHO_W);
     common.transfer.rows.splice(
         at..at,
         [Row::Step(rho_nf.clone()), Row::Step(rho_nw.clone())],

@@ -649,14 +649,11 @@ fn four_line_weak_axis_bolt_moment() {
     );
 }
 
-/// 千鳥のボルトで決まる弱軸の曲げは、片側の nF 本を内側の列に ⌊nF/2⌋、外側の列に ⌈nF/2⌉ 本に分けて
-/// Rs·⌊nF/2⌋·g1 + Rs·⌈nF/2⌉·(g1 + 2·g2)。溶接組立 H-400×300×12×20、M22、千鳥 5×2・g1 150・g2 40
+/// 千鳥の継手。溶接組立 H-400×300×12×20、M22、千鳥 5×2・g1 150・g2 40
 /// （へりあき (300 − 150 − 80)/2 = 35、斜めの間隔 √(45² + 40²) = 60.2 ≥ 55）、外添板 12×530（L_min =
-/// 2·(40 + 45·4 + 40) + 10）、内添板 12×110（cI = 40、75 − 40 = 35 ≥ 28）、ウェブ 3×1・Pc 60・添板 9×200×170。
-/// Rs·(2·150 + 3·230) = Rs·990
-#[test]
-fn staggered_weak_axis_bolt_moment_puts_the_extra_bolt_outside() {
-    let s = solve(&ColumnSpliceInput {
+/// 2·(40 + 45·4 + 40) + 10）、内添板 12×110（cI = 40、75 − 40 = 35 ≥ 28）、ウェブ 3×1・Pc 60・添板 9×200×170
+fn staggered() -> ColumnSpliceInput {
+    ColumnSpliceInput {
         section: built_up(400.0, 300.0, 12.0, 20.0, 0.0),
         flange: FlangeSplice {
             n_f: 5,
@@ -684,7 +681,37 @@ fn staggered_weak_axis_bolt_moment_puts_the_extra_bolt_outside() {
             },
         },
         ..case()
-    });
+    }
+}
+
+/// 千鳥の弱軸の孔の控除は、内側の列を Γ = 0.375 で数えた
+/// 2·tF·dh·((Γ·g1² + (g1 + 2·g2)²)/2 + 2·(1 + Γ)·dh²/12) + mW·dh·tw³/12
+/// = 2·20·24·((0.375·150² + 230²)/2 + 2·1.375·24²/12) + 3·24·12³/12 = 29,568,720 + 10,368 = 29,579,088
+#[test]
+fn staggered_weak_axis_deduction_counts_the_inner_line_by_gamma() {
+    let s = solve(&staggered());
+    let (tf, tw, dh, g1, g2, m_w, gamma): (f64, f64, f64, f64, f64, f64, f64) =
+        (20.0, 12.0, 24.0, 150.0, 40.0, 3.0, 0.375);
+    let formula = 2.0
+        * tf
+        * dh
+        * ((gamma * g1 * g1 + (g1 + 2.0 * g2).powi(2)) / 2.0
+            + 2.0 * (1.0 + gamma) * dh * dh / 12.0)
+        + m_w * dh * tw.powi(3) / 12.0;
+    assert_relative(formula, 29_579_088.0, REL, "式の値");
+    assert_relative(
+        s.weak.iy0.as_mm4() - s.weak.iye.as_mm4(),
+        formula,
+        REL,
+        "弱軸の孔の控除",
+    );
+}
+
+/// 千鳥のボルトで決まる弱軸の曲げは、片側の nF 本を内側の列に ⌊nF/2⌋、外側の列に ⌈nF/2⌉ 本に分けて
+/// Rs·⌊nF/2⌋·g1 + Rs·⌈nF/2⌉·(g1 + 2·g2) = Rs·(2·150 + 3·230) = Rs·990
+#[test]
+fn staggered_weak_axis_bolt_moment_puts_the_extra_bolt_outside() {
+    let s = solve(&staggered());
     assert_relative(
         s.weak.bolts.as_nmm(),
         s.rs.flange.as_n() * 990.0,
@@ -762,6 +789,35 @@ fn stages_are_named_in_order() {
         names(&solve(&with_short(Some(1000.0), None, None))),
         with_demand
     );
+}
+
+/// 共通の段に足す柱の行は、決まった行の次に並ぶ。Fcap は MF,cap の次、Ny は Qy の次、ρNf・ρNw は ρW の次で、
+/// どれも段の判定の行より前
+#[test]
+fn column_rows_follow_their_rows_in_the_common_stages() {
+    let stages = solve(&case()).stages();
+    let symbols = |name: &str| -> Vec<String> {
+        stage(&stages, name)
+            .rows
+            .iter()
+            .map(|row| match row {
+                Row::Step(step) => step.symbol().map_or_else(String::new, |s| s.to_string()),
+                Row::Check(_) => "判定".to_string(),
+                _ => String::new(),
+            })
+            .collect()
+    };
+    let follows = |name: &str, anchor: &str, rows: &[&str]| {
+        let symbols = symbols(name);
+        let at = symbols
+            .iter()
+            .position(|s| s == anchor)
+            .unwrap_or_else(|| panic!("段 {name} に {anchor} が無い"));
+        assert_eq!(&symbols[at + 1..at + 1 + rows.len()], rows, "段 {name}");
+    };
+    follows("フランジの継手", "MF,cap", &["Fcap", "判定"]);
+    follows("継手の許容耐力", "Qy", &["Ny"]);
+    follows("伝達の比", "ρW", &["ρNf", "ρNw", "判定"]);
 }
 
 /// 継手の側で見ないもの（圧縮の座屈・横座屈・軸力による Mu の低減、弱軸の最大耐力とせん断）は計算書に書く
@@ -876,18 +932,9 @@ fn joint_fields_are_checked_as_in_the_beam() {
     let mut input = case();
     input.flange.n_f = 1;
     input.flange.g1 = mm(0.0);
-    let beam_input = BeamSpliceInput {
-        section: input.section,
-        grade: input.grade,
-        bolt: input.bolt,
-        clearance: input.clearance,
-        flange: input.flange,
-        web: input.web,
-        forces: input.forces,
-    };
     assert_eq!(
         check(&input).expect_err("不正な継手"),
-        beam::check(&beam_input).expect_err("不正な継手")
+        beam::check(&BeamSpliceInput::from(&input)).expect_err("不正な継手")
     );
 }
 
@@ -896,18 +943,7 @@ fn joint_fields_are_checked_as_in_the_beam() {
 fn strong_axis_values_match_the_beam() {
     let input = case();
     let column = solve(&input);
-    let beam = beam::evaluate(
-        &beam::check(&BeamSpliceInput {
-            section: input.section,
-            grade: input.grade,
-            bolt: input.bolt,
-            clearance: input.clearance,
-            flange: input.flange,
-            web: input.web,
-            forces: input.forces,
-        })
-        .unwrap(),
-    );
+    let beam = beam::evaluate(&beam::check(&BeamSpliceInput::from(&input)).unwrap());
     assert_eq!(column.effective, beam.effective);
     assert_eq!(column.parts, beam.parts);
     assert_eq!(column.ultimate, beam.ultimate);
