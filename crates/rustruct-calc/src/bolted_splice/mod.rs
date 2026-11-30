@@ -17,6 +17,7 @@ use std::fmt;
 
 use rustruct_types::high_strength_bolt::BoltSize;
 use rustruct_types::quantity::Length;
+use rustruct_types::steel::SteelClass;
 
 pub use section::{FullSection, SectionInput};
 
@@ -60,6 +61,43 @@ pub mod display {
     pub const TRANSFER_RATIO: Rounding = Rounding::significant(3, Mode::HalfEven);
     /// 計算書の途中の値。有効 4 桁、規則 A（表示だけ）
     pub const REPORT_VALUE: Rounding = Rounding::significant(4, Mode::HalfEven);
+    /// αJ の判定。小数 2 桁に四捨五入した値を α と比べる
+    pub const ALPHA_J_CHECK: Rounding = Rounding::places(2, Mode::HalfUp);
+    /// α を満たす αJ の表示。判定の値（小数 2 桁）を小数 1 桁に切り捨てる
+    pub const ALPHA_J_HOLDS: Rounding = Rounding::places(1, Mode::Down);
+    /// Lq（m）。小数 2 桁に切り上げ
+    pub const LQ: Rounding = Rounding::places(2, Mode::Up);
+    /// L1・L2（m）。小数 2 桁に切り捨て
+    pub const BRACING: Rounding = Rounding::places(2, Mode::Down);
+    /// 存在応力の検定比。小数 2 桁に切り上げ。丸めた値が 1.00 以下で可
+    pub const DEMAND_RATIO: Rounding = Rounding::places(2, Mode::Up);
+}
+
+/// ボルトのせん断の破断強さの、引張強さ bσu に対する比。1 本・1 面の破断の力は
+/// この比·ねじ部の有効断面積 Abe·bσu
+const BOLT_SHEAR_FRACTURE_RATIO: f64 = 0.75;
+
+/// 保有耐力接合の下限。級で決まる（ADR bolted-splice-0004）
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Ductility {
+    /// αJ の判定の下限 α
+    alpha: f64,
+    /// Lq の係数 α'
+    alpha_shear: f64,
+}
+
+/// 級の保有耐力接合の下限。400 級は α 1.2・α' 1.3、490 級は α 1.1・α' 1.2
+fn ductility(class: SteelClass) -> Ductility {
+    match class {
+        SteelClass::C400 => Ductility {
+            alpha: 1.2,
+            alpha_shear: 1.3,
+        },
+        SteelClass::C490 => Ductility {
+            alpha: 1.1,
+            alpha_shear: 1.2,
+        },
+    }
 }
 
 /// 長期と短期の組。

@@ -1,11 +1,12 @@
 //! 梁継手。入口は 2 つ。継手の諸元を検査して不正な欄をすべて返すか検査を通った継手を返す [`check`] と、
-//! 検査を通った継手の性能を求める [`evaluate`]。性能の値は計算書の段（[`BeamSpliceSolution::stages`]）の
-//! 式の木から取り、段と値が食い違わない。式と判断は ADR bolted-splice-0004。
+//! 検査を通った継手の性能を求める [`evaluate`]。性能（継手の許容耐力・伝達の比・最大耐力と保有耐力接合・
+//! Lq・横補剛・存在応力の検定比）の値は計算書の段（[`BeamSpliceSolution::stages`]）の式の木から取り、
+//! 段と値が食い違わない。式と判断は ADR bolted-splice-0004。
 
 use rustruct_types::bolted_splice::{
     BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, WebSplice,
 };
-use rustruct_types::high_strength_bolt::{BoltSize, FrictionPlanes};
+use rustruct_types::high_strength_bolt::{BoltSize, FrictionPlanes, THREAD_AREA_RATIO};
 use rustruct_types::quantity::{
     Area, Force, Length, Moment, SecondMomentOfArea, SectionModulus, Stress,
 };
@@ -17,8 +18,8 @@ use super::standard::{
     SHIFT_EXTRA_LENGTH, WEB_MOMENT_SHARE, WEB_PITCH,
 };
 use super::{
-    Allowable, BoltLayout, Field, FullSection, InvalidInput, Reason, SectionInput, Warning,
-    display, min_edge_distance,
+    Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Reason,
+    SectionInput, Warning, display, ductility, min_edge_distance,
 };
 
 /// 梁継手の入力。断面・母材の級・高力ボルト・クリアランスと継手の諸元、存在応力。
@@ -32,7 +33,7 @@ pub struct BeamSpliceInput {
     pub clearance: Length,
     pub flange: FlangeSplice,
     pub web: WebSplice,
-    /// 存在応力。検定はチケット #173 が足す。ここでは有限の数かだけを見る
+    /// 存在応力。M・Q を絶対値で検定する。梁継手は N を使わない（検査は有限の数かだけを見る）
     pub forces: Forces,
 }
 
@@ -592,6 +593,49 @@ mod sym {
     pub const RHO_A: Symbol = Symbol::with_sub("ρ", "A");
     pub const RHO_F: Symbol = Symbol::with_sub("ρ", "F");
     pub const RHO_W: Symbol = Symbol::with_sub("ρ", "W");
+    pub const SIGMA_U: Symbol = Symbol::with_sub("σ", "u");
+    pub const B_SIGMA_U: Symbol = Symbol::with_sub("bσ", "u");
+    pub const ABE: Symbol = Symbol::with_sub("A", "be");
+    pub const E: Symbol = Symbol::new("e");
+    pub const GAMMA: Symbol = Symbol::new("γ");
+    pub const SUM_ABS_Y: Symbol = Symbol::new("Σ|y|");
+    pub const ZPE: Symbol = Symbol::with_sub("Z", "pe");
+    pub const M1: Symbol = Symbol::with_sub("M", "1");
+    pub const A1: Symbol = Symbol::with_sub("A", "1");
+    pub const A2: Symbol = Symbol::with_sub("A", "2");
+    pub const A3: Symbol = Symbol::with_sub("A", "3");
+    pub const FP: Symbol = Symbol::new("FP");
+    pub const K_W: Symbol = Symbol::with_sub("k", "W");
+    pub const BHW: Symbol = Symbol::with_sub("bH", "w");
+    pub const B1_ULT: Symbol = Symbol::with_sub("B", "1");
+    pub const B2_ULT: Symbol = Symbol::with_sub("B", "2");
+    pub const PL_ZPE: Symbol = Symbol::with_sub("PL", "Zpe");
+    pub const B3_ULT: Symbol = Symbol::with_sub("B", "3");
+    pub const WP: Symbol = Symbol::new("WP");
+    pub const M2: Symbol = Symbol::with_sub("M", "2");
+    pub const MU_ULT: Symbol = Symbol::with_sub("M", "u");
+    pub const MP: Symbol = Symbol::with_sub("M", "p");
+    pub const ALPHA_J: Symbol = Symbol::with_sub("α", "J");
+    pub const ALPHA: Symbol = Symbol::new("α");
+    pub const C1: Symbol = Symbol::with_sub("C", "1");
+    pub const C2: Symbol = Symbol::with_sub("C", "2");
+    pub const C3: Symbol = Symbol::with_sub("C", "3");
+    pub const QU: Symbol = Symbol::with_sub("Q", "u");
+    pub const ALPHA_SHEAR: Symbol = Symbol::new("α'");
+    pub const LQ: Symbol = Symbol::with_sub("L", "q");
+    pub const LAMBDA: Symbol = Symbol::new("λ");
+    pub const K: Symbol = Symbol::new("k");
+    pub const LAMBDA2: Symbol = Symbol::with_sub("λ", "2");
+    pub const L1: Symbol = Symbol::with_sub("L", "1");
+    pub const L2: Symbol = Symbol::with_sub("L", "2");
+    pub const M_LONG: Symbol = Symbol::with_sub("M", "L");
+    pub const Q_LONG: Symbol = Symbol::with_sub("Q", "L");
+    pub const M_SHORT: Symbol = Symbol::with_sub("M", "S");
+    pub const Q_SHORT: Symbol = Symbol::with_sub("Q", "S");
+    pub const R_M_LONG: Symbol = Symbol::with_sub("r", "M,L");
+    pub const R_Q_LONG: Symbol = Symbol::with_sub("r", "Q,L");
+    pub const R_M_SHORT: Symbol = Symbol::with_sub("r", "M,S");
+    pub const R_Q_SHORT: Symbol = Symbol::with_sub("r", "Q,S");
 }
 
 /// 記号と単位のある計算の行
@@ -726,6 +770,123 @@ impl TransferRatios {
     }
 }
 
+/// 最大曲げ耐力と、保有耐力接合の αJ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UltimateMoment {
+    /// 有効断面の塑性断面係数 Zpe。フランジの孔は常に、ウェブの孔は nF < nW + 2 のときだけ除く
+    pub zpe: SectionModulus,
+    /// 母材の有効断面の最大曲げ耐力 M1 = Zpe·σu
+    pub base: Moment,
+    /// フランジのボルトの破断 A1 = γ·nF·mF·0.75·Abe·bσu
+    pub flange_bolts: Force,
+    /// フランジのはしあきの破断 A2 = nF·mF·e·tF·σu
+    pub flange_end: Force,
+    /// フランジ添板の破断 A3 = PL_AeF·σu
+    pub flange_plates: Force,
+    /// フランジの継手の最大耐力 FP = min(A1, A2, A3)
+    pub flange: Force,
+    /// ウェブの継手の最大耐力。mW = 1 では `None`（WP の項は 0）
+    pub web: Option<UltimateWeb>,
+    /// 継手の最大曲げ耐力 M2 = FP·(H − tF) + WP·bHw/2
+    pub joint: Moment,
+    /// 最大曲げ耐力 Mu = min(M1, M2)
+    pub mu: Moment,
+    /// 全塑性モーメント Mp = Zp0·F
+    pub mp: Moment,
+    /// 継手の耐力比 αJ = Mu/Mp
+    pub alpha_j: f64,
+    /// 級で決まる αJ の下限 α
+    pub alpha: f64,
+}
+
+/// ウェブの継手の最大耐力（mW ≥ 2）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UltimateWeb {
+    /// 中央より上と下のボルトの組の力の間の距離 bHw = 2·(中央より上の行の yj の和)/kW
+    pub lever_arm: Length,
+    /// ウェブのボルトの破断 B1 = 2·nW·2·kW·0.75·Abe·bσu
+    pub bolts: Force,
+    /// ウェブのはしあきの破断 B2 = nW·2·kW·e·tw·σu
+    pub end: Force,
+    /// ウェブ添板の有効断面の塑性断面係数 PL_Zpe
+    pub plate_plastic_modulus: SectionModulus,
+    /// ウェブ添板の破断 B3 = PL_Zpe·σu/(bHw/2)
+    pub plates: Force,
+    /// ウェブの継手の最大耐力 WP = min(B1, B2, B3)
+    pub capacity: Force,
+}
+
+/// 最大せん断耐力と最小せん断スパン長。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UltimateShear {
+    /// ウェブ添板の破断 C1 = PL_AeW·σu/√3
+    pub web_plates: Force,
+    /// 母材のウェブの破断 C2 = AeW·σu/√3
+    pub base: Force,
+    /// ウェブのボルト全部の破断 C3 = 2·nW·mW·0.75·Abe·bσu
+    pub bolts: Force,
+    /// 最大せん断耐力 Qu = min(C1, C2, C3)
+    pub qu: Force,
+    /// 最小せん断スパン長 Lq = 2·α'·Mp/Qu
+    pub lq: Length,
+}
+
+/// 横補剛の長さ。母材だけで決まる。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LateralBracing {
+    /// 横補剛の要らない長さ L1 = λ·iy
+    pub l1: Length,
+    /// 梁端の横補剛の間隔 L2 = min(k·Af/H, λ2·iy)
+    pub l2: Length,
+}
+
+/// 長期か短期の存在応力の検定比。存在応力が空欄の量は `None`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DemandRatios {
+    /// 曲げ |M|/My（長期は My の長期）
+    pub moment: Option<f64>,
+    /// せん断 |Q|/Qy（長期は Qy の長期）
+    pub shear: Option<f64>,
+}
+
+impl DemandRatios {
+    fn rounded(self) -> Self {
+        let r = |x: Option<f64>| x.map(|x| display::DEMAND_RATIO.apply(x));
+        Self {
+            moment: r(self.moment),
+            shear: r(self.shear),
+        }
+    }
+
+    fn values(self) -> impl Iterator<Item = f64> {
+        [self.moment, self.shear].into_iter().flatten()
+    }
+}
+
+/// 表示する存在応力の検定。丸めた検定比とその可否を一組で持つ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DemandCheck {
+    /// 検定比（小数 2 桁に切り上げ）。空欄の量は `None`
+    pub ratios: Allowable<DemandRatios>,
+    /// 丸めた検定比がすべて 1.00 以下
+    pub ok: bool,
+}
+
+impl DemandCheck {
+    fn shown(demand: Allowable<DemandRatios>) -> Self {
+        let ratios = Allowable {
+            long_term: demand.long_term.rounded(),
+            short_term: demand.short_term.rounded(),
+        };
+        let ok = ratios
+            .long_term
+            .values()
+            .chain(ratios.short_term.values())
+            .all(|r| r <= 1.0);
+        Self { ratios, ok }
+    }
+}
+
 /// 表示値。[`display`] の規則で丸めた値。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown {
@@ -755,6 +916,25 @@ pub struct Shown {
     pub ratios: TransferRatios,
     /// 丸めた伝達の比（参考の 2 つを除く 5 つ）がすべて 1.00 以上。母材の有効断面の耐力を伝える
     pub transfers: bool,
+    /// Mu（kN·m で有効 3 桁に切り捨て）
+    pub mu: Moment,
+    /// Mp（kN·m で有効 3 桁に切り捨て）
+    pub mp: Moment,
+    /// αJ。α を満たせば、小数 2 桁に四捨五入した値を小数 1 桁に切り捨てた値。満たさなければ小数 2 桁に
+    /// 四捨五入した値
+    pub alpha_j: f64,
+    /// αJ を小数 2 桁に四捨五入した値が α 以上
+    pub alpha_j_holds: bool,
+    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満。母材の有効断面で決まり、継手では α を満たせない
+    pub base_below_alpha: bool,
+    /// Lq（m で小数 2 桁に切り上げ）
+    pub lq: Length,
+    /// L1（m で小数 2 桁に切り捨て）
+    pub l1: Length,
+    /// L2（m で小数 2 桁に切り捨て）
+    pub l2: Length,
+    /// 存在応力の検定（丸めた検定比と可否）。存在応力の M・Q が全部空欄なら `None`
+    pub demand: Option<DemandCheck>,
 }
 
 /// 梁継手の性能。値は計算書の段の式の木から取る。
@@ -772,6 +952,11 @@ pub struct BeamSpliceSolution {
     pub parts: PartCapacities,
     pub joint: JointCapacity,
     pub ratios: TransferRatios,
+    pub ultimate: UltimateMoment,
+    pub ultimate_shear: UltimateShear,
+    pub bracing: LateralBracing,
+    /// 存在応力の検定比。表示した（丸めた）継手の許容耐力で割る。存在応力の M・Q が全部空欄なら `None`
+    pub demand: Option<Allowable<DemandRatios>>,
     pub layout: BoltLayout,
     /// 警告。[`Warning`] の宣言の順
     pub warnings: Vec<Warning>,
@@ -781,7 +966,8 @@ pub struct BeamSpliceSolution {
 
 impl BeamSpliceSolution {
     /// 計算書の段。材料、断面性能、有効断面、母材の有効断面の許容耐力、分担、フランジの継手、ウェブの継手、
-    /// 継手の許容耐力、伝達の比の順
+    /// 継手の許容耐力、伝達の比、最大曲げ耐力、最大せん断耐力と Lq、横補剛、存在応力の検定の順。
+    /// 存在応力の検定は、存在応力の M・Q を 1 つでも入れたときだけ
     pub fn stages(&self) -> Vec<Stage> {
         self.stages.clone()
     }
@@ -860,6 +1046,24 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         inp(sym::PI, std::f64::consts::PI) * inp(sym::D, size.shank_diameter().as_mm()).pow(2)
             / 4.0,
     );
+    let sigma_u = step(
+        format!("引張強さ（{}）", input.grade.name()),
+        sym::SIGMA_U,
+        "N/mm²",
+        Expr::num(input.grade.tensile_strength().as_n_per_mm2()),
+    );
+    let abe = step(
+        "ねじ部の有効断面積",
+        sym::ABE,
+        "mm²",
+        Expr::num(THREAD_AREA_RATIO) * leaf(&ab),
+    );
+    let b_sigma_u = step(
+        format!("ボルトの引張強さ（{}）", kind.symbol()),
+        sym::B_SIGMA_U,
+        "N/mm²",
+        Expr::num(kind.tensile_strength().as_n_per_mm2()),
+    );
     let friction = |planes: FrictionPlanes| {
         inp(sym::MU, kind.slip_coefficient())
             * inp(sym::T0, kind.standard_pretension().as_n_per_mm2())
@@ -887,8 +1091,11 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         vec![
             Row::Step(t_max),
             Row::Step(f.clone()),
+            Row::Step(sigma_u.clone()),
             Row::Step(dh.clone()),
             Row::Step(ab),
+            Row::Step(abe.clone()),
+            Row::Step(b_sigma_u.clone()),
             Row::Step(rs_f.clone()),
             Row::Step(rs_w.clone()),
         ],
@@ -1369,6 +1576,291 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         ],
     );
 
+    let limits = ductility(input.grade);
+    let bracing_limits = bracing_limits(input.grade);
+    let sigma_u_leaf = || leaf(&sigma_u);
+    let fracture = || Expr::num(BOLT_SHEAR_FRACTURE_RATIO) * leaf(&abe) * leaf(&b_sigma_u);
+    let e_leaf = || inp(sym::E, END_DISTANCE.as_mm());
+    let odd_rows = web.m_w % 2 == 1;
+    let upper_rows: Vec<f64> = row_pitch.map_or_else(Vec::new, |p_c| {
+        (0..web.m_w)
+            .map(|j| (f64::from(j) - (m_w - 1.0) / 2.0) * p_c)
+            .filter(|&y| y > 0.0)
+            .collect()
+    });
+    let sum_abs_y = step(
+        "ウェブのボルトの行の位置の絶対値の和",
+        sym::SUM_ABS_Y,
+        "mm",
+        upper_rows
+            .iter()
+            .map(|&y| Expr::num(y))
+            .reduce(|sum, y| sum + y)
+            .map_or_else(|| Expr::num(0.0), |sum| 2.0 * sum),
+    );
+    let mut ultimate_rows = Vec::new();
+    if deducted || web.m_w >= 2 {
+        ultimate_rows.push(Row::Step(sum_abs_y.clone()));
+    }
+    let mut zpe_expr = leaf(&zp0)
+        - leaf(&gauge) * leaf(&dh) * inp(sym::TF, tf) * (inp(sym::H, hh) - inp(sym::TF, tf));
+    if deducted {
+        let holes = leaf(&sum_abs_y) * leaf(&dh) * inp(sym::TW, tw);
+        zpe_expr = zpe_expr
+            - if odd_rows {
+                holes + inp(sym::TW, tw) * leaf(&dh).pow(2) / 4.0
+            } else {
+                holes
+            };
+    } else {
+        ultimate_rows.push(Row::Note(
+            "nF ≥ nW + 2 なのでウェブの孔は Zpe で控除しない".into(),
+        ));
+    }
+    let zpe = step("有効断面の塑性断面係数", sym::ZPE, "mm³", zpe_expr);
+    let m1 = step(
+        "母材の有効断面の最大曲げ耐力",
+        sym::M1,
+        "N·mm",
+        leaf(&zpe) * sigma_u_leaf(),
+    );
+    let a1 = step(
+        "フランジのボルトの破断",
+        sym::A1,
+        "N",
+        inp(sym::GAMMA, f64::from(planes_f.count()))
+            * inp(sym::N_F, n_f)
+            * inp(sym::M_F, m_f)
+            * fracture(),
+    );
+    let a2 = step(
+        "フランジのはしあきの破断",
+        sym::A2,
+        "N",
+        inp(sym::N_F, n_f) * inp(sym::M_F, m_f) * e_leaf() * inp(sym::TF, tf) * sigma_u_leaf(),
+    );
+    let a3 = step(
+        "フランジ添板の破断",
+        sym::A3,
+        "N",
+        leaf(&pl_aef) * sigma_u_leaf(),
+    );
+    let fp = step(
+        "フランジの継手の最大耐力",
+        sym::FP,
+        "N",
+        Expr::min([leaf(&a1), leaf(&a2), leaf(&a3)]),
+    );
+    ultimate_rows.extend([
+        Row::Step(zpe.clone()),
+        Row::Step(m1.clone()),
+        Row::Step(a1.clone()),
+        Row::Step(a2.clone()),
+        Row::Step(a3.clone()),
+        Row::Step(fp.clone()),
+    ]);
+    let flange_arm = || inp(sym::H, hh) - inp(sym::TF, tf);
+    let (m2_expr, ultimate_web) = if web.m_w >= 2 {
+        let k_w = ratio_step(
+            "中央より上の行の数",
+            sym::K_W,
+            Expr::num(f64::from(web.m_w / 2)),
+        );
+        let bhw = step(
+            "中央より上と下のボルトの組の力の間の距離",
+            sym::BHW,
+            "mm",
+            leaf(&sum_abs_y) / leaf(&k_w),
+        );
+        let b1_ult = step(
+            "ウェブのボルトの破断",
+            sym::B1_ULT,
+            "N",
+            2.0 * inp(sym::N_W, n_w) * 2.0 * leaf(&k_w) * fracture(),
+        );
+        let b2_ult = step(
+            "ウェブのはしあきの破断",
+            sym::B2_ULT,
+            "N",
+            inp(sym::N_W, n_w) * 2.0 * leaf(&k_w) * e_leaf() * inp(sym::TW, tw) * sigma_u_leaf(),
+        );
+        let mut pl_zpe_expr = 2.0 * t3_leaf() * b3_leaf().pow(2) / 4.0
+            - 2.0 * t3_leaf() * leaf(&dh) * leaf(&sum_abs_y);
+        if odd_rows {
+            pl_zpe_expr = pl_zpe_expr - 2.0 * t3_leaf() * leaf(&dh).pow(2) / 4.0;
+        }
+        let pl_zpe = step(
+            "ウェブ添板の有効断面の塑性断面係数",
+            sym::PL_ZPE,
+            "mm³",
+            pl_zpe_expr,
+        );
+        let b3_ult = step(
+            "ウェブ添板の破断",
+            sym::B3_ULT,
+            "N",
+            leaf(&pl_zpe) * sigma_u_leaf() / (leaf(&bhw) / 2.0),
+        );
+        let wp = step(
+            "ウェブの継手の最大耐力",
+            sym::WP,
+            "N",
+            Expr::min([leaf(&b1_ult), leaf(&b2_ult), leaf(&b3_ult)]),
+        );
+        let m2_expr = leaf(&fp) * flange_arm() + leaf(&wp) * leaf(&bhw) / 2.0;
+        let values = UltimateWeb {
+            lever_arm: Length::mm(bhw.value()),
+            bolts: Force::n(b1_ult.value()),
+            end: Force::n(b2_ult.value()),
+            plate_plastic_modulus: SectionModulus::mm3(pl_zpe.value()),
+            plates: Force::n(b3_ult.value()),
+            capacity: Force::n(wp.value()),
+        };
+        ultimate_rows.extend([k_w, bhw, b1_ult, b2_ult, pl_zpe, b3_ult, wp].map(Row::Step));
+        (m2_expr, Some(values))
+    } else {
+        ultimate_rows.push(Row::Note("mW = 1 なのでウェブの項は 0".into()));
+        (leaf(&fp) * flange_arm(), None)
+    };
+    let m2 = step("継手の最大曲げ耐力", sym::M2, "N·mm", m2_expr);
+    let mu = step(
+        "最大曲げ耐力",
+        sym::MU_ULT,
+        "N·mm",
+        Expr::min([leaf(&m1), leaf(&m2)]),
+    );
+    let mp = step("全塑性モーメント", sym::MP, "N·mm", leaf(&zp0) * leaf(&f));
+    let alpha_j = ratio_step("継手の耐力比", sym::ALPHA_J, leaf(&mu) / leaf(&mp));
+    let alpha_j_check = Check::new(
+        "継手の耐力比",
+        alpha_j
+            .as_rounded_sym(display::ALPHA_J_CHECK)
+            .expect("比の行は記号を持つ"),
+        Relation::AtLeast,
+        inp(sym::ALPHA, limits.alpha),
+    );
+    let alpha_j_holds = alpha_j_check.ok();
+    let base_below_alpha = display::ALPHA_J_CHECK.apply(m1.value() / mp.value()) < limits.alpha;
+    ultimate_rows.extend([
+        Row::Step(m2.clone()),
+        Row::Step(mu.clone()),
+        Row::Step(mp.clone()),
+        Row::Step(alpha_j.clone()),
+        Row::Check(alpha_j_check),
+    ]);
+    if base_below_alpha {
+        ultimate_rows.push(Row::Note(
+            "母材の有効断面で決まり、継手では満たせない".into(),
+        ));
+    }
+    let ultimate_stage = Stage::new("最大曲げ耐力", ultimate_rows);
+
+    let c1 = step(
+        "ウェブ添板の破断",
+        sym::C1,
+        "N",
+        leaf(&pl_aew) * sigma_u_leaf() / sqrt3(),
+    );
+    let c2 = step(
+        "母材のウェブの破断",
+        sym::C2,
+        "N",
+        leaf(&aew) * sigma_u_leaf() / sqrt3(),
+    );
+    let c3 = step(
+        "ウェブのボルトの破断",
+        sym::C3,
+        "N",
+        2.0 * inp(sym::N_W, n_w) * inp(sym::M_W, m_w) * fracture(),
+    );
+    let qu = step(
+        "最大せん断耐力",
+        sym::QU,
+        "N",
+        Expr::min([leaf(&c1), leaf(&c2), leaf(&c3)]),
+    );
+    let lq = step(
+        "最小せん断スパン長",
+        sym::LQ,
+        "mm",
+        2.0 * inp(sym::ALPHA_SHEAR, limits.alpha_shear) * leaf(&mp) / leaf(&qu),
+    );
+    let shear_stage = Stage::new(
+        "最大せん断耐力と Lq",
+        vec![
+            Row::Step(c1.clone()),
+            Row::Step(c2.clone()),
+            Row::Step(c3.clone()),
+            Row::Step(qu.clone()),
+            Row::Step(lq.clone()),
+        ],
+    );
+
+    let l1 = step(
+        "横補剛の要らない長さ",
+        sym::L1,
+        "mm",
+        inp(sym::LAMBDA, bracing_limits.lambda) * leaf(&iy),
+    );
+    let l2 = step(
+        "梁端の横補剛の間隔",
+        sym::L2,
+        "mm",
+        Expr::min([
+            inp(sym::K, bracing_limits.k) * leaf(&af) / inp(sym::H, hh),
+            inp(sym::LAMBDA2, bracing_limits.lambda2) * leaf(&iy),
+        ]),
+    );
+    let bracing_stage = Stage::new("横補剛", vec![Row::Step(l1.clone()), Row::Step(l2.clone())]);
+
+    let joint = JointCapacity {
+        my: allowable(my.value(), Moment::nmm),
+        qy: allowable(qy.value(), Force::n),
+    };
+    let shown_joint = shown_capacity(&joint);
+    let (demand, demand_stage) = demand(input.forces, &shown_joint);
+    let mut stages = vec![
+        materials,
+        properties,
+        effective_stage,
+        base_stage,
+        share_stage,
+        flange_stage,
+        web_stage,
+        joint_stage,
+        transfer_stage,
+        ultimate_stage,
+        shear_stage,
+        bracing_stage,
+    ];
+    stages.extend(demand_stage);
+
+    let ultimate = UltimateMoment {
+        zpe: SectionModulus::mm3(zpe.value()),
+        base: Moment::nmm(m1.value()),
+        flange_bolts: Force::n(a1.value()),
+        flange_end: Force::n(a2.value()),
+        flange_plates: Force::n(a3.value()),
+        flange: Force::n(fp.value()),
+        web: ultimate_web,
+        joint: Moment::nmm(m2.value()),
+        mu: Moment::nmm(mu.value()),
+        mp: Moment::nmm(mp.value()),
+        alpha_j: alpha_j.value(),
+        alpha: limits.alpha,
+    };
+    let ultimate_shear = UltimateShear {
+        web_plates: Force::n(c1.value()),
+        base: Force::n(c2.value()),
+        bolts: Force::n(c3.value()),
+        qu: Force::n(qu.value()),
+        lq: Length::mm(lq.value()),
+    };
+    let bracing = LateralBracing {
+        l1: Length::mm(l1.value()),
+        l2: Length::mm(l2.value()),
+    };
+
     let full = FullSection {
         h: Length::mm(web_h.value()),
         area: Area::mm2(area.value()),
@@ -1408,10 +1900,6 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         web_bolt_shear: Force::n(qw_bolt.value()),
         web_plate_shear: Force::n(qw_plate.value()),
     };
-    let joint = JointCapacity {
-        my: allowable(my.value(), Moment::nmm),
-        qy: allowable(qy.value(), Force::n),
-    };
     let ratios = TransferRatios {
         moment: rho_m.value(),
         web_bolt_shear: rho_qb.value(),
@@ -1423,7 +1911,43 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
     };
     let layout = layout(input, pattern);
     let warnings = warnings(input, &layout);
-    let shown = shown(&full, &effective, rs, base, &joint, ratios);
+    let prop = display::SECTION_PROPERTY;
+    let rounded_ratios = ratios.rounded();
+    let alpha_j_rounded = display::ALPHA_J_CHECK.apply(ultimate.alpha_j);
+    let shown = Shown {
+        dz: SectionModulus::cm3(display::DESIGN_SECTION_MODULUS.apply(effective.ze.as_cm3())),
+        daw: Area::cm2(display::DESIGN_SHEAR_AREA.apply(effective.aew.as_cm2())),
+        area: Area::cm2(display::SECTION_AREA.apply(full.area.as_cm2())),
+        i0: SecondMomentOfArea::cm4(prop.apply(full.i0.as_cm4())),
+        iw: SecondMomentOfArea::cm4(prop.apply(full.iw.as_cm4())),
+        zp0: SectionModulus::cm3(prop.apply(full.zp0.as_cm3())),
+        iy: Length::mm(prop.apply(full.iy.as_mm())),
+        af: Area::cm2(display::SECTION_AREA.apply(full.af.as_cm2())),
+        rs: BoltShear {
+            flange: cap_force(rs.flange),
+            web: cap_force(rs.web),
+        },
+        base: BaseCapacity {
+            my: cap_moment(base.my),
+            qy: cap_force(base.qy),
+        },
+        joint: shown_joint,
+        ratios: rounded_ratios,
+        transfers: rounded_ratios.judged().iter().all(|&r| r >= 1.0),
+        mu: cap_moment(ultimate.mu),
+        mp: cap_moment(ultimate.mp),
+        alpha_j: if alpha_j_holds {
+            display::ALPHA_J_HOLDS.apply(alpha_j_rounded)
+        } else {
+            alpha_j_rounded
+        },
+        alpha_j_holds,
+        base_below_alpha,
+        lq: Length::m(display::LQ.apply(ultimate_shear.lq.as_m())),
+        l1: Length::m(display::BRACING.apply(bracing.l1.as_m())),
+        l2: Length::m(display::BRACING.apply(bracing.l2.as_m())),
+        demand: demand.map(DemandCheck::shown),
+    };
 
     BeamSpliceSolution {
         full,
@@ -1435,21 +1959,117 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         parts,
         joint,
         ratios,
+        ultimate,
+        ultimate_shear,
+        bracing,
+        demand,
         layout,
         warnings,
         shown,
-        stages: vec![
-            materials,
-            properties,
-            effective_stage,
-            base_stage,
-            share_stage,
-            flange_stage,
-            web_stage,
-            joint_stage,
-            transfer_stage,
-        ],
+        stages,
     }
+}
+
+/// 横補剛の長さを決める級の値。
+struct BracingLimits {
+    /// L1 の λ
+    lambda: f64,
+    /// L2 の k
+    k: f64,
+    /// L2 の λ2
+    lambda2: f64,
+}
+
+/// 級の横補剛の値。400 級は λ 170・k 250・λ2 65、490 級は λ 130・k 200・λ2 50
+fn bracing_limits(class: SteelClass) -> BracingLimits {
+    match class {
+        SteelClass::C400 => BracingLimits {
+            lambda: 170.0,
+            k: 250.0,
+            lambda2: 65.0,
+        },
+        SteelClass::C490 => BracingLimits {
+            lambda: 130.0,
+            k: 200.0,
+            lambda2: 50.0,
+        },
+    }
+}
+
+/// 存在応力の検定比と、存在応力の検定の段。M・Q が全部空欄なら検定しない（どちらも `None`）。
+/// 検定比は |M|/My、|Q|/Qy を表示した（丸めた）継手の許容耐力（kN·m・kN）で割る。梁継手は N を使わない
+fn demand(
+    forces: Forces,
+    shown: &JointCapacity,
+) -> (Option<Allowable<DemandRatios>>, Option<Stage>) {
+    let mut rows = vec![Row::Note(
+        "存在応力は絶対値で、表示した継手の許容耐力（kN·m・kN）で割る".into(),
+    )];
+    let mut ratio = |name: String,
+                     symbol: Symbol,
+                     demand: Option<(Symbol, f64)>,
+                     capacity: (Symbol, f64)|
+     -> Option<f64> {
+        let (demand_symbol, value) = demand?;
+        let ratio = ratio_step(
+            format!("{name}の検定比"),
+            symbol,
+            Expr::sym(demand_symbol, value.abs()) / Expr::sym(capacity.0, capacity.1),
+        );
+        rows.push(Row::Step(ratio.clone()));
+        rows.push(Row::Check(Check::new(
+            name,
+            ratio
+                .as_rounded_sym(display::DEMAND_RATIO)
+                .expect("比の行は記号を持つ"),
+            Relation::AtMost,
+            Expr::num(1.0),
+        )));
+        Some(ratio.value())
+    };
+    let long_term = DemandRatios {
+        moment: ratio(
+            "長期の曲げ".into(),
+            sym::R_M_LONG,
+            forces.long.m.map(|m| (sym::M_LONG, m.as_knm())),
+            (sym::MY_LONG, shown.my.long_term.as_knm()),
+        ),
+        shear: ratio(
+            "長期のせん断".into(),
+            sym::R_Q_LONG,
+            forces.long.q.map(|q| (sym::Q_LONG, q.as_kn())),
+            (sym::QY_LONG, shown.qy.long_term.as_kn()),
+        ),
+    };
+    let short_term = DemandRatios {
+        moment: ratio(
+            "短期の曲げ".into(),
+            sym::R_M_SHORT,
+            forces.short.m.map(|m| (sym::M_SHORT, m.as_knm())),
+            (sym::MY, shown.my.short_term.as_knm()),
+        ),
+        shear: ratio(
+            "短期のせん断".into(),
+            sym::R_Q_SHORT,
+            forces.short.q.map(|q| (sym::Q_SHORT, q.as_kn())),
+            (sym::QY, shown.qy.short_term.as_kn()),
+        ),
+    };
+    if long_term
+        .values()
+        .chain(short_term.values())
+        .next()
+        .is_none()
+    {
+        return (None, None);
+    }
+    (
+        Some(Allowable {
+            long_term,
+            short_term,
+        }),
+        Some(Stage::new("存在応力の検定", rows)),
+    )
 }
 
 /// ボルト配置の寸法
@@ -1562,47 +2182,26 @@ fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
     found
 }
 
-/// 表示値
-fn shown(
-    full: &FullSection,
-    effective: &EffectiveSection,
-    rs: BoltShear,
-    base: BaseCapacity,
-    joint: &JointCapacity,
-    ratios: TransferRatios,
-) -> Shown {
-    let cap_force = |f: Force| Force::kn(display::CAPACITY.apply(f.as_kn()));
-    let cap_moment = |m: Moment| Moment::knm(display::CAPACITY.apply(m.as_knm()));
-    let prop = display::SECTION_PROPERTY;
-    let rounded_ratios = ratios.rounded();
-    Shown {
-        dz: SectionModulus::cm3(display::DESIGN_SECTION_MODULUS.apply(effective.ze.as_cm3())),
-        daw: Area::cm2(display::DESIGN_SHEAR_AREA.apply(effective.aew.as_cm2())),
-        area: Area::cm2(display::SECTION_AREA.apply(full.area.as_cm2())),
-        i0: SecondMomentOfArea::cm4(prop.apply(full.i0.as_cm4())),
-        iw: SecondMomentOfArea::cm4(prop.apply(full.iw.as_cm4())),
-        zp0: SectionModulus::cm3(prop.apply(full.zp0.as_cm3())),
-        iy: Length::mm(prop.apply(full.iy.as_mm())),
-        af: Area::cm2(display::SECTION_AREA.apply(full.af.as_cm2())),
-        rs: BoltShear {
-            flange: cap_force(rs.flange),
-            web: cap_force(rs.web),
+/// 耐力の表示値（kN で有効 3 桁に切り捨て）
+fn cap_force(f: Force) -> Force {
+    Force::kn(display::CAPACITY.apply(f.as_kn()))
+}
+
+/// 曲げの耐力の表示値（kN·m で有効 3 桁に切り捨て）
+fn cap_moment(m: Moment) -> Moment {
+    Moment::knm(display::CAPACITY.apply(m.as_knm()))
+}
+
+/// 継手の許容耐力の表示値。長期は短期の丸めない値 / 1.5 を切り捨てる
+fn shown_capacity(joint: &JointCapacity) -> JointCapacity {
+    JointCapacity {
+        my: Allowable {
+            long_term: cap_moment(joint.my.long_term),
+            short_term: cap_moment(joint.my.short_term),
         },
-        base: BaseCapacity {
-            my: cap_moment(base.my),
-            qy: cap_force(base.qy),
+        qy: Allowable {
+            long_term: cap_force(joint.qy.long_term),
+            short_term: cap_force(joint.qy.short_term),
         },
-        joint: JointCapacity {
-            my: Allowable {
-                long_term: cap_moment(joint.my.long_term),
-                short_term: cap_moment(joint.my.short_term),
-            },
-            qy: Allowable {
-                long_term: cap_force(joint.qy.long_term),
-                short_term: cap_force(joint.qy.short_term),
-            },
-        },
-        ratios: rounded_ratios,
-        transfers: rounded_ratios.judged().iter().all(|&r| r >= 1.0),
     }
 }
