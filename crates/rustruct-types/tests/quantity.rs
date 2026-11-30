@@ -1,11 +1,12 @@
 //! 物理量（ADR site-0004）。生成の単位と取り出しの単位の換算、面荷重と長方形の力の合計、ポアソン比の範囲。
+//! 曲げモーメント・断面係数・断面二次モーメントと面積の cm² は、表示の単位と内部の単位の往復。
 //! 期待値は換算の係数（10³ 倍など）の手計算。
 
 mod common;
 use common::assert_close;
 use rustruct_types::quantity::{
-    AreaLoad, Force, ForcePerLength, Length, MomentPerLength, PoissonRatio, PoissonRatioError,
-    UnitWeight,
+    Area, AreaLoad, Force, ForcePerLength, Length, Moment, MomentPerLength, PoissonRatio,
+    PoissonRatioError, SecondMomentOfArea, SectionModulus, UnitWeight,
 };
 
 #[test]
@@ -75,6 +76,50 @@ fn force_per_length_converts_between_kn_per_m_and_n_per_mm() {
 fn force_converts_between_kn_and_n() {
     assert_close(Force::kn(1.5).as_n(), 1500.0, "1.5 kN");
     assert_close(Force::n(1500.0).as_kn(), 1.5, "1500 N");
+}
+
+#[test]
+fn area_converts_between_cm2_and_mm2() {
+    // 1 cm² = 10² mm²
+    assert_close(Area::cm2(1.0).as_mm2(), 100.0, "1 cm²");
+    assert_close(Area::mm2(100.0).as_cm2(), 1.0, "100 mm²");
+    assert_close(Area::cm2(84.12).as_mm2(), 8412.0, "84.12 cm²");
+    assert_close(Area::mm2(8412.0).as_cm2(), 84.12, "8412 mm²");
+}
+
+#[test]
+fn moment_converts_between_knm_and_nmm() {
+    // 1 kN·m = 10³ N × 10³ mm = 10⁶ N·mm
+    assert_close(Moment::knm(1.0).as_nmm(), 1e6, "1 kN·m");
+    assert_close(Moment::nmm(1e6).as_knm(), 1.0, "10⁶ N·mm");
+    assert_close(Moment::knm(312.5).as_nmm(), 312.5e6, "312.5 kN·m");
+    assert_close(Moment::nmm(312.5e6).as_knm(), 312.5, "312.5E+06 N·mm");
+}
+
+#[test]
+fn section_modulus_converts_between_cm3_and_mm3() {
+    // 1 cm³ = 10³ mm³
+    assert_close(SectionModulus::cm3(1.0).as_mm3(), 1000.0, "1 cm³");
+    assert_close(SectionModulus::mm3(1000.0).as_cm3(), 1.0, "1000 mm³");
+    assert_close(SectionModulus::cm3(1490.0).as_mm3(), 1.49e6, "1490 cm³");
+    assert_close(SectionModulus::mm3(1.49e6).as_cm3(), 1490.0, "1.49E+06 mm³");
+}
+
+#[test]
+fn second_moment_of_area_converts_between_cm4_and_mm4() {
+    // 1 cm⁴ = 10⁴ mm⁴
+    assert_close(SecondMomentOfArea::cm4(1.0).as_mm4(), 1e4, "1 cm⁴");
+    assert_close(SecondMomentOfArea::mm4(1e4).as_cm4(), 1.0, "10⁴ mm⁴");
+    assert_close(
+        SecondMomentOfArea::cm4(29900.0).as_mm4(),
+        2.99e8,
+        "29900 cm⁴",
+    );
+    assert_close(
+        SecondMomentOfArea::mm4(2.99e8).as_cm4(),
+        29900.0,
+        "2.99E+08 mm⁴",
+    );
 }
 
 #[test]

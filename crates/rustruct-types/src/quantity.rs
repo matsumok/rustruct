@@ -45,6 +45,57 @@ impl Area {
     pub fn as_mm2(self) -> f64 {
         self.0
     }
+    /// 1 cm² = 10² mm²
+    pub const fn cm2(value: f64) -> Self {
+        Self(value * 1e2)
+    }
+    pub fn as_cm2(self) -> f64 {
+        self.0 / 1e2
+    }
+}
+
+quantity!(
+    /// 断面係数（Z、Zp）。
+    SectionModulus,
+    "mm³"
+);
+
+impl SectionModulus {
+    pub const fn mm3(value: f64) -> Self {
+        Self(value)
+    }
+    pub fn as_mm3(self) -> f64 {
+        self.0
+    }
+    /// 1 cm³ = 10³ mm³
+    pub const fn cm3(value: f64) -> Self {
+        Self(value * 1e3)
+    }
+    pub fn as_cm3(self) -> f64 {
+        self.0 / 1e3
+    }
+}
+
+quantity!(
+    /// 断面二次モーメント（I）。
+    SecondMomentOfArea,
+    "mm⁴"
+);
+
+impl SecondMomentOfArea {
+    pub const fn mm4(value: f64) -> Self {
+        Self(value)
+    }
+    pub fn as_mm4(self) -> f64 {
+        self.0
+    }
+    /// 1 cm⁴ = 10⁴ mm⁴
+    pub const fn cm4(value: f64) -> Self {
+        Self(value * 1e4)
+    }
+    pub fn as_cm4(self) -> f64 {
+        self.0 / 1e4
+    }
 }
 
 quantity!(
@@ -127,6 +178,28 @@ impl AreaLoad {
     /// 辺長 `lx`・`ly` の長方形に一様に掛かるときの力の合計
     pub fn over(self, lx: Length, ly: Length) -> Force {
         Force(self.0 * lx.0 * ly.0)
+    }
+}
+
+quantity!(
+    /// 曲げモーメント（部材の M、継手の My・Mu）。単位幅あたりの値は [`MomentPerLength`]。
+    Moment,
+    "N·mm"
+);
+
+impl Moment {
+    /// 1 kN·m = 10³ N × 10³ mm
+    pub const fn knm(value: f64) -> Self {
+        Self(value * 1e6)
+    }
+    pub fn as_knm(self) -> f64 {
+        self.0 / 1e6
+    }
+    pub const fn nmm(value: f64) -> Self {
+        Self(value)
+    }
+    pub fn as_nmm(self) -> f64 {
+        self.0
     }
 }
 
