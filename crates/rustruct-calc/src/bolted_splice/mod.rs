@@ -86,6 +86,11 @@ fn ductility(class: SteelClass) -> Ductility {
     }
 }
 
+/// 級で決まる、保有耐力接合の αJ の下限 α。400 級は 1.2、490 級は 1.1
+pub fn required_alpha(class: SteelClass) -> f64 {
+    ductility(class).alpha
+}
+
 /// 長期と短期の組。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Allowable<T> {
