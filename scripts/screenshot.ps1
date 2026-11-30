@@ -1,5 +1,9 @@
 # screenshot.sh から呼ぶ。headless Chrome を DevTools のプロトコル（CDP）で動かし、幅ごとにライト・ダークを撮る。
-# 引数は設定の JSON のパス1つ（browser、url、dir、height、widths、wait）。dir の下に <幅>-light.png と <幅>-dark.png を書く。
+# 引数は設定の JSON のパス1つ（browser、url、dir、height、widths、wait、print）。dir の下に <幅>-light.png と <幅>-dark.png を書く。
+# print のときは CSS の media を print にして <幅>-print-light.png と <幅>-print-dark.png を撮り、Page.printToPDF で
+# print-light.pdf と print-dark.pdf も書く（紙はページの @page。背景のグラフィックはブラウザの既定どおり刷らない）。
+# dark は OS の設定をダークにし、ページで選んだ色（<html data-theme="dark">）も当ててから撮る。印刷がどちらからも
+# ライトになるかを見るため。
 #
 # iframe に入れて --screenshot で撮る形をやめた理由（2026-10-16）: --virtual-time-budget の仮想時間は外のページにしか
 # 効かず、別プロセスの iframe の中の WASM は撮る時点でまだ起動していない。起動後に描かれるもの（メニュー）が写らなかった。
@@ -54,7 +58,8 @@ try {
     Send 'Emulation.setDeviceMetricsOverride' @{ width = $width; height = $cfg.height; deviceScaleFactor = 1; mobile = $mobile } | Out-Null
     Send 'Emulation.setTouchEmulationEnabled' @{ enabled = $mobile } | Out-Null
     foreach ($theme in 'light', 'dark') {
-      Send 'Emulation.setEmulatedMedia' @{ features = @(@{ name = 'prefers-color-scheme'; value = $theme }) } | Out-Null
+      $media = if ($cfg.print) { 'print' } else { '' }
+      Send 'Emulation.setEmulatedMedia' @{ media = $media; features = @(@{ name = 'prefers-color-scheme'; value = $theme }) } | Out-Null
       # 前の撮影で選んだ色が残らないように、覚えた色を消してから開く
       Eval 'try{localStorage.clear()}catch(e){}' | Out-Null
       Send 'Page.navigate' @{ url = $cfg.url } | Out-Null
@@ -64,10 +69,16 @@ try {
         if (Eval "document.readyState === 'complete' && !!document.querySelector('[data-dioxus-id]')") { $ready = $true; break }
       }
       if (-not $ready) { [Console]::Error.WriteLine("$($cfg.url) が 30 秒で hydration しなかった（撮るのは続ける）") }
+      if ($cfg.print -and $theme -eq 'dark') { Eval 'document.documentElement.setAttribute("data-theme","dark")' | Out-Null }
       Start-Sleep -Milliseconds $cfg.wait
       $png = (Send 'Page.captureScreenshot' @{ format = 'png' }).data
-      $file = Join-Path $cfg.dir "$width-$theme.png"
-      [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($png))
+      $name = if ($cfg.print) { "$width-print-$theme" } else { "$width-$theme" }
+      [IO.File]::WriteAllBytes((Join-Path $cfg.dir "$name.png"), [Convert]::FromBase64String($png))
+      # PDF は紙の幅で組み直すので、撮る幅によらず色ごとに 1 つ
+      if ($cfg.print -and $width -eq $cfg.widths[0]) {
+        $pdf = (Send 'Page.printToPDF' @{ preferCSSPageSize = $true; printBackground = $false }).data
+        [IO.File]::WriteAllBytes((Join-Path $cfg.dir "print-$theme.pdf"), [Convert]::FromBase64String($pdf))
+      }
     }
   }
 } finally {

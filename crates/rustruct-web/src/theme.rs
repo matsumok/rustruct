@@ -54,6 +54,7 @@ impl From<serde_json::Error> for Error {
 /// 決めていない切り替わる幅は存在しない。文字の `md` の値は、768px から同じ役割名を `:root` で上書きする。
 /// ダークは `<html>` の `data-theme`（ページで選んだ色）を先に見て、無ければ OS 設定に従う。
 /// 同じ役割名の色を `:root` で上書きする。
+/// 印刷は A4 縦の `@page` と、ダークの後ろに置いた `@media print` の `:root` で色をライトの値に戻す（ADR site-0021）。
 pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
     let tokens = Tokens::parse(tokens_json)?;
     let mut out = String::new();
@@ -172,6 +173,19 @@ pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
     out.push_str(":root {\n  color-scheme: light;\n  @variant dark {\n    color-scheme: dark;\n");
     for c in &tokens.colors {
         out.push_str(&format!("    --color-{}: {};\n", c.name, c.dark));
+    }
+    out.push_str("  }\n}\n\n");
+
+    out.push_str(
+        "/* 印刷: A4 縦、余白 12mm（ADR site-0021）。本文の幅 186mm に 1 単位の 2 列と space-4 が入る */\n\
+         @page {\n  size: A4 portrait;\n  margin: 12mm;\n}\n\n",
+    );
+    out.push_str(
+        "/* 印刷は必ずライトの色。ダークで開いていても、同じ :root をダークの指定より後ろに置いて戻す */\n",
+    );
+    out.push_str("@media print {\n  :root {\n    color-scheme: light;\n");
+    for c in &tokens.colors {
+        out.push_str(&format!("    --color-{}: {};\n", c.name, c.light));
     }
     out.push_str("  }\n}\n");
 
@@ -613,6 +627,57 @@ mod tests {
         }
         // 組み込みの open:（<details> の [open]）を上書きしない
         assert!(!css.contains("@custom-variant open"), "{css}");
+    }
+
+    /// `@media print { ... }` の中身。ダークの指定より後ろにあって、同じ役割名をライトの値に戻す。
+    fn print_block(css: &str) -> &str {
+        let start = css.find("@media print {").expect("@media print が無い");
+        let rest = &css[start..];
+        let end = rest.find("\n}\n").expect("@media print が閉じていない");
+        &rest[..end]
+    }
+
+    /// 印刷は必ずライトの色（ADR site-0021）。ダークで開いていても（OS の設定でも `data-theme="dark"` でも）、
+    /// 同じ特定度の `:root` を後ろに置いて、どの色もライトの値に戻す。図の SVG は CSS 変数で引くので一緒に替わる
+    #[test]
+    fn print_puts_every_color_back_to_its_light_value_after_the_dark_override() {
+        let css = css();
+        let print = print_block(&css);
+        assert!(print.contains(":root {"), "{print}");
+        assert!(print.contains("color-scheme: light;"), "{print}");
+        let colors = tokens()["color"]["tokens"].as_array().unwrap().clone();
+        for t in &colors {
+            let name = t["name"].as_str().unwrap();
+            let light = format!("--color-{name}: ");
+            let in_theme = css
+                .lines()
+                .find(|l| l.trim_start().starts_with(&light))
+                .expect("@theme に色がある")
+                .trim();
+            assert!(
+                print.contains(in_theme),
+                "印刷で {name} がライトの値（{in_theme}）でない:\n{print}"
+            );
+        }
+        // 代表値をリテラルで。paper はダークで #111113、印刷ではライトの #ffffff
+        assert!(print.contains("--color-paper: #ffffff;"), "{print}");
+        assert!(print.contains("--color-chart-3: #1c2024;"), "{print}");
+        let dark_at = css.find("@variant dark {").unwrap();
+        let print_at = css.find("@media print {").unwrap();
+        assert!(
+            dark_at < print_at,
+            "印刷の色がダークの指定より前にあり、上書きされる"
+        );
+    }
+
+    /// 印刷の紙は A4 縦、余白 12mm（ADR site-0021）。本文の幅 186mm に、1 単位の 2 列と `space-4` が入る
+    #[test]
+    fn the_printed_page_is_a4_portrait_with_a_12mm_margin() {
+        let css = css();
+        assert!(
+            css.contains("@page {\n  size: A4 portrait;\n  margin: 12mm;\n}"),
+            "{css}"
+        );
     }
 
     #[test]

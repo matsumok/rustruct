@@ -1,20 +1,26 @@
 #!/usr/bin/env sh
 # dx serve の画面を幅ごとにライト・ダークで撮る。エージェントが見た目を自分で確かめるための道具。
-#   sh scripts/screenshot.sh [URL] [出力ディレクトリ] [幅…]
+#   sh scripts/screenshot.sh [--print] [URL] [出力ディレクトリ] [幅…]
 #   既定: http://localhost:8080  回ごとに作る一時ディレクトリ（$TMPDIR、無ければ /tmp の下）  375 820 1280（スマホ・iPad・PC。ADR site-0007）
+#   --print: 印刷の見え方で撮る（CSS の media を print にする。ADR site-0021）。幅の既定は A4 縦の本文の幅 703
+#   （186mm）。ライトで開いた状態と、ダークで開いた状態（OS の設定と、ページで選んだ data-theme="dark"）から撮り、
+#   同じ 2 つを A4 縦の PDF にも書き出して、頁の割れ方を見られるようにする
 #   出力ディレクトリを渡さなければ、同時に撮っても他の回の画像を上書きしない
 #   高さは SCREENSHOT_HEIGHT（既定 800）。ページの下のほうを見るときに伸ばす
 #   hydration の後に待つ時間は SCREENSHOT_WAIT（ミリ秒、既定 500）
-# 出力: <dir>/<幅>-light.png と <dir>/<幅>-dark.png
+# 出力: <dir>/<幅>-light.png と <dir>/<幅>-dark.png。--print では <dir>/<幅>-print-light.png、<dir>/<幅>-print-dark.png、
+#   <dir>/print-light.pdf、<dir>/print-dark.pdf
 # 撮るのは scripts/screenshot.ps1（PowerShell）。headless Chrome を DevTools のプロトコルで動かし、幅を Emulation で
 # 決め、WASM の起動（hydration）を待ってから撮る。仕組みと、iframe に入れて撮る形をやめた理由はそちらに書いた。
 # Chrome / Edge / Chromium を順に探す。WSL では Windows 側の Chrome と PowerShell を使う（Windows の Chrome から
 # WSL の localhost には届くが、WSL から Windows の DevTools のポートには届かないので、操る側も Windows に置く）。
 # サンドボックスの中からは起動できないので、エージェントはサンドボックスを外して実行する。
 set -eu
+print=false
+if [ "${1:-}" = --print ]; then print=true; shift; fi
 url=${1:-http://localhost:8080}
 dir=${2:-$(mktemp -d "${TMPDIR:-/tmp}/screenshot.XXXXXX")}
-if [ "$#" -gt 2 ]; then shift 2; else set -- 375 820 1280; fi
+if [ "$#" -gt 2 ]; then shift 2; elif $print; then set -- 703; else set -- 375 820 1280; fi
 height=${SCREENSHOT_HEIGHT:-800}
 wait=${SCREENSHOT_WAIT:-500}
 mkdir -p "$dir"
@@ -53,15 +59,24 @@ case "$browser" in /mnt/c/*) browser_path=$(wslpath -w "$browser") ;; *) browser
 json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 widths=$(printf '%s,' "$@")
 cfg="$dir/screenshot.json"
-printf '{"browser": "%s", "url": "%s", "dir": "%s", "height": %s, "widths": [%s], "wait": %s}\n' \
-  "$(json "$browser_path")" "$(json "$url")" "$(json "$(win "$dir")")" "$height" "${widths%,}" "$wait" > "$cfg"
+printf '{"browser": "%s", "url": "%s", "dir": "%s", "height": %s, "widths": [%s], "wait": %s, "print": %s}\n' \
+  "$(json "$browser_path")" "$(json "$url")" "$(json "$(win "$dir")")" "$height" "${widths%,}" "$wait" "$print" > "$cfg"
 
 # WSL のファイル（\\wsl.localhost\...）は Windows からはネットワーク上のスクリプトに見え、実行ポリシー（RemoteSigned）が
 # -File での実行を止める。リポジトリの中のスクリプトなので、中身を読んで scriptblock として実行する
 ps1=$(win "$here/screenshot.ps1")
 "$shell" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText('$ps1'))) '$(win "$cfg")'"
 rm -f "$cfg"
-for width in "$@"; do
-  echo "$dir/$width-light.png"
-  echo "$dir/$width-dark.png"
-done
+if $print; then
+  for width in "$@"; do
+    echo "$dir/$width-print-light.png"
+    echo "$dir/$width-print-dark.png"
+  done
+  echo "$dir/print-light.pdf"
+  echo "$dir/print-dark.pdf"
+else
+  for width in "$@"; do
+    echo "$dir/$width-light.png"
+    echo "$dir/$width-dark.png"
+  done
+fi
