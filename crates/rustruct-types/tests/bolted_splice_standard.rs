@@ -4,8 +4,8 @@
 
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, InnerPlate, Origin, OuterPlate, SectionDims,
-    SectionRef, SpliceKey, StandardSpliceRow, StandardSpliceTable, StandardTable, WebPlate,
-    WebSplice, rules_origin, standard_splice,
+    SectionRef, SpliceKey, StandardSpliceRow, StandardSpliceTable, StandardTable, TABLE_CLEARANCE,
+    WebPlate, WebSplice, rules_origin, standard_row, standard_splice,
 };
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -562,4 +562,78 @@ fn the_rules_origin_of_a_built_up_beam_looks_at_the_beam_table() {
             outside_table: true,
         }
     );
+}
+
+/// 引く行は、表と行の印（外法一定 H 形鋼の梁継手の表の `marks`）ごと。出どころと諸元は `standard_splice` と同じ
+#[test]
+fn the_row_looked_up_comes_with_its_table_and_marks() {
+    let tables = all_tables();
+    let (table, row) = standard_row(
+        Member::Beam,
+        fixed_outer_only_section(),
+        SteelClass::C400,
+        s10t(BoltSize::M22),
+        &tables,
+    )
+    .expect("表の行がある");
+    assert_eq!(table, StandardTable::FixedOuterBeam);
+    assert_eq!(
+        row.marks,
+        Some(FixedOuterMarks {
+            web_bolt_near_plate: true,
+            plate_chamfer: false,
+        })
+    );
+    assert_eq!(
+        standard_splice(
+            Member::Beam,
+            fixed_outer_only_section(),
+            SteelClass::C400,
+            s10t(BoltSize::M22),
+            &tables,
+        ),
+        Some((row.origin(table), row.flange, row.web))
+    );
+    let (table, row) = standard_row(
+        Member::Beam,
+        test_1_section(),
+        SteelClass::C400,
+        s10t(BoltSize::M16),
+        &tables,
+    )
+    .expect("表の行がある");
+    assert_eq!(
+        row.origin(table),
+        Origin::Standard {
+            table: StandardTable::Beam,
+            name: Some("TEST-1".to_owned()),
+        }
+    );
+    assert_eq!(row.marks, None);
+}
+
+/// 表の行は c = 10 mm の継手。c = 15 mm なら外添板とウェブの添板が 5 mm 長く、c = 5 mm なら 5 mm 短い。
+/// ボルトの配列、板厚、幅、内添板は表のまま
+#[test]
+fn a_row_at_another_clearance_moves_the_plate_lengths_by_the_difference_from_10_mm() {
+    assert_eq!(TABLE_CLEARANCE, mm(10.0));
+    let tables = all_tables();
+    let row = &tables[0].rows[1];
+    assert_eq!(row.at_clearance(mm(10.0)), (row.flange, row.web));
+    for (clearance, outer, plate) in [
+        (15.0, 782.0, 449.0),
+        (5.0, 772.0, 439.0),
+        (0.0, 767.0, 434.0),
+    ] {
+        let (flange, web) = row.at_clearance(mm(clearance));
+        let mut expected_flange = row.flange;
+        expected_flange.outer.length = mm(outer);
+        let mut expected_web = row.web;
+        expected_web.plate.length = mm(plate);
+        assert_eq!(
+            (flange, web),
+            (expected_flange, expected_web),
+            "c = {clearance}"
+        );
+    }
 }
