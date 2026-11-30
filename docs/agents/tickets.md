@@ -17,6 +17,12 @@
 - 待つ Issue は GitHub の依存（blocked_by）。本文の `Blocked by:` の行も読む。
 - 同じファイルに触るチケットは並べず直列にする。計画の段で、Issue の触るファイルを比べて決める。
 
+## 一時ファイル
+
+- セッションは運び始める前に `sh scripts/tmp.sh check 2000` を回す。足りなければ `sh scripts/tmp.sh rm-stale 3` で空ける。運んでいる間も同じ検査を見張りに入れる。
+- 担当の一時ファイルは作業用のフォルダの `target/tmp` に置く。セッションに返すファイルが scratchpad に書けなければ、全文を返り値に入れる。
+- 担当が環境の理由（空きが無いなど）で止まって返ったチケットは、セッションが原因を除いて渡し直す。
+
 ## コメント
 
 - エージェントが Issue・PR に書くコメントは、誰の判断でも「セッション（YYYY-MM-DD）:」で始める。
@@ -58,6 +64,15 @@
 - ブランチは本人待ちの PR のブランチ（積みの一番上）から切る。PR は main に向けて立てる。
 - PR の題の頭は「[積み] 」。本文に積みの順（例 `#205 → #206 → この PR`）を書く。
 - 本人が merge したら、積みの順に 1 本ずつ origin/main を取り込み直し、CI が通ったら merge する。
+
+## rustruct-data（非公開側）
+
+非公開の `matsumok/rustruct-data` のチケットも、この文書の決まりで運ぶ。違う所だけ挙げる。
+
+- 作業用のフォルダは単独の clone で、`.claude/worktrees/data-<N>` に置く。片づけは `sh scripts/worktrees.sh rm data-<N>`。
+- merge の線は `CODING_STANDARDS.md` と同じ。本人が merge する PR には rustruct-data の `owner-merge` のラベルを付ける。
+- push で回る CI の受け入れの条件は、セッションが push の後に確かめる。
+- 公開側のまだ merge していないブランチに依るチケットは、その PR の積みとして扱う（「積み」）。
 
 ## 入れる
 

@@ -68,4 +68,5 @@ for r in $refs; do
   echo "$all" | grep -qx "$r" || ng "ADR $r を参照しているが、その ADR が無い: $(git grep -l "ADR $r" | tr '\n' ' ')"
 done
 
+[ "$fail" -eq 0 ] && echo "OK: ADR の名前と番号は GLOSSARY-MAP.md どおり"
 exit "$fail"
