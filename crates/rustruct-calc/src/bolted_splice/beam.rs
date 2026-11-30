@@ -15,7 +15,7 @@ use rustruct_types::steel::{SteelClass, SteelGrade};
 
 use super::standard::{
     CLEARANCE_MAX, END_DISTANCE, FLANGE_PITCH, FLANGE_PITCH_STAGGERED, OUTER_PLATE_ONLY_WIDTH,
-    SHIFT_EXTRA_LENGTH, WEB_MOMENT_SHARE, WEB_PITCH,
+    SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_MOMENT_SHARE, WEB_PITCH,
 };
 use super::{
     Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Reason,
@@ -64,7 +64,12 @@ pub(super) enum FlangePattern {
 impl FlangePattern {
     /// 並び。mF が 2・4 の外か、mF = 4 で g2 が無ければ `None`
     pub(super) fn of(flange: &FlangeSplice) -> Option<Self> {
-        match (flange.m_f, flange.g2.is_some()) {
+        Self::of_rows(flange.m_f, flange.g2.is_some())
+    }
+
+    /// mF と g2 の有無からの並び。mF が 2・4 の外か、mF = 4 で g2 が無ければ `None`
+    pub(super) fn of_rows(m_f: u32, has_g2: bool) -> Option<Self> {
+        match (m_f, has_g2) {
             (2, false) => Some(Self::TwoLines),
             (2, true) => Some(Self::Staggered),
             (4, true) => Some(Self::FourLines),
@@ -81,7 +86,7 @@ impl FlangePattern {
     }
 
     /// ゲージライン数 g（有効断面で孔を除く本数）
-    fn gauge_lines(self) -> f64 {
+    pub(super) fn gauge_lines(self) -> f64 {
         match self {
             Self::TwoLines => 2.0,
             Self::Staggered => 2.75,
@@ -107,13 +112,13 @@ impl FlangePattern {
 }
 
 /// 外添板の長さの最小 L_min = 2·(e + p·(nF − 1) + e) + c [mm]
-fn flange_min_length(pattern: FlangePattern, n_f: u32, clearance: f64) -> f64 {
+pub(super) fn flange_min_length(pattern: FlangePattern, n_f: u32, clearance: f64) -> f64 {
     let e = END_DISTANCE.as_mm();
     2.0 * (e + pattern.pitch() * f64::from(n_f - 1) + e) + clearance
 }
 
 /// ウェブ添板の長さの最小 L3_min = 2·(e + PL·(nW − 1) + e) + c。半ピッチずらしは + 60 [mm]
-fn web_min_length(web: &WebSplice, clearance: f64) -> f64 {
+pub(super) fn web_min_length(web: &WebSplice, clearance: f64) -> f64 {
     let e = END_DISTANCE.as_mm();
     let shift = if web.shifted {
         SHIFT_EXTRA_LENGTH.as_mm()
@@ -406,7 +411,7 @@ fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found
     found.plate(Field::WebPlateThickness, web.plate.t, context.grade);
     let b3_ok = found.positive(Field::WebPlateWidth, web.plate.width);
     if let (true, true, true, Some(emin)) = (m_w_ok, pc_ok, inner_t_ok, context.emin) {
-        let min = row_span(web) + 2.0 * emin;
+        let min = row_span(web.m_w, web.p_c) + 2.0 * emin;
         let max = inner_clear_height(input);
         let b3 = web.plate.width.as_mm();
         if min > max {
@@ -498,9 +503,9 @@ fn force_values(set: ForceSet) -> [Option<f64>; 3] {
 }
 
 /// ウェブのボルトの最上行から最下行まで Pc·(mW − 1) [mm]。mW = 1 は 0
-fn row_span(web: &WebSplice) -> f64 {
-    match web.p_c {
-        Some(p_c) if web.m_w >= 2 => p_c.as_mm() * f64::from(web.m_w - 1),
+pub(super) fn row_span(m_w: u32, p_c: Option<Length>) -> f64 {
+    match p_c {
+        Some(p_c) if m_w >= 2 => p_c.as_mm() * f64::from(m_w - 1),
         _ => 0.0,
     }
 }
@@ -2258,7 +2263,7 @@ fn layout(input: &BeamSpliceInput, pattern: FlangePattern) -> BoltLayout {
     let b1 = input.section.nominal_width().as_mm();
     let g1 = flange.g1.as_mm();
     let g2 = flange.g2.map_or(0.0, |g| g.as_mm());
-    let span = row_span(web);
+    let span = row_span(web.m_w, web.p_c);
     BoltLayout {
         flange_pitch: Length::mm(pattern.pitch()),
         web_pitch: WEB_PITCH,
@@ -2285,14 +2290,13 @@ fn layout(input: &BeamSpliceInput, pattern: FlangePattern) -> BoltLayout {
 const MIN_FLANGE_PLATE: f64 = 9.0;
 /// ウェブ添板の標準の最小の厚さ
 const MIN_WEB_PLATE: f64 = 6.0;
-/// 第 1 ボルトと内添板の間の、半ピッチずらしを考える境
-const LW_MIN: f64 = 55.0;
 /// 縁端距離の上限の板厚に対する比
 const MAX_EDGE_OVER_THICKNESS: f64 = 12.0;
 /// 縁端距離の上限
 const MAX_EDGE: f64 = 150.0;
 
-/// 呼称幅の標準の呼び径の組。100・125 は M16、150・175 は M16・M20、200 以上は M20・M22
+/// 呼称幅の標準の呼び径の組。100・125 は M16、150・175 は M16・M20、200 以上は M20・M22。
+/// 呼称幅は [`SectionInput::standard_width`]（溶接組立 H 形鋼は B の最寄りの呼称幅）、無ければ呼称幅 Bs
 fn standard_sizes(nominal_width: f64) -> &'static [BoltSize] {
     if nominal_width <= 125.0 {
         &[BoltSize::M16]
@@ -2329,10 +2333,14 @@ fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
             });
         }
     }
-    if layout.lw.as_mm() < LW_MIN && !web.shifted {
+    if layout.lw < WEB_BOLT_CLEARANCE && !web.shifted {
         found.push(Warning::WebBoltsNearInnerPlate);
     }
-    if !standard_sizes(b1).contains(&input.bolt.size) {
+    let width = input
+        .section
+        .standard_width()
+        .unwrap_or(input.section.nominal_width());
+    if !standard_sizes(width.as_mm()).contains(&input.bolt.size) {
         found.push(Warning::NonStandardBoltSize);
     }
     let limit = |t: f64| (MAX_EDGE_OVER_THICKNESS * t).min(MAX_EDGE);

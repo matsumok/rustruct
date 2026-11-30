@@ -3,7 +3,8 @@
 //! 丸めの判断は ADR bolted-splice-0004。
 //!
 //! 梁継手の入口は [`beam::check`] と [`beam::evaluate`]、柱継手の入口は [`column::check`] と
-//! [`column::evaluate`]。継手の諸元は、手で入れたものでも標準の継手の表や標準の決め方のものでも同じ型
+//! [`column::evaluate`]、標準の決め方の入口は [`standard::standard_beam_splice`]（ADR bolted-splice-0005）。
+//! 継手の諸元は、手で入れたものでも標準の継手の表や標準の決め方のものでも同じ型
 //! （`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。
 //! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。表示値は [`display`] の規則で
 //! 丸める。
@@ -14,6 +15,7 @@
 pub mod beam;
 pub mod column;
 mod section;
+pub mod standard;
 
 use std::fmt;
 
@@ -22,28 +24,6 @@ use rustruct_types::quantity::Length;
 use rustruct_types::steel::SteelClass;
 
 pub use section::{FullSection, SectionInput};
-
-/// 継手ごとに変えない標準の値。入力にしない（ADR bolted-splice-0004）
-pub mod standard {
-    use rustruct_types::quantity::Length;
-
-    /// フランジの材軸方向のピッチ p（2 列・4 列）
-    pub const FLANGE_PITCH: Length = Length::mm(60.0);
-    /// フランジの材軸方向のピッチ p（千鳥）
-    pub const FLANGE_PITCH_STAGGERED: Length = Length::mm(45.0);
-    /// ウェブの材軸方向のピッチ PL
-    pub const WEB_PITCH: Length = Length::mm(60.0);
-    /// はしあき e。母材の端から第 1 ボルト、添板の端から最後のボルトとも
-    pub const END_DISTANCE: Length = Length::mm(40.0);
-    /// ウェブの曲げ負担率 η
-    pub const WEB_MOMENT_SHARE: f64 = 0.5;
-    /// 半ピッチずらしでウェブ添板の長さの最小に足す長さ
-    pub const SHIFT_EXTRA_LENGTH: Length = Length::mm(60.0);
-    /// クリアランスの上限
-    pub const CLEARANCE_MAX: Length = Length::mm(20.0);
-    /// 内添板が無いフランジの呼称幅の上限
-    pub const OUTER_PLATE_ONLY_WIDTH: Length = Length::mm(125.0);
-}
 
 /// 表示値の丸め（ADR bolted-splice-0004 の丸めの表）。計算は丸めない値で行い、表示する値だけを丸める
 pub mod display {
@@ -172,6 +152,37 @@ pub enum Field {
     ShortShear,
     /// 短期の存在応力 N
     ShortAxial,
+}
+
+impl Field {
+    /// 欄の名と記号。標準の決め方の範囲外の理由に書く
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Section => "断面",
+            Self::BoltSize => "呼び径",
+            Self::Clearance => "クリアランス c",
+            Self::FlangeColumns => "フランジの材軸方向の列数 nF",
+            Self::FlangeRows => "フランジの幅方向の本数 mF",
+            Self::G1 => "ゲージ g1",
+            Self::G2 => "ゲージ g2",
+            Self::OuterThickness => "外添板の厚さ t1",
+            Self::OuterLength => "外添板の長さ L",
+            Self::InnerThickness => "内添板の厚さ t2",
+            Self::InnerWidth => "内添板の幅 b2",
+            Self::WebRows => "ウェブのせい方向の本数 mW",
+            Self::WebColumns => "ウェブの材軸方向の列数 nW",
+            Self::RowPitch => "ウェブのせい方向のピッチ Pc",
+            Self::WebPlateThickness => "ウェブ添板の厚さ t3",
+            Self::WebPlateWidth => "ウェブ添板の幅 b3",
+            Self::WebPlateLength => "ウェブ添板の長さ L3",
+            Self::LongMoment => "長期の存在応力 M",
+            Self::LongShear => "長期の存在応力 Q",
+            Self::LongAxial => "長期の存在応力 N",
+            Self::ShortMoment => "短期の存在応力 M",
+            Self::ShortShear => "短期の存在応力 Q",
+            Self::ShortAxial => "短期の存在応力 N",
+        }
+    }
 }
 
 /// 欄が不正な理由。文言に欄の名を含めない（画面が欄に付ける）
