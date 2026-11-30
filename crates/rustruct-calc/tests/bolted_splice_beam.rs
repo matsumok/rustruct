@@ -6,13 +6,15 @@ mod common;
 
 use common::assert_relative;
 use rustruct_calc::bolted_splice::beam::{BeamSpliceInput, BeamSpliceSolution, check, evaluate};
-use rustruct_calc::bolted_splice::{Field, InvalidInput, Reason, SectionInput, Warning};
+use rustruct_calc::bolted_splice::{
+    BoltLayout, Field, InvalidInput, Reason, SectionInput, Warning,
+};
 use rustruct_types::bolted_splice::{
     BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, OuterPlate, SectionRef, WebPlate,
     WebSplice,
 };
 use rustruct_types::h_section::HSection;
-use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
+use rustruct_types::high_strength_bolt::{BoltKind, BoltSize, FrictionPlanes, allowable_shear};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::report::{Row, Stage};
 use rustruct_types::steel::SteelClass;
@@ -299,23 +301,23 @@ fn shares_add_up_to_the_base_moment() {
 }
 
 /// ボルト群の曲げ MB と QyB を、最も遠いボルトの力の式に戻すと Rs になる。
-/// 1 列 6 本、Pc 70: y = ±35・±105・±175、Σr² = 2·(35² + 105² + 175²) = 85,750、ym = 175、x = 0。
-/// 最も遠いボルトの力は √((MB·ym/Σr²)² + (QyB/6)²)。
-/// （同じ式で Q 260 kN、Rs 141 kN なら MB = 85,750·√(141² − 43.33²)/175 = 65.746 kN·m）
+/// 1 列 5 本、Pc 80: y = 0・±80・±160、Σr² = 2·(80² + 160²) = 64,000、ym = 160、x = 0。
+/// 最も遠いボルトの力は √((MB·ym/Σr²)² + (QyB/5)²)。b3 400 は 80·4 + 2·26 = 372 以上、
+/// h2 = 550 − 38 − 24 = 488 以下
 #[test]
 fn bolt_group_moment_puts_rs_on_the_farthest_bolt() {
     let mut input = case_1();
-    input.section = built_up(600.0, 200.0, 11.0, 17.0);
+    input.section = built_up(550.0, 200.0, 12.0, 19.0);
     input.flange.n_f = 4;
     input.flange.outer.length = mm(2.0 * (40.0 + 60.0 * 3.0 + 40.0) + 10.0);
-    input.web.m_w = 6;
-    input.web.p_c = Some(mm(70.0));
-    input.web.plate.width = mm(430.0);
+    input.web.m_w = 5;
+    input.web.p_c = Some(mm(80.0));
+    input.web.plate.width = mm(400.0);
     let s = solve(&input);
 
     let mb = s.parts.bolt_group_moment.as_nmm();
-    let q = s.base.qy.as_n() / 6.0;
-    let farthest = ((mb * 175.0 / 85_750.0).powi(2) + q * q).sqrt();
+    let q = s.base.qy.as_n() / 5.0;
+    let farthest = ((mb * 160.0 / 64_000.0).powi(2) + q * q).sqrt();
     assert!(mb > 0.0);
     assert_relative(farthest, s.rs.web.as_n(), REL, "最も遠いボルトの力");
 }
@@ -748,6 +750,75 @@ fn narrow_flange_takes_no_inner_plate() {
         s.rs.web.as_n(),
         REL,
         "外添板だけのフランジは 1 面摩擦",
+    );
+}
+
+/// 呼称幅 125 を超える断面は内添板を求める。手計算 1（呼称幅 200）から内添板を外すと内添板の厚さの欄が不正
+#[test]
+fn wide_flange_needs_an_inner_plate() {
+    let mut input = case_1();
+    input.flange.inner = None;
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::InnerThickness]);
+    assert_eq!(found[0].reason, Reason::InnerPlateRequired);
+    assert_eq!(found[0].to_string(), "呼称幅 125 mm を超える断面には付ける");
+}
+
+/// Rs,F・Rs,W は高力ボルトの許容せん断力の短期（摩擦面の数を掛けた 1 本の値）と同じ。
+/// フランジは呼称幅 125 以下で 1 面、ほかは 2 面、ウェブは 2 面
+#[test]
+fn rs_is_the_short_term_allowable_shear() {
+    let mut narrow = case_2();
+    narrow.section = built_up(250.0, 125.0, 6.0, 9.0);
+    narrow.flange.g1 = mm(75.0);
+    narrow.flange.inner = None;
+    narrow.web.plate.width = mm(164.0);
+    for (input, flange_planes) in [
+        (case_1(), FrictionPlanes::Two),
+        (case_2(), FrictionPlanes::Two),
+        (narrow, FrictionPlanes::One),
+    ] {
+        let s = solve(&input);
+        let (kind, size) = (input.bolt.kind, input.bolt.size);
+        assert_relative(
+            s.rs.flange.as_n(),
+            allowable_shear(kind, size, flange_planes).short_term.as_n(),
+            REL,
+            "Rs,F",
+        );
+        assert_relative(
+            s.rs.web.as_n(),
+            allowable_shear(kind, size, FrictionPlanes::Two)
+                .short_term
+                .as_n(),
+            REL,
+            "Rs,W",
+        );
+    }
+}
+
+/// 手計算 1 のボルト配置の寸法。L = L_min・L3 = L3_min なので添板のはしあきは e = 40、
+/// フランジのへりあき (200 − 120)/2 = 40、内添板の縁まで g1/2 − cI = 60 − (100 − 80) = 40、
+/// ウェブ添板のへりあき (260 − 60·3)/2 = 40、h2 = 368 − 24 = 344、Lw = (344 − 180)/2 = 82
+#[test]
+fn case_1_bolt_layout() {
+    let layout = solve(&case_1()).layout;
+    assert_eq!(
+        layout,
+        BoltLayout {
+            flange_pitch: mm(60.0),
+            web_pitch: mm(60.0),
+            row_pitch: Some(mm(60.0)),
+            g1: mm(120.0),
+            g2: None,
+            end_distance: mm(40.0),
+            flange_plate_end_distance: mm(40.0),
+            web_plate_end_distance: mm(40.0),
+            flange_edge_distance: mm(40.0),
+            inner_plate_edge_distance: Some(mm(40.0)),
+            web_plate_edge_distance: mm(40.0),
+            lw: mm(82.0),
+        }
     );
 }
 

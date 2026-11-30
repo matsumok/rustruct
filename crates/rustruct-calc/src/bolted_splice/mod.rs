@@ -157,6 +157,8 @@ pub enum Reason {
     ShorterThanMinimum { min: Length },
     /// 呼称幅 125 mm 以下の断面に内添板がある
     InnerPlateNotAllowed,
+    /// 呼称幅 125 mm を超える断面に内添板が無い
+    InnerPlateRequired,
     /// 内添板のウェブ側の縁がウェブ心を越える（cI ≤ 0）
     InnerPlateTooWide,
     /// 内側のゲージ線から内添板のウェブ側の縁までが emin より小さい
@@ -190,6 +192,7 @@ impl fmt::Display for Reason {
             }
             Self::ShorterThanMinimum { min } => write!(f, "{} mm 以上にする", mm(*min)),
             Self::InnerPlateNotAllowed => f.write_str("呼称幅 125 mm 以下の断面には付けない"),
+            Self::InnerPlateRequired => f.write_str("呼称幅 125 mm を超える断面には付ける"),
             Self::InnerPlateTooWide => f.write_str("内添板がウェブ心を越える"),
             Self::InnerPlateTooCloseToBolts { min } => write!(
                 f,

@@ -2,7 +2,9 @@
 //! 検査を通った継手の性能を求める [`evaluate`]。性能の値は計算書の段（[`BeamSpliceSolution::stages`]）の
 //! 式の木から取り、段と値が食い違わない。式と判断は ADR bolted-splice-0004。
 
-use rustruct_types::bolted_splice::{BoltSpec, FlangeSplice, ForceSet, Forces, WebSplice};
+use rustruct_types::bolted_splice::{
+    BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, WebSplice,
+};
 use rustruct_types::high_strength_bolt::{BoltSize, FrictionPlanes};
 use rustruct_types::quantity::{
     Area, Force, Length, Moment, SecondMomentOfArea, SectionModulus, Stress,
@@ -38,8 +40,6 @@ pub struct BeamSpliceInput {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CheckedBeamSplice {
     input: BeamSpliceInput,
-    /// 基準強度 F [N/mm²]
-    f: f64,
 }
 
 impl CheckedBeamSplice {
@@ -130,26 +130,19 @@ fn grade_of(class: SteelClass) -> SteelGrade {
     }
 }
 
-/// フランジの摩擦面。内添板があれば 2 面、無ければ外添板だけの 1 面
-fn flange_planes(flange: &FlangeSplice) -> FrictionPlanes {
-    if flange.inner.is_some() {
-        FrictionPlanes::Two
-    } else {
+/// フランジの摩擦面。呼称幅 125 mm 以下は外添板だけの 1 面、ほかは 2 面。
+/// 検査が内添板を呼称幅 125 mm 以下では不正にし、ほかでは求めるので、内添板の有無と食い違わない
+fn flange_planes(input: &BeamSpliceInput) -> FrictionPlanes {
+    if input.section.nominal_width() <= OUTER_PLATE_ONLY_WIDTH {
         FrictionPlanes::One
+    } else {
+        FrictionPlanes::Two
     }
 }
 
-/// 母材と添板の板厚 tF・tw・t1・t2・t3（内添板が無ければ t2 を除く）[mm]
-fn plate_thicknesses(input: &BeamSpliceInput) -> Vec<f64> {
-    let section = input.section.dimensions();
-    let mut plates = vec![
-        section.tf().as_mm(),
-        section.tw().as_mm(),
-        input.flange.outer.t.as_mm(),
-    ];
-    plates.extend(input.flange.inner.map(|inner| inner.t.as_mm()));
-    plates.push(input.web.plate.t.as_mm());
-    plates
+/// ウェブ心から内添板のウェブ側の縁まで cI = b1/2 − b2 [mm]。内添板はフランジの縁に揃えて置く
+fn inner_plate_offset(b1: f64, inner: InnerPlate) -> f64 {
+    b1 / 2.0 - inner.width.as_mm()
 }
 
 /// 不正な欄を集める。欄ごとに最初の理由だけを残し、最後に欄の順に並べる
@@ -221,13 +214,7 @@ pub fn check(input: &BeamSpliceInput) -> Result<CheckedBeamSplice, Vec<InvalidIn
     if !invalid.is_empty() {
         return Err(invalid);
     }
-    let thickest = plate_thicknesses(input).into_iter().fold(0.0_f64, f64::max);
-    let f = context
-        .grade
-        .standard_strength(Length::mm(thickest))
-        .expect("どの板厚も F を引けることを確かめた")
-        .as_n_per_mm2();
-    Ok(CheckedBeamSplice { input: *input, f })
+    Ok(CheckedBeamSplice { input: *input })
 }
 
 /// 断面の板厚、呼び径、クリアランス
@@ -319,13 +306,16 @@ fn check_flange(input: &BeamSpliceInput, context: &Context, found: &mut Findings
         }
     }
     let Some(inner) = flange.inner else {
+        if input.section.nominal_width() > OUTER_PLATE_ONLY_WIDTH {
+            found.add(Field::InnerThickness, Reason::InnerPlateRequired);
+        }
         return true;
     };
     let inner_t_ok = found.plate(Field::InnerThickness, inner.t, context.grade);
     if input.section.nominal_width() <= OUTER_PLATE_ONLY_WIDTH {
         found.add(Field::InnerWidth, Reason::InnerPlateNotAllowed);
     } else if found.positive(Field::InnerWidth, inner.width) {
-        let c_i = context.b1 / 2.0 - inner.width.as_mm();
+        let c_i = inner_plate_offset(context.b1, inner);
         if c_i <= 0.0 {
             found.add(Field::InnerWidth, Reason::InnerPlateTooWide);
         } else if let (true, Some(emin)) = (g1_ok, context.emin)
@@ -779,11 +769,15 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
     plates.extend(inner.map(|(t2, _)| inp(sym::T2, t2)));
     plates.push(inp(sym::T3, t3));
     let t_max = step("母材と添板の最大の板厚", sym::T, "mm", Expr::max(plates));
+    let f_value = grade
+        .standard_strength(Length::mm(t_max.value()))
+        .expect("検査でどの板厚も F を引けることを確かめた")
+        .as_n_per_mm2();
     let f = step(
         format!("基準強度（{}、板厚 t の区分）", grade.symbol()),
         sym::F,
         "N/mm²",
-        Expr::num(checked.f),
+        Expr::num(f_value),
     );
     let dh = step(
         "孔径",
@@ -804,7 +798,7 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
             * leaf(&ab)
             * f64::from(planes.count())
     };
-    let planes_f = flange_planes(flange);
+    let planes_f = flange_planes(input);
     let rs_f = step(
         format!(
             "フランジのボルト 1 本の短期許容せん断力（摩擦面 {}）",
@@ -1416,7 +1410,7 @@ fn layout(input: &BeamSpliceInput, pattern: FlangePattern) -> BoltLayout {
         flange_edge_distance: Length::mm(pattern.edge_distance(b1, g1, g2)),
         inner_plate_edge_distance: flange
             .inner
-            .map(|inner| Length::mm(g1 / 2.0 - (b1 / 2.0 - inner.width.as_mm()))),
+            .map(|inner| Length::mm(g1 / 2.0 - inner_plate_offset(b1, inner))),
         web_plate_edge_distance: Length::mm((web.plate.width.as_mm() - span) / 2.0),
         lw: Length::mm((inner_clear_height(input) - span) / 2.0),
     }
@@ -1462,7 +1456,7 @@ fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
         found.push(Warning::ThinWebPlate);
     }
     if let Some(inner) = flange.inner {
-        let c_i = b1 / 2.0 - inner.width.as_mm();
+        let c_i = inner_plate_offset(b1, inner);
         let chi = c_i - section.tw().as_mm() / 2.0 - section.r().as_mm();
         if chi < 0.0 {
             found.push(Warning::InnerPlateOverFillet {
