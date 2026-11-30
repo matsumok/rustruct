@@ -555,7 +555,9 @@ impl<F: Field> Layout<F> {
 /// 読むだけの欄の値は `record` が持つ（無ければ「—」）。
 /// `record` はページの記録をそのまま受け、この Sheet の欄のものだけを出す。欄をまたぐ理由は、関わる欄の
 /// うち最初の欄（`Field::ALL` の順）が載る組に 1 回だけ出し、関わる欄の見出しはそれぞれの組で `ng` にする。
-/// 警告も関わる欄の最初の欄が載る組に出す（色は付けない）
+/// 警告も関わる欄の最初の欄が載る組に出す（色は付けない）。
+/// 欄を変えると値の置き場の文字を替える。`onedit` があれば替えずに、欄と打った文字を渡す（ページの関数が
+/// ほかの欄も書き換えるとき。高力ボルト継手の自動入力）
 #[component]
 pub(crate) fn InputGroup<F: Field>(
     inputs: Signal<Inputs<F>>,
@@ -563,6 +565,7 @@ pub(crate) fn InputGroup<F: Field>(
     #[props(default)] notes: Vec<String>,
     record: InputRecord<F>,
     switch: Option<Element>,
+    onedit: Option<EventHandler<(F, String)>>,
     children: Element,
 ) -> Element {
     let fields = layout.fields();
@@ -600,7 +603,7 @@ pub(crate) fn InputGroup<F: Field>(
                                                 for field in fields.iter().copied() {
                                                     SheetHead { label: field.definition().name, error: head_error(field) }
                                                     SheetCell {
-                                                        Cell { inputs, field, error: has_error(field), shown: shown(field) }
+                                                        Cell { inputs, field, error: has_error(field), shown: shown(field), onedit }
                                                     }
                                                 }
                                                 if fields.len() < pairs {
@@ -610,7 +613,7 @@ pub(crate) fn InputGroup<F: Field>(
                                             Row::Wide(field) => rsx! {
                                                 SheetHead { label: field.definition().name, error: head_error(*field) }
                                                 SheetCell { span: 2 * pairs - 1,
-                                                    Cell { inputs, field: *field, error: has_error(*field), shown: shown(*field) }
+                                                    Cell { inputs, field: *field, error: has_error(*field), shown: shown(*field), onedit }
                                                 }
                                             },
                                         }
@@ -630,7 +633,7 @@ pub(crate) fn InputGroup<F: Field>(
                                 SheetRow {
                                     for field in fields.iter().copied() {
                                         SheetCell {
-                                            Cell { inputs, field, error: has_error(field), shown: shown(field) }
+                                            Cell { inputs, field, error: has_error(field), shown: shown(field), onedit }
                                         }
                                     }
                                 }
@@ -672,10 +675,21 @@ pub(crate) fn InputGroup<F: Field>(
     }
 }
 
-/// 1 つの欄。種類で見た目を選び、`aria-label` に欄の名前を付ける。`shown` は読むだけの欄に出す値
+/// 1 つの欄。種類で見た目を選び、`aria-label` に欄の名前を付ける。`shown` は読むだけの欄に出す値。
+/// 変えた文字は `onedit` があればそれに渡し、無ければ値の置き場に入れる
 #[component]
-fn Cell<F: Field>(inputs: Signal<Inputs<F>>, field: F, error: bool, shown: String) -> Element {
+fn Cell<F: Field>(
+    inputs: Signal<Inputs<F>>,
+    field: F,
+    error: bool,
+    shown: String,
+    onedit: Option<EventHandler<(F, String)>>,
+) -> Element {
     let Definition { name, kind } = field.definition();
+    let mut set = move |value: String| match onedit {
+        Some(onedit) => onedit.call((field, value)),
+        None => inputs.write().set(field, value),
+    };
     match kind {
         Kind::ReadOnly => rsx! {
             SheetValue { label: name, value: shown }
@@ -686,14 +700,14 @@ fn Cell<F: Field>(inputs: Signal<Inputs<F>>, field: F, error: bool, shown: Strin
                 value: inputs.read().value(field).to_string(),
                 error,
                 numeric: matches!(kind, Kind::Number { .. }),
-                oninput: move |e: FormEvent| inputs.write().set(field, e.value()),
+                oninput: move |e: FormEvent| set(e.value()),
             }
         },
         Kind::Check { .. } => rsx! {
             SheetCheck {
                 label: name,
                 checked: inputs.read().checked(field),
-                onchange: move |checked: bool| inputs.write().set(field, checked.to_string()),
+                onchange: move |checked: bool| set(checked.to_string()),
             }
         },
         Kind::Choice { options, .. } => rsx! {
@@ -701,7 +715,7 @@ fn Cell<F: Field>(inputs: Signal<Inputs<F>>, field: F, error: bool, shown: Strin
                 label: name,
                 options,
                 selected: inputs.read().choice(field),
-                onchange: move |symbol: char| inputs.write().set(field, symbol),
+                onchange: move |symbol: char| set(symbol.to_string()),
             }
         },
         Kind::Candidates {
@@ -713,7 +727,7 @@ fn Cell<F: Field>(inputs: Signal<Inputs<F>>, field: F, error: bool, shown: Strin
                 empty,
                 value: inputs.read().value(field).to_string(),
                 error,
-                onchange: move |name: String| inputs.write().set(field, name),
+                onchange: move |name: String| set(name),
             }
         },
     }
