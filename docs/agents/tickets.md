@@ -27,7 +27,7 @@
 
 ## 確かめる
 
-- 担当: `sh scripts/check.sh fmt deps markup classes clippy server wasm test theme`。`rustruct-web` を触ったら `ssg tailwind` も。`ui` のチケットはスマホ・PC の幅で撮って点検する（`AGENTS.md`「見た目の確認」）。
+- 担当: `sh scripts/check.sh fmt deps markup classes adr clippy server wasm test theme`。`rustruct-web` を触ったら `ssg tailwind` も。`ui` のチケットはスマホ・PC の幅で撮って点検する（`AGENTS.md`「見た目の確認」）。
 - セッション: PR を立てる前に、`rustruct-types`・`rustruct-calc` の差分と試験の行を、消した行と足した行の両方で読み、`CODING_STANDARDS.md` の merge の線に照らす。PR では CI と `/code-review` を通す。
 
 ## 入れる
