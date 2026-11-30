@@ -1,0 +1,355 @@
+//! 標準の継手の表の行の型と、自動入力が表を引く順。表は限定データで（ADR bolted-splice-0002）、
+//! 形（schema 1）だけを公開し、行は非公開のリポジトリにだけ置く。
+//! 継手の諸元のキーは継手リストの保存形式と同じで、保存形式の記録の型で読む。
+//! 行の `performance` は読まない（画面は性能を自分で計算する）。知らないキーは飛ばす。
+
+use std::fmt;
+
+use serde::de::{self, IgnoredAny, IntoDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+
+use super::file::{FlangeRecord, Number, WebPlateRecord, length};
+use super::{BoltSpec, FlangeSplice, Origin, SectionRef, StandardTable, WebSplice};
+use crate::h_section::{HSectionList, Member};
+use crate::high_strength_bolt::{BoltKind, BoltSize};
+use crate::quantity::Length;
+use crate::steel::SteelClass;
+
+/// 読める表の形
+const SCHEMA: u32 = 1;
+/// 表を引く高力ボルトの種類。表は S10T の継手だけを持つ
+const TABLE_BOLT_KIND: BoltKind = BoltKind::S10T;
+/// 表を引く呼び径
+const TABLE_BOLT_SIZES: &[BoltSize] = &[BoltSize::M16, BoltSize::M20, BoltSize::M22];
+
+/// 標準の継手の表 1 つ。JSON の `{"schema", "table", "revision", "rows"}` を読む。
+/// `schema` が 1 でない表は理由を添えて読まない。`schema` が `rows` より前にあれば、`rows` の形を問わない
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandardSpliceTable {
+    /// 表の形の版。読めるのは 1 だけ
+    pub schema: u32,
+    pub table: StandardTable,
+    /// 表の中身を直した日
+    pub revision: String,
+    pub rows: Vec<StandardSpliceRow>,
+}
+
+/// 標準の継手の表の行。鍵（[`SpliceKey`]）と継手の諸元。
+/// 外法一定 H 形鋼の梁継手の表は `name`・`shape`・`shifted` を省き、`shape` は外法一定、`shifted` は無しと読む。
+/// 行だけを読むときも同じ既定で読む（どの表の行かを知らないため）
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandardSpliceRow {
+    /// 表の中の継手名称。外法一定 H 形鋼の梁継手の表は持たない
+    pub name: Option<String>,
+    pub grade: SteelClass,
+    pub shape: HSectionList,
+    pub section: SectionDims,
+    pub bolt: BoltSize,
+    pub flange: FlangeSplice,
+    pub web: WebSplice,
+    /// 外法一定 H 形鋼の梁継手の表の印。ほかの表は持たない
+    pub marks: Option<FixedOuterMarks>,
+}
+
+/// 表の行の断面の寸法。r は持たない（一覧の断面は H・B・tw・tF で決まる）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SectionDims {
+    pub h: Length,
+    pub b: Length,
+    pub tw: Length,
+    pub tf: Length,
+}
+
+/// 外法一定 H 形鋼の梁継手の表の印。画面は継手の注記に 1 行ずつ出す
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct FixedOuterMarks {
+    /// ウェブの第 1 ボルトと内添板の間が狭い（施工を確かめる）
+    pub web_bolt_near_plate: bool,
+    /// 添板がフィレットに掛かり、面取りが要る
+    pub plate_chamfer: bool,
+}
+
+/// 表の行の鍵。寸法は等号で比べる（一覧と表の寸法は 0.5 mm 刻みで、f64 に正確に載る）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpliceKey {
+    pub grade: SteelClass,
+    pub shape: HSectionList,
+    pub h: Length,
+    pub b: Length,
+    pub tw: Length,
+    pub tf: Length,
+    pub bolt: BoltSize,
+}
+
+impl StandardSpliceRow {
+    pub fn key(&self) -> SpliceKey {
+        let d = self.section;
+        SpliceKey {
+            grade: self.grade,
+            shape: self.shape,
+            h: d.h,
+            b: d.b,
+            tw: d.tw,
+            tf: d.tf,
+            bolt: self.bolt,
+        }
+    }
+}
+
+impl StandardSpliceTable {
+    /// 鍵の合う行。合う行が 2 つ以上あれば表の順で最初の行
+    pub fn find(&self, key: &SpliceKey) -> Option<&StandardSpliceRow> {
+        self.rows.iter().find(|row| row.key() == *key)
+    }
+}
+
+/// 部材と断面の一覧の種類（溶接組立 H 形鋼は `None`）で引く表を、引く順に。
+/// 梁は梁継手の表、断面が外法一定 H 形鋼ならその後に外法一定 H 形鋼の梁継手の表。柱は柱継手の表だけ
+fn looked_up(member: Member, list: Option<HSectionList>) -> &'static [StandardTable] {
+    match (member, list) {
+        (Member::Beam, Some(HSectionList::FixedOuter)) => {
+            &[StandardTable::Beam, StandardTable::FixedOuterBeam]
+        }
+        (Member::Beam, _) => &[StandardTable::Beam],
+        (Member::Column, _) => &[StandardTable::Column],
+    }
+}
+
+fn listed_kind(section: SectionRef) -> Option<HSectionList> {
+    match section {
+        SectionRef::Listed(listed) => Some(listed.list()),
+        SectionRef::BuiltUp(_) => None,
+    }
+}
+
+/// 自動入力が標準の継手の表から埋める継手の諸元と出どころ。表から埋めないときは `None` で、
+/// 呼び手は標準の決め方で埋め、出どころを [`rules_origin`] で決める。
+/// 表から埋めないのは、ボルトが S10T でないか呼び径が M16・M20・M22 の外のとき、断面が溶接組立 H 形鋼のとき、
+/// 引く表（梁は梁継手の表、外法一定 H 形鋼の梁は続けて外法一定 H 形鋼の梁継手の表、柱は柱継手の表）に
+/// 行が無いか、表が `tables` に無いとき。両方の梁の表に行があれば梁継手の表の行を採る
+pub fn standard_splice(
+    member: Member,
+    section: SectionRef,
+    grade: SteelClass,
+    bolt: BoltSpec,
+    tables: &[StandardSpliceTable],
+) -> Option<(Origin, FlangeSplice, WebSplice)> {
+    if bolt.kind != TABLE_BOLT_KIND || !TABLE_BOLT_SIZES.contains(&bolt.size) {
+        return None;
+    }
+    let SectionRef::Listed(listed) = section else {
+        return None;
+    };
+    let d = listed.dimensions();
+    let key = SpliceKey {
+        grade,
+        shape: listed.list(),
+        h: d.h(),
+        b: d.b(),
+        tw: d.tw(),
+        tf: d.tf(),
+        bolt: bolt.size,
+    };
+    looked_up(member, Some(listed.list()))
+        .iter()
+        .find_map(|&kind| {
+            let row = tables.iter().find(|t| t.table == kind)?.find(&key)?;
+            let origin = Origin::Standard {
+                table: kind,
+                name: row.name.clone(),
+            };
+            Some((origin, row.flange, row.web))
+        })
+}
+
+/// 標準の決め方で埋めた継手の出どころ。部材と断面で引く表（[`standard_splice`] と同じ）が
+/// どれも `tables` にあれば、表を読めて行が無かった印を立てる。1 つでも無ければ表を読めなかったとする
+/// （表にあるかが分からない）。ボルトが F8T のときや溶接組立 H 形鋼も、表が読めていれば表に無いとする
+pub fn rules_origin(member: Member, section: SectionRef, tables: &[StandardSpliceTable]) -> Origin {
+    let read = |kind: &StandardTable| tables.iter().any(|t| t.table == *kind);
+    Origin::Rules {
+        outside_table: looked_up(member, listed_kind(section)).iter().all(read),
+    }
+}
+
+/// 表を読めない理由
+#[derive(Debug)]
+enum TableError {
+    /// 読めない形の版
+    Schema(u32),
+    /// 行を読めない。`index` は `rows` の中の位置（0 から）
+    Row { index: usize, reason: RowError },
+}
+
+/// 行を読めない理由
+#[derive(Debug)]
+enum RowError {
+    /// 梁継手の表・柱継手の表の行に `shape` が無い
+    MissingShape,
+    /// 梁継手の表・柱継手の表の行に `web.shifted` が無い
+    MissingShift,
+    UnknownGrade(String),
+    UnknownBoltSize(String),
+}
+
+impl fmt::Display for TableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Schema(schema) => write!(
+                f,
+                "標準の継手の表の形 schema {schema} は読めない（読めるのは schema {SCHEMA}）"
+            ),
+            Self::Row { index, reason } => write!(f, "rows[{index}]: {reason}"),
+        }
+    }
+}
+
+impl fmt::Display for RowError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingShape => f.write_str("shape が無い"),
+            Self::MissingShift => f.write_str("web.shifted が無い"),
+            Self::UnknownGrade(key) => write!(f, "級「{key}」を知らない"),
+            Self::UnknownBoltSize(key) => write!(f, "呼び径「{key}」を知らない"),
+        }
+    }
+}
+
+/// 表の行の JSON。省けるキーは `Option` で受け、どの表の行かで既定を決める
+#[derive(Debug, Deserialize)]
+struct RowRecord {
+    name: Option<String>,
+    grade: String,
+    shape: Option<HSectionList>,
+    section: SectionRecord,
+    bolt: String,
+    flange: FlangeRecord,
+    web: WebRecord,
+    marks: Option<FixedOuterMarks>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SectionRecord {
+    h_mm: Number,
+    b_mm: Number,
+    tw_mm: Number,
+    tf_mm: Number,
+}
+
+#[derive(Debug, Deserialize)]
+struct WebRecord {
+    m_w: u32,
+    n_w: u32,
+    p_c_mm: Option<Number>,
+    shifted: Option<bool>,
+    plate: WebPlateRecord,
+}
+
+impl RowRecord {
+    /// `table` の行として読む。外法一定 H 形鋼の梁継手の表だけが `shape` と `shifted` を省ける
+    fn into_row(self, table: StandardTable) -> Result<StandardSpliceRow, RowError> {
+        let omits = table == StandardTable::FixedOuterBeam;
+        let shape = match self.shape {
+            Some(shape) => shape,
+            None if omits => HSectionList::FixedOuter,
+            None => return Err(RowError::MissingShape),
+        };
+        let shifted = match self.web.shifted {
+            Some(shifted) => shifted,
+            None if omits => false,
+            None => return Err(RowError::MissingShift),
+        };
+        let grade = SteelClass::from_symbol(&self.grade)
+            .ok_or_else(|| RowError::UnknownGrade(self.grade.clone()))?;
+        let bolt = BoltSize::from_symbol(&self.bolt)
+            .ok_or_else(|| RowError::UnknownBoltSize(self.bolt.clone()))?;
+        let s = self.section;
+        Ok(StandardSpliceRow {
+            name: self.name,
+            grade,
+            shape,
+            section: SectionDims {
+                h: length(s.h_mm),
+                b: length(s.b_mm),
+                tw: length(s.tw_mm),
+                tf: length(s.tf_mm),
+            },
+            bolt,
+            flange: self.flange.into_flange(),
+            web: WebSplice {
+                m_w: self.web.m_w,
+                n_w: self.web.n_w,
+                p_c: self.web.p_c_mm.map(length),
+                shifted,
+                plate: self.web.plate.into_plate(),
+            },
+            marks: self.marks,
+        })
+    }
+}
+
+/// 行だけを読む。どの表の行かを知らないので、外法一定 H 形鋼の梁継手の表の既定で読む
+impl<'de> Deserialize<'de> for StandardSpliceRow {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        RowRecord::deserialize(deserializer)?
+            .into_row(StandardTable::FixedOuterBeam)
+            .map_err(de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for StandardSpliceTable {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(TableVisitor)
+    }
+}
+
+/// 表をキーの順に読む。`schema` を先に読んでいて 1 でなければ、`rows` を読まずに飛ばす
+struct TableVisitor;
+
+impl<'de> Visitor<'de> for TableVisitor {
+    type Value = StandardSpliceTable;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("schema・table・revision・rows を持つ標準の継手の表")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut schema: Option<u32> = None;
+        let mut table: Option<String> = None;
+        let mut revision: Option<String> = None;
+        let mut rows: Option<Vec<RowRecord>> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "schema" => schema = Some(map.next_value()?),
+                "table" => table = Some(map.next_value()?),
+                "revision" => revision = Some(map.next_value()?),
+                "rows" if schema.is_none_or(|s| s == SCHEMA) => rows = Some(map.next_value()?),
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        let schema = schema.ok_or_else(|| de::Error::missing_field("schema"))?;
+        if schema != SCHEMA {
+            return Err(de::Error::custom(TableError::Schema(schema)));
+        }
+        let table = table.ok_or_else(|| de::Error::missing_field("table"))?;
+        let table = StandardTable::deserialize(table.as_str().into_deserializer())?;
+        let revision = revision.ok_or_else(|| de::Error::missing_field("revision"))?;
+        let rows = rows
+            .ok_or_else(|| de::Error::missing_field("rows"))?
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                row.into_row(table)
+                    .map_err(|reason| de::Error::custom(TableError::Row { index, reason }))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(StandardSpliceTable {
+            schema,
+            table,
+            revision,
+            rows,
+        })
+    }
+}

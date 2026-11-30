@@ -116,7 +116,7 @@ impl Serialize for SpliceList {
 /// 別の規則で、保存は打った入力をそのまま残すので、f64 が 10 進に戻せる 15 桁までを残す。
 /// 有限でない数は書かない（JSON に無く、`null` になって読み戻せない）。画面の入力の検査が先に断る。
 #[derive(Debug, Clone, Copy)]
-struct Number(f64);
+pub(super) struct Number(f64);
 
 /// 整数で書く上限（f64 が整数を正確に持てる範囲）
 const EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
@@ -192,8 +192,9 @@ enum OriginRecord {
     Manual,
 }
 
+/// フランジの継手の諸元。標準の継手の表の行も同じキーで読む
 #[derive(Debug, Serialize, Deserialize)]
-struct FlangeRecord {
+pub(super) struct FlangeRecord {
     n_f: u32,
     m_f: u32,
     g1_mm: Number,
@@ -223,8 +224,9 @@ struct WebRecord {
     plate: WebPlateRecord,
 }
 
+/// ウェブ添板。標準の継手の表の行も同じキーで読む
 #[derive(Debug, Serialize, Deserialize)]
-struct WebPlateRecord {
+pub(super) struct WebPlateRecord {
     t_mm: Number,
     width_mm: Number,
     length_mm: Number,
@@ -342,7 +344,7 @@ impl From<ForceSet> for ForceSetRecord {
     }
 }
 
-fn length(number: Number) -> Length {
+pub(super) fn length(number: Number) -> Length {
     Length::mm(number.0)
 }
 
@@ -378,30 +380,13 @@ impl SpliceRecord {
             clearance: length(self.clearance_mm),
             auto: self.auto,
             origin,
-            flange: FlangeSplice {
-                n_f: flange.n_f,
-                m_f: flange.m_f,
-                g1: length(flange.g1_mm),
-                g2: flange.g2_mm.map(length),
-                outer: OuterPlate {
-                    t: length(flange.outer.t_mm),
-                    length: length(flange.outer.length_mm),
-                },
-                inner: flange.inner.map(|p| InnerPlate {
-                    t: length(p.t_mm),
-                    width: length(p.width_mm),
-                }),
-            },
+            flange: flange.into_flange(),
             web: WebSplice {
                 m_w: web.m_w,
                 n_w: web.n_w,
                 p_c: web.p_c_mm.map(length),
                 shifted: web.shifted,
-                plate: WebPlate {
-                    t: length(web.plate.t_mm),
-                    width: length(web.plate.width_mm),
-                    length: length(web.plate.length_mm),
-                },
+                plate: web.plate.into_plate(),
             },
             forces: Forces {
                 long: self.forces.long.into_set(),
@@ -410,6 +395,35 @@ impl SpliceRecord {
             remark: self.remark,
             detailed: self.detailed,
         })
+    }
+}
+
+impl FlangeRecord {
+    pub(super) fn into_flange(self) -> FlangeSplice {
+        FlangeSplice {
+            n_f: self.n_f,
+            m_f: self.m_f,
+            g1: length(self.g1_mm),
+            g2: self.g2_mm.map(length),
+            outer: OuterPlate {
+                t: length(self.outer.t_mm),
+                length: length(self.outer.length_mm),
+            },
+            inner: self.inner.map(|p| InnerPlate {
+                t: length(p.t_mm),
+                width: length(p.width_mm),
+            }),
+        }
+    }
+}
+
+impl WebPlateRecord {
+    pub(super) fn into_plate(self) -> WebPlate {
+        WebPlate {
+            t: length(self.t_mm),
+            width: length(self.width_mm),
+            length: length(self.length_mm),
+        }
     }
 }
 
