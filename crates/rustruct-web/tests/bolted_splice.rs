@@ -765,6 +765,32 @@ fn out_of_the_standard_rules_keeps_the_previous_values_with_a_note() {
     assert_eq!(notes, [format!("標準の決め方の範囲外: {reason}")]);
 }
 
+/// 計算核が不正とするクリアランス（-5・1000）は欄の理由だけを出し、標準の決め方の範囲外とは言い直さない。
+/// 出どころは読めない間と同じく出さず、断面を変えても欄は前の値のまま
+#[test]
+fn a_clearance_the_calculation_refuses_is_told_once_under_its_field() {
+    let c = SpliceField::Clearance;
+    for value in ["-5", "1000"] {
+        let mut inputs = SpliceInputs::new();
+        let before = joint_fields(&inputs);
+        type_in(&mut inputs, c, value);
+        type_in(&mut inputs, SpliceField::RolledSection, "H-500×200×10×16");
+        assert_eq!(joint_fields(&inputs), before, "{value}");
+        assert!(inputs.checked(SpliceField::Auto), "{value}");
+        let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+        assert_eq!(
+            said(&o.record).reasons,
+            [(c, "0 mm 以上 20 mm 以下にする")],
+            "{value}"
+        );
+        assert_eq!(o.out_of_range, None, "{value}");
+        assert_eq!(o.origin_label(), None, "{value}");
+        let result = joint_result(|i| type_in(i, c, value));
+        assert!(elements(&result, "li").is_empty(), "{value}: {result}");
+        assert!(!text_of(&result).contains("範囲外"), "{value}: {result}");
+    }
+}
+
 /// 不正な欄（nF = 1）は欄に理由を出し、継手名称は「—」。出どころは出す
 #[test]
 fn an_invalid_field_is_told_under_its_group_and_the_name_is_a_dash() {

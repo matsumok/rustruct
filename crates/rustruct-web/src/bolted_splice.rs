@@ -904,13 +904,39 @@ pub fn edit(
     }
 }
 
-/// フランジとウェブの欄を、自動入力が埋める値で埋め直す。条件と断面の欄が読めないか、標準の決め方の範囲外なら
-/// 欄は前の値のまま
+/// 計算核が条件か断面の欄（断面・呼び径・クリアランス）を不正とするか。その検査は継手の欄に依らないので、
+/// 継手は読んだ値のままでよい。不正なら欄の理由が出るので、標準の決め方の範囲外とは言い直さない
+fn refuses_basis(basis: &Basis, flange: FlangeSplice, web: WebSplice) -> bool {
+    let input = BeamSpliceInput {
+        section: SectionInput::from(basis.section),
+        grade: basis.grade,
+        bolt: basis.bolt,
+        clearance: basis.clearance,
+        flange,
+        web,
+        forces: Forces::default(),
+    };
+    beam::check(&input).is_err_and(|invalid| {
+        invalid.iter().any(|invalid| {
+            matches!(
+                invalid.field,
+                CalcField::Section | CalcField::BoltSize | CalcField::Clearance
+            )
+        })
+    })
+}
+
+/// フランジとウェブの欄を、自動入力が埋める値で埋め直す。条件と断面の欄が読めないか、計算核がそれを不正と
+/// するか、標準の決め方の範囲外なら欄は前の値のまま
 fn refill(inputs: &mut SpliceInputs, tables: &TableState) {
     let found = {
         let mut reading = inputs.reading();
         let basis = basis(&mut reading);
         if reading.has_reasons() {
+            return;
+        }
+        let (flange, web, _) = joint(&mut reading);
+        if refuses_basis(&basis, flange, web) {
             return;
         }
         standard(&basis, tables)
@@ -1080,7 +1106,8 @@ pub struct BoltedSpliceOutcome {
 
 impl BoltedSpliceOutcome {
     /// 入力を 1 回読み、計算核を呼ぶ。出どころは、自動入力がオフなら手で入れた継手、オンなら自動入力が埋める元
-    /// （標準の決め方の範囲外なら手で入れた継手と範囲外の理由）
+    /// （標準の決め方の範囲外なら手で入れた継手と範囲外の理由。条件か断面の欄が読めないか、計算核がそれを
+    /// 不正とすれば、出どころも範囲外の理由も無い）
     pub fn from_inputs(inputs: &SpliceInputs, tables: &TableState) -> Self {
         let mut reading = inputs.reading();
         let kind = SectionKind::from_symbol(reading.choice(SpliceField::SectionKind));
@@ -1102,7 +1129,7 @@ impl BoltedSpliceOutcome {
         let auto = reading.checked(SpliceField::Auto);
         let (origin, out_of_range) = if !auto {
             (Some(Origin::Manual), None)
-        } else if !basis_read {
+        } else if !basis_read || refuses_basis(&basis, flange, web) {
             (None, None)
         } else {
             match standard(&basis, tables) {
