@@ -7,7 +7,7 @@ use std::fmt;
 use rustruct_types::bolted_splice::{
     BoltSpec, FlangeSplice, Forces, InnerPlate, OuterPlate, WebPlate, WebSplice,
 };
-use rustruct_types::high_strength_bolt::{FrictionPlanes, allowable_shear};
+use rustruct_types::high_strength_bolt::{BoltKind, FrictionPlanes, allowable_shear};
 use rustruct_types::quantity::Length;
 use rustruct_types::steel::SteelClass;
 
@@ -185,6 +185,10 @@ pub struct StandardNote {
 /// 梁継手の諸元を標準の決め方で決める。決めた継手は [`beam::check`] を通り、[`beam::evaluate`] の伝達の比が
 /// すべて 1.00 以上で、印が無ければ αJ が α 以上。範囲の外は理由を返す。
 ///
+/// F8T と 490 級（弱い側）は、同じ断面・呼び径で強い側（F8T には S10T、490 級には 400 級）の継手を先に
+/// 決め、その nF とウェブのボルトの本数 mW·nW を下限にする。ボルトの総数は強い側より少なくならない。
+/// 強い側が範囲外なら下限は付けない。
+///
 /// 手順 2〜6 で決めた継手の αJ が α に届かなければ、フランジ添板の破断で決まるとき添板の組を 1 段上げ、
 /// ほかは nF を 1 増やして、今の値を下限に 2 からやり直す（M1/Mp が届かなければ印を付けて増やさない）。
 /// αJ が決まっても `evaluate` の伝達の比（判定する 5 つ）のどれかが 1.00 に届かなければ、添板の組を 1 段
@@ -199,7 +203,14 @@ pub fn standard_beam_splice(
     let mut bounds = Bounds {
         plates: 0,
         n_f: MIN_FLANGE_COLUMNS,
+        web_bolts: 0,
     };
+    for (grade, bolt) in stronger_sides(grade, bolt) {
+        if let Ok((flange, web, _)) = standard_beam_splice(section, grade, bolt, clearance) {
+            bounds.n_f = bounds.n_f.max(flange.n_f);
+            bounds.web_bolts = bounds.web_bolts.max(web.m_w * web.n_w);
+        }
+    }
     loop {
         let decided = rules.decide(bounds)?;
         let (flange, web) = rules.splice(&decided);
@@ -229,14 +240,38 @@ pub fn standard_beam_splice(
             Bounds {
                 plates: decided.plates,
                 n_f: decided.n_f + 1,
+                ..bounds
             }
         } else {
             Bounds {
                 plates: decided.plates + 1,
                 n_f: decided.n_f,
+                ..bounds
             }
         };
     }
+}
+
+/// 1 段だけ強い側。F8T には同じ級の S10T、490 級には同じ種類の 400 級。S10T・400 級には無い
+fn stronger_sides(
+    grade: SteelClass,
+    bolt: BoltSpec,
+) -> impl Iterator<Item = (SteelClass, BoltSpec)> {
+    let kind = match bolt.kind {
+        BoltKind::F8T => Some((
+            grade,
+            BoltSpec {
+                kind: BoltKind::S10T,
+                ..bolt
+            },
+        )),
+        BoltKind::S10T => None,
+    };
+    let class = match grade {
+        SteelClass::C490 => Some((SteelClass::C400, bolt)),
+        SteelClass::C400 => None,
+    };
+    kind.into_iter().chain(class)
 }
 
 /// nF の下限
@@ -247,11 +282,13 @@ fn reaches(ratio: f64) -> bool {
     display::TRANSFER_RATIO.apply(ratio) >= 1.0
 }
 
-/// αJ の見直しで上げた下限。フランジ添板の組の候補の位置と nF
+/// 決める値の下限。フランジ添板の組の候補の位置と nF は αJ と伝達の比の見直しで上げる。nF とウェブの
+/// ボルトの本数 mW·nW は、はじめに強い側の継手の値にする
 #[derive(Debug, Clone, Copy)]
 struct Bounds {
     plates: usize,
     n_f: u32,
+    web_bolts: u32,
 }
 
 /// ウェブのボルトの配列
@@ -438,7 +475,7 @@ impl BeamRules {
         let h2 = self.web_h - 2.0 * t2.unwrap_or(0.0);
         let web = match previous {
             Some(previous) if previous.t2 == t2 => previous.web,
-            _ => self.web_bolts(h2, ze_w)?,
+            _ => self.web_bolts(h2, ze_w, bounds.web_bolts)?,
         };
         let t3 = self.web_plate(web, ze_w)?;
         Ok(Decided {
@@ -480,9 +517,9 @@ impl BeamRules {
         }
     }
 
-    /// 手順 4。ウェブのボルトの配列を、nW = 1 から 6 の順、各 nW で mW の小さい順に探し、最も遠いボルトの力が
-    /// Rs に届く最初の配列
-    fn web_bolts(&self, h2: f64, ze_w: f64) -> Result<WebBolts, OutOfRange> {
+    /// 手順 4。ウェブのボルトの配列を、nW = 1 から 6 の順、各 nW で mW の小さい順に探し、本数 mW·nW が
+    /// `min_bolts` 以上で、最も遠いボルトの力が Rs に届く最初の配列
+    fn web_bolts(&self, h2: f64, ze_w: f64, min_bolts: u32) -> Result<WebBolts, OutOfRange> {
         let clearance = WEB_BOLT_CLEARANCE.as_mm();
         let min_pitch = ROW_PITCHES[0];
         let fit = ((h2 - 2.0 * clearance) / min_pitch).floor() + 1.0;
@@ -499,7 +536,7 @@ impl BeamRules {
         let moment = ze_w * self.f;
         (1..=MAX_WEB_COLUMNS)
             .flat_map(|n_w| (first_rows..=max_rows).map(move |m_w| (m_w, n_w)))
-            .filter(|&(m_w, n_w)| m_w * n_w >= 2)
+            .filter(|&(m_w, n_w)| m_w * n_w >= min_bolts.max(2))
             .map(|(m_w, n_w)| WebBolts {
                 m_w,
                 n_w,
