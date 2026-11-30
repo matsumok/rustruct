@@ -1,5 +1,6 @@
 //! 鋼材。言葉は `docs/materials/GLOSSARY.md`、値と判断は ADR materials-0004。
-//! 鋼種は、列挙子・一覧・記号・基準強度 F・級・引張強さ σu を一つの表から作り、一覧への足し忘れを起こさない。
+//! 鋼種は、列挙子・一覧・記号・基準強度 F・級を一つの表から作り、一覧への足し忘れを起こさない。
+//! 引張強さ σu は級から引く。級は σu の下限で鋼種をまとめた区分なので、鋼種ごとには持たない。
 //! E と ν はどの鋼種でも同じなので、鋼種に依らない関数で読む。
 
 use crate::quantity::{Length, PoissonRatio, Stress};
@@ -12,16 +13,13 @@ struct GradeRow {
     /// 基準強度 F（40 < t ≤ 100 mm）。この区分の無い鋼種は `None`
     f_over_40: Option<Stress>,
     class: SteelClass,
-    /// 引張強さ σu。板厚に依らない
-    tensile_strength: Stress,
 }
 
 macro_rules! steel_grades {
     ($($variant:ident => $symbol:literal {
         up_to_40: $up_to_40:literal,
         over_40: $over_40:tt,
-        class: $class:ident,
-        sigma_u: $sigma_u:literal $(,)?
+        class: $class:ident $(,)?
     },)+) => {
         /// 鋼種。建物の板・形鋼と角形鋼管でよく使う 12 種（ADR materials-0004）。
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,7 +37,6 @@ macro_rules! steel_grades {
                         f_up_to_40: Stress::n_per_mm2($up_to_40),
                         f_over_40: steel_grades!(@over_40 $over_40),
                         class: SteelClass::$class,
-                        tensile_strength: Stress::n_per_mm2($sigma_u),
                     },)+
                 }
             }
@@ -49,24 +46,24 @@ macro_rules! steel_grades {
     (@over_40 $value:literal) => { Some(Stress::n_per_mm2($value)) };
 }
 
-// 記号 => 基準強度 F [N/mm²]（t ≤ 40 mm、40 < t ≤ 100 mm）、級、引張強さ σu [N/mm²]
+// 記号 => 基準強度 F [N/mm²]（t ≤ 40 mm、40 < t ≤ 100 mm）、級
 steel_grades! {
-    Ss400 => "SS400" { up_to_40: 235.0, over_40: 215.0, class: C400, sigma_u: 400.0 },
-    Sn400A => "SN400A" { up_to_40: 235.0, over_40: 215.0, class: C400, sigma_u: 400.0 },
-    Sn400B => "SN400B" { up_to_40: 235.0, over_40: 215.0, class: C400, sigma_u: 400.0 },
-    Sn400C => "SN400C" { up_to_40: 235.0, over_40: 215.0, class: C400, sigma_u: 400.0 },
-    Sn490B => "SN490B" { up_to_40: 325.0, over_40: 295.0, class: C490, sigma_u: 490.0 },
-    Sn490C => "SN490C" { up_to_40: 325.0, over_40: 295.0, class: C490, sigma_u: 490.0 },
-    Sm490A => "SM490A" { up_to_40: 325.0, over_40: 295.0, class: C490, sigma_u: 490.0 },
-    Stkr400 => "STKR400" { up_to_40: 235.0, over_40: none, class: C400, sigma_u: 400.0 },
-    Stkr490 => "STKR490" { up_to_40: 325.0, over_40: none, class: C490, sigma_u: 490.0 },
-    Bcr295 => "BCR295" { up_to_40: 295.0, over_40: none, class: C400, sigma_u: 400.0 },
-    Bcp235 => "BCP235" { up_to_40: 235.0, over_40: 215.0, class: C400, sigma_u: 400.0 },
-    Bcp325 => "BCP325" { up_to_40: 325.0, over_40: 295.0, class: C490, sigma_u: 490.0 },
+    Ss400 => "SS400" { up_to_40: 235.0, over_40: 215.0, class: C400 },
+    Sn400A => "SN400A" { up_to_40: 235.0, over_40: 215.0, class: C400 },
+    Sn400B => "SN400B" { up_to_40: 235.0, over_40: 215.0, class: C400 },
+    Sn400C => "SN400C" { up_to_40: 235.0, over_40: 215.0, class: C400 },
+    Sn490B => "SN490B" { up_to_40: 325.0, over_40: 295.0, class: C490 },
+    Sn490C => "SN490C" { up_to_40: 325.0, over_40: 295.0, class: C490 },
+    Sm490A => "SM490A" { up_to_40: 325.0, over_40: 295.0, class: C490 },
+    Stkr400 => "STKR400" { up_to_40: 235.0, over_40: none, class: C400 },
+    Stkr490 => "STKR490" { up_to_40: 325.0, over_40: none, class: C490 },
+    Bcr295 => "BCR295" { up_to_40: 295.0, over_40: none, class: C400 },
+    Bcp235 => "BCP235" { up_to_40: 235.0, over_40: 215.0, class: C400 },
+    Bcp325 => "BCP325" { up_to_40: 325.0, over_40: 295.0, class: C490 },
 }
 
 macro_rules! steel_classes {
-    ($($variant:ident => $symbol:literal,)+) => {
+    ($($variant:ident => $symbol:literal { sigma_u: $sigma_u:literal },)+) => {
         /// 級。引張強さの下限で鋼種をまとめた区分（ADR materials-0004）。
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum SteelClass {
@@ -89,13 +86,21 @@ macro_rules! steel_classes {
                     $(Self::$variant => concat!($symbol, " 級"),)+
                 }
             }
+
+            /// 引張強さ σu。この級の鋼種に共通で、板厚に依らない
+            pub fn tensile_strength(self) -> Stress {
+                match self {
+                    $(Self::$variant => Stress::n_per_mm2($sigma_u),)+
+                }
+            }
         }
     };
 }
 
+// 記号 => 引張強さ σu [N/mm²]
 steel_classes! {
-    C400 => "400",
-    C490 => "490",
+    C400 => "400" { sigma_u: 400.0 },
+    C490 => "490" { sigma_u: 490.0 },
 }
 
 impl SteelClass {
@@ -124,9 +129,9 @@ impl SteelGrade {
         self.row().class
     }
 
-    /// 引張強さ σu。板厚に依らない
+    /// 引張強さ σu。級から引き、板厚に依らない
     pub fn tensile_strength(self) -> Stress {
-        self.row().tensile_strength
+        self.class().tensile_strength()
     }
 
     /// 板厚 `thickness` での基準強度 F。t が正の有限値でないとき、100 mm を超えるとき、

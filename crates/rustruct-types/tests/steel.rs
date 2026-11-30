@@ -115,3 +115,17 @@ fn classes_have_a_symbol_and_a_name() {
     }
     assert_eq!(SteelClass::from_symbol("520"), None);
 }
+
+#[test]
+fn a_class_gives_the_tensile_strength_its_grades_share() {
+    assert_eq!(SteelClass::C400.tensile_strength().as_n_per_mm2(), 400.0);
+    assert_eq!(SteelClass::C490.tensile_strength().as_n_per_mm2(), 490.0);
+    for grade in SteelGrade::ALL.iter().copied() {
+        assert_eq!(
+            grade.tensile_strength(),
+            grade.class().tensile_strength(),
+            "{} の σu",
+            grade.symbol()
+        );
+    }
+}
