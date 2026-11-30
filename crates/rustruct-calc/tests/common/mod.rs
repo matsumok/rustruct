@@ -1,5 +1,5 @@
-//! Kirchhoff 板のテストで共有する部品。板の組み立て、理論から言える値（Navier の二重級数）、2 つの解の差の
-//! 取り方。テストの crate ごとに使う部品が違うので、使わないものの警告は出さない
+//! テストで共有する部品。値の比べ方（絶対・相対の許容）と、Kirchhoff 板の組み立て、理論から言える値
+//! （Navier の二重級数）、2 つの解の差の取り方。テストの crate ごとに使う部品が違うので、使わないものの警告は出さない
 #![allow(dead_code)]
 
 use std::f64::consts::PI;
@@ -14,6 +14,16 @@ pub fn assert_within(actual: f64, expected: f64, tolerance: f64, what: &str) {
         (actual - expected).abs() <= tolerance,
         "{what}: {actual} と {expected} の差 {} が許容 {tolerance} を超える",
         (actual - expected).abs()
+    );
+}
+
+/// 相対の許容での比較。`relative` は |actual − expected| / |expected| の上限で、呼ぶ側が値と理由を書く
+pub fn assert_relative(actual: f64, expected: f64, relative: f64, what: &str) {
+    let difference = (actual - expected).abs();
+    assert!(
+        difference <= relative * expected.abs(),
+        "{what}: {actual} と {expected} の相対の差 {} が許容 {relative} を超える",
+        difference / expected.abs()
     );
 }
 
