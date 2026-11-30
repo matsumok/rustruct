@@ -74,7 +74,7 @@ pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
 
     out.push_str(
         "/* 状態: 組み込みの variant が無いもの。ARIA の無い要素の data-state と、今いるページの aria-current と、\n\
-         \x20  候補つきの欄の一覧でキーボードやポインタが指している行の data-highlighted（primitives が付ける）。\n\
+         \x20  一覧から選ぶ欄の一覧でキーボードやポインタが指している行の data-highlighted（primitives が付ける）。\n\
          \x20  クラスは 1 本にし、状態の差分だけをこの variant で書く（ADR site-0016） */\n\
          @custom-variant error (&[data-state=\"error\"]);\n\
          @custom-variant here (&[aria-current=\"page\"]);\n\
@@ -129,7 +129,9 @@ pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
     for (name, value) in &tokens.shell {
         out.push_str(&format!("  --spacing-{name}: {value};\n"));
     }
-    out.push_str("  /* 候補つきの欄の一覧の高さ: 欄と同じ高さ（h-6）の行 8 つ。max-h-listbox */\n");
+    out.push_str(
+        "  /* 一覧から選ぶ欄の一覧の高さ: 欄と同じ高さ（h-6）の行 8 つ。max-h-listbox */\n",
+    );
     out.push_str(&format!(
         "  --spacing-listbox: {}px;\n",
         listbox_height(&tokens)?
@@ -349,7 +351,7 @@ fn page_width(tokens: &Tokens, gap: &str) -> Result<u32, Error> {
     Ok(column * 2 + gutter * 2 + 1)
 }
 
-/// 候補つきの欄の一覧の高さ（px）。行の高さは欄と同じ `space-6`（`h-6`）で、8 行。行の高さと行の数から
+/// 一覧から選ぶ欄の一覧の高さ（px）。行の高さは欄と同じ `space-6`（`h-6`）で、8 行。行の高さと行の数から
 /// 決まるので、tokens.json には持たずに導く（ADR site-0022）
 fn listbox_height(tokens: &Tokens) -> Result<u32, Error> {
     let row: u32 = tokens
@@ -846,7 +848,7 @@ mod tests {
         }
     }
 
-    /// 候補つきの欄の一覧の高さは、欄と同じ高さ（space-6）の行 8 つ。max-h-listbox で使う
+    /// 一覧から選ぶ欄の一覧の高さは、欄と同じ高さ（space-6）の行 8 つ。max-h-listbox で使う
     #[test]
     fn the_listbox_is_eight_rows_as_tall_as_a_field() {
         assert!(css().contains("--spacing-listbox: 224px;"), "{}", css()); // 8 × 28

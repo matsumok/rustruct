@@ -268,7 +268,7 @@ pub(crate) fn SheetInput(
     }
 }
 
-/// 一覧を開いた候補つきの欄で、キーボードで移った行（`aria-activedescendant` が指す行）を一覧の中で見える所まで
+/// 一覧を開いた一覧から選ぶ欄で、キーボードで移った行（`aria-activedescendant` が指す行）を一覧の中で見える所まで
 /// 動かす。primitives の combobox はフォーカスを欄に残したまま行を指すので、ブラウザは行を見せに動かさない。
 /// ブラウザの外（SSG とテスト）では何もしない
 fn reveal_active_option() {
@@ -292,7 +292,7 @@ fn reveal_active_option() {
     }
 }
 
-/// Sheet のセルに入れる候補つきの欄（一覧から選ぶ欄。ADR site-0022）。振る舞いは `dioxus-primitives` の
+/// Sheet のセルに入れる一覧から選ぶ欄（ADR site-0022）。振る舞いは `dioxus-primitives` の
 /// combobox（打つと一覧が開いて絞られ、矢印で行を移り、Enter・クリック・タップで決め、Esc で閉じて決める前の
 /// 値に戻す。フォーカスは欄に残る）。器はほかの書ける欄と同じ `paper` の地で、文字は `num` の等幅で左寄せ、
 /// 右に開く印（`chevron--down`）。欄の全体が `label` なので、印を押しても欄が開く。
@@ -375,7 +375,7 @@ pub(crate) fn SheetCombobox(
     }
 }
 
-/// 候補つきの欄の器。中の文字の欄（`children`）と右の開く印を `label` で包むので、印を押しても欄が押される。
+/// 一覧から選ぶ欄の器。中の文字の欄（`children`）と右の開く印を `label` で包むので、印を押しても欄が押される。
 /// フォーカスは欄の中にあるあいだ `ink` の内枠、読めない値は `ng` の内枠。キーを離すたびに、一覧で指した行を
 /// 見える所まで動かす
 #[component]
