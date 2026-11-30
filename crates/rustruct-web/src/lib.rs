@@ -45,6 +45,9 @@ mod tools;
 /// 図の色と書体（charta の Theme）と、図の SVG。
 mod chart;
 
+/// Tool「高力ボルト継手」のページ。
+mod bolted_splice;
+
 /// Tool「Kirchhoff 板の曲げ」のページ。
 mod kirchhoff_plate;
 

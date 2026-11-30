@@ -193,6 +193,8 @@ fn ssg_paths_are_the_static_routes_and_the_not_found_page() {
         [
             "/",
             "/tools",
+            "/tools/bolted-splice",
+            "/tools/bolted-splice/manual",
             "/tools/kirchhoff-plate",
             "/tools/kirchhoff-plate/manual",
             "/tools/slab-thickness",
@@ -232,6 +234,14 @@ fn title_is_page_name_then_site_name() {
     for (path, want) in [
         ("/", "Home · rustruct.matsumok.com"),
         ("/tools", "Tools · rustruct.matsumok.com"),
+        (
+            "/tools/bolted-splice",
+            "高力ボルト継手 · rustruct.matsumok.com",
+        ),
+        (
+            "/tools/bolted-splice/manual",
+            "高力ボルト継手の説明書 · rustruct.matsumok.com",
+        ),
         (
             "/tools/kirchhoff-plate",
             "Kirchhoff 板の曲げ · rustruct.matsumok.com",
@@ -414,6 +424,8 @@ fn page_body_does_not_repeat_the_address() {
     // 一覧のページ（/tools、/data）は下のページの住所を並べるので、ここでは見ない
     for path in [
         "/studies",
+        "/tools/bolted-splice",
+        "/tools/bolted-splice/manual",
         "/tools/kirchhoff-plate",
         "/tools/kirchhoff-plate/manual",
         "/tools/slab-thickness/manual",
@@ -445,6 +457,7 @@ fn badge_after_heading(html: &str) -> Option<(String, String, String)> {
 #[test]
 fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
     for (tool, heading) in [
+        ("/tools/bolted-splice", "高力ボルト継手"),
         ("/tools/kirchhoff-plate", "Kirchhoff 板の曲げ"),
         ("/tools/slab-thickness", "必要スラブ厚さ"),
     ] {
@@ -464,6 +477,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
     for path in [
         "/tools",
         "/data/concrete",
+        "/tools/bolted-splice/manual",
         "/tools/kirchhoff-plate/manual",
         "/tools/slab-thickness/manual",
     ] {
@@ -478,6 +492,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
 #[test]
 fn the_manual_is_headed_and_reached_through_its_tool_in_the_breadcrumb() {
     for (tool, heading) in [
+        ("bolted-splice", "高力ボルト継手の説明書"),
         ("kirchhoff-plate", "Kirchhoff 板の曲げの説明書"),
         ("slab-thickness", "必要スラブ厚さの説明書"),
     ] {

@@ -3,6 +3,7 @@
 
 use dioxus::prelude::*;
 
+use crate::bolted_splice::BoltedSplicePage;
 use crate::data::{ConcretePage, DataIndex, RebarPage};
 use crate::kirchhoff_plate::KirchhoffPlatePage;
 use crate::page::{Home, NotFound, RootPage, SectionPage};
@@ -41,6 +42,10 @@ mod routes {
             Home {},
             #[route("/tools", ToolsIndex)]
             Tools {},
+            #[route("/tools/bolted-splice", BoltedSplicePage)]
+            ToolsBoltedSplice {},
+            #[route("/tools/bolted-splice/manual", ProsePage)]
+            ToolsBoltedSpliceManual {},
             #[route("/tools/kirchhoff-plate", KirchhoffPlatePage)]
             ToolsKirchhoffPlate {},
             #[route("/tools/kirchhoff-plate/manual", ProsePage)]
@@ -96,6 +101,14 @@ impl Route {
                 "構造設計者向けの計算ツールと、数学的な可視化・書きもの。",
             ),
             Route::Tools {} => ("Tools", "構造計算の入力・計算・判定。"),
+            Route::ToolsBoltedSplice {} => (
+                "高力ボルト継手",
+                "H 形鋼の梁継手と柱継手の、ボルト配列・添板と継手の耐力。",
+            ),
+            Route::ToolsBoltedSpliceManual {} => (
+                "高力ボルト継手の説明書",
+                "高力ボルト継手の決め方と式、結果に出る量。",
+            ),
             Route::ToolsKirchhoffPlate {} => (
                 "Kirchhoff 板の曲げ",
                 "長方形の板の、たわみ・曲げモーメント・反力。",
@@ -136,11 +149,13 @@ impl Route {
     fn listing(&self) -> Listing {
         match self {
             Route::Tools {} | Route::Data {} | Route::Studies {} | Route::Notes {} => Listing::Home,
+            Route::ToolsBoltedSplice {} => Listing::Tools(Domain::Steel),
             Route::ToolsKirchhoffPlate {} => Listing::Tools(Domain::Mechanics),
             Route::ToolsSlabThickness {} => Listing::Tools(Domain::Rc),
             Route::DataConcrete {} | Route::DataRebar {} => Listing::Data,
             // 説明書は一覧に載せず、Tool のページの見出しの下とメニューの木から行く
             Route::Home {}
+            | Route::ToolsBoltedSpliceManual {}
             | Route::ToolsKirchhoffPlateManual {}
             | Route::ToolsSlabThicknessManual {}
             | Route::Root {}
@@ -240,6 +255,10 @@ mod tests {
     fn the_manual_is_a_child_of_its_tool_and_not_on_the_tools_list() {
         for (tool, manual) in [
             (
+                Route::ToolsBoltedSplice {},
+                Route::ToolsBoltedSpliceManual {},
+            ),
+            (
                 Route::ToolsKirchhoffPlate {},
                 Route::ToolsKirchhoffPlateManual {},
             ),
@@ -251,7 +270,7 @@ mod tests {
             assert_eq!(tool.children(), std::slice::from_ref(&manual));
             assert_eq!(tool.manual(), Some(manual.clone()));
             assert!(!Route::Tools {}.children().contains(&manual));
-            for domain in [Domain::Rc, Domain::Mechanics] {
+            for domain in [Domain::Rc, Domain::Steel, Domain::Mechanics] {
                 assert!(
                     !Route::tools_in(domain).any(|r| r == manual),
                     "{domain:?} の一覧に {manual} がある"
