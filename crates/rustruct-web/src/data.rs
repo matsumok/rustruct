@@ -283,7 +283,7 @@ pub(crate) fn ConcretePage() -> Element {
                     // 入力の組のすぐ下に結果（`space-6`）。この組と次の表の間は Column の間（`space-7`）
                     InputGroup {
                         inputs,
-                        layout: Layout::RowHeads(vec![vec![ConcreteField::Fc]]),
+                        layout: Layout::RowHeads(vec![vec![ConcreteField::Fc].into()]),
                         record: readout.record.clone(),
                         Table {
                             columns: vec![

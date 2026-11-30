@@ -13,10 +13,12 @@
   }
 }
 
-/* 状態: 組み込みの variant が無いもの。ARIA の無い要素の data-state と、今いるページの aria-current。
+/* 状態: 組み込みの variant が無いもの。ARIA の無い要素の data-state と、今いるページの aria-current と、
+   候補つきの欄の一覧でキーボードやポインタが指している行の data-highlighted（primitives が付ける）。
    クラスは 1 本にし、状態の差分だけをこの variant で書く（ADR site-0016） */
 @custom-variant error (&[data-state="error"]);
 @custom-variant here (&[aria-current="page"]);
+@custom-variant highlighted (&[data-highlighted="true"]);
 
 @theme static {
   /* 色: 役割名。bg-paper / text-ink / border-line のように使う */
@@ -122,6 +124,8 @@
   --spacing-gap-lg: 80px;
   --spacing-gap-md: 16px;
   --spacing-header: 48px;
+  /* 候補つきの欄の一覧の高さ: 欄と同じ高さ（h-6）の行 8 つ。max-h-listbox */
+  --spacing-listbox: 224px;
 
   /* 角丸: radius-<n> を rounded-<n> で使う */
   --radius-*: initial;

@@ -2,8 +2,8 @@
 //!
 //! ページは欄の enum に [`Field`] を実装して、欄ごとの名前・種類・初期値を宣言する。値は [`Inputs`] が
 //! 打ったままの文字で持ち、ページは [`Reading`] を通して種類に応じた型で読む。読み取りの規則は文字の話の
-//! 4 つ（空欄、3 桁区切りの「,」、有限でない数、選択肢に無い記号）、読めない理由の文言は 2 つ（「値を入れる」
-//! 「数値で入れる」）で、crate は使わない。0 や負を受けるかの値の規則は計算核の入口と計算核の型（ν、Fc など）が
+//! 5 つ（空欄、3 桁区切りの「,」、有限でない数、選択肢に無い記号、一覧に無い名前）、読めない理由の文言は 3 つ
+//! （「値を入れる」「数値で入れる」「一覧から選ぶ」）で、crate は使わない。0 や負を受けるかの値の規則は計算核の入口と計算核の型（ν、Fc など）が
 //! 持つ。型が受けない値は [`Reading::typed`] が、入口が返す理由は [`Reading::invalid`] が欄に写す。
 //! 読み取りの結果は [`InputRecord`]（入力の組の記録）の 1 つの値で、計算の結果が持ち、入力の組にそのまま渡る。
 //! 描くのは [`InputGroup`]: Sheet → 注記 → 読めない欄の理由 → 欄をまたぐ理由 → 警告の順に `space-1` で積み、
@@ -15,8 +15,8 @@ use std::marker::PhantomData;
 use dioxus::prelude::*;
 
 use crate::sheet::{
-    Sheet, SheetBlank, SheetCell, SheetCheck, SheetHead, SheetHeadRow, SheetInput, SheetRow,
-    SheetSelect, SheetValue,
+    Sheet, SheetBlank, SheetCell, SheetCheck, SheetCombobox, SheetHead, SheetHeadRow, SheetInput,
+    SheetRow, SheetSelect, SheetValue,
 };
 use crate::table::{NO_VALUE, Notes};
 
@@ -59,6 +59,16 @@ pub enum Kind {
         options: Vec<(char, &'static str)>,
         initial: char,
     },
+    /// 一覧から選ぶ欄（文字で候補を絞って選ぶ。ADR site-0022）。値は候補の名前の文字で、読み取りで候補に戻す
+    /// （[`Reading::candidate`]）
+    Candidates {
+        /// 候補を一覧の順で返す。一覧は欄を描くたびでなく、欄ができたときと読むときに引く
+        candidates: CandidateList,
+        /// 初期値の候補の名前。無ければ一覧の先頭
+        initial: Option<&'static str>,
+        /// 当たる候補が無いときに一覧に出す文言（「当たる断面が無い」）
+        empty: &'static str,
+    },
     /// 読むだけの欄。書けず、値の置き場も使わない。出す値はページが読み取りの中で決める（[`Reading::show`]）
     ReadOnly,
 }
@@ -75,21 +85,95 @@ impl Kind {
             Self::Number { initial, .. } | Self::Text { initial } => (*initial).into(),
             Self::Check { initial } => initial.to_string(),
             Self::Choice { initial, .. } => (*initial).into(),
+            Self::Candidates {
+                candidates,
+                initial,
+                ..
+            } => initial.map_or_else(
+                || {
+                    (candidates.0)()
+                        .into_iter()
+                        .next()
+                        .expect("一覧から選ぶ欄の候補は 1 つ以上")
+                        .name
+                },
+                String::from,
+            ),
             Self::ReadOnly => String::new(),
         }
     }
 
-    /// チェックと選択が受ける文字。数値と文字は何でも受け、読むだけの欄は何も受けない
+    /// チェックと選択が受ける文字。数値と文字と一覧から選ぶ欄は何でも受け（一覧に無い名前は読み取りが理由にする）、
+    /// 読むだけの欄は何も受けない
     fn accepts(&self, value: &str) -> bool {
         match self {
             Self::ReadOnly => false,
-            Self::Number { .. } | Self::Text { .. } => true,
+            Self::Number { .. } | Self::Text { .. } | Self::Candidates { .. } => true,
             Self::Check { .. } => value.parse::<bool>().is_ok(),
             Self::Choice { options, .. } => options
                 .iter()
                 .any(|(symbol, _)| symbol.to_string() == value),
         }
     }
+}
+
+/// 一覧から選ぶ欄の候補を一覧の順で返す関数。比べるときは関数の番地で比べる（ページは一覧ごとに別の関数を
+/// 渡す。同じ番地なら同じ一覧）
+#[derive(Debug, Clone, Copy)]
+pub struct CandidateList(pub fn() -> Vec<Candidate>);
+
+impl PartialEq for CandidateList {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+/// 一覧から選ぶ欄の候補の 1 つ
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    /// 欄に入る名前（断面の名）。一覧の行の左に出す
+    pub name: String,
+    /// 一覧の行の右に添える文字（系列と印）
+    pub note: String,
+    /// 名前のほかに絞り込みで当てる文字（呼称の `400×200`）
+    pub aliases: Vec<String>,
+}
+
+impl Candidate {
+    /// 打った文字 `query` で一覧に残るか。名前か別名のどれかに部分一致すれば残り、空の文字では全部が残る。
+    /// 同じ字とみなす字は [`fold`] がそろえる
+    pub fn matches(&self, query: &str) -> bool {
+        hits(&self.keys(), &fold(query))
+    }
+
+    /// 絞り込みで当てる文字（名前と別名）を [`fold`] でそろえたもの
+    pub fn keys(&self) -> Vec<String> {
+        std::iter::once(&self.name)
+            .chain(&self.aliases)
+            .map(|text| fold(text))
+            .collect()
+    }
+}
+
+/// [`fold`] でそろえた打った文字が、そろえた当てる文字のどれかに含まれるか。空の文字はいつも当たる
+pub fn hits(keys: &[String], folded_query: &str) -> bool {
+    folded_query.is_empty() || keys.iter().any(|key| key.contains(folded_query))
+}
+
+/// 絞り込みで同じ字とみなす字をそろえる: 全角の英数字と記号は半角に、英字は小文字に、`×`・`x`・`X`・`*` は
+/// `×` に。空白（全角の空白も）は除く
+pub fn fold(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            '\u{FF01}'..='\u{FF5E}' => {
+                char::from_u32(u32::from(c) - 0xFEE0).expect("全角の英数字と記号は半角に写る")
+            }
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'x' || c == '*' { '×' } else { c })
+        .collect()
 }
 
 /// 値の置き場。欄ごとに打ったままの文字を持つ
@@ -263,6 +347,23 @@ impl<'a, F: Field> Reading<'a, F> {
         self.inputs.choice(field)
     }
 
+    /// 一覧から選ぶ欄。候補の名前。一覧に無い文字なら理由「一覧から選ぶ」を集めて初期値の名前
+    pub fn candidate(&mut self, field: F) -> String {
+        let kind = field.definition().kind;
+        let Kind::Candidates { candidates, .. } = kind else {
+            panic!("{field:?} は一覧から選ぶ欄でない");
+        };
+        let text = self.inputs.value(field);
+        if (candidates.0)()
+            .iter()
+            .any(|candidate| candidate.name == text)
+        {
+            return text.to_string();
+        }
+        self.refuse(field, "一覧から選ぶ");
+        kind.initial()
+    }
+
     /// 計算核の入口が返した理由を足す。`field_of` が欄に写す理由はその欄の理由に、写らない理由（`None`）は
     /// `across` の欄に関わる欄をまたぐ理由になる。文言は理由の `Display`
     pub fn invalid<R: Copy + std::fmt::Display>(
@@ -406,18 +507,42 @@ impl<F: Copy + PartialEq> InputRecord<F> {
 /// Sheet の並べ方（`docs/ui-decisions.md`「入力と表示の区別」）
 #[derive(Debug, Clone, PartialEq)]
 pub enum Layout<F: Field> {
-    /// 行見出し: 左に見出し、右に欄。行ごとに 1 欄か 2 組。2 組の行のある Sheet で 1 欄だけの行は、
-    /// 空いた組を `fill` の空きで埋める
-    RowHeads(Vec<Vec<F>>),
+    /// 行見出し: 左に見出し、右に欄。行ごとに 1 欄か 2 組か、行いっぱいの 1 欄（[`Row`]）
+    RowHeads(Vec<Row<F>>),
     /// 列見出し: 上に見出しの行、下に値の行
     ColumnHeads(Vec<F>),
+}
+
+/// 行見出しの Sheet の 1 行
+#[derive(Debug, Clone, PartialEq)]
+pub enum Row<F> {
+    /// 1 欄か 2 組。2 組の行のある Sheet で 1 欄だけの行は、空いた組を `fill` の空きで埋める
+    Fields(Vec<F>),
+    /// 1 欄を、空きで埋めずに行の残りいっぱいに広げる（断面の名のように、1 単位を 4 つに割った欄に入らない値）
+    Wide(F),
+}
+
+impl<F> From<Vec<F>> for Row<F> {
+    fn from(fields: Vec<F>) -> Self {
+        Self::Fields(fields)
+    }
+}
+
+impl<F: Copy> Row<F> {
+    /// 行の欄。並びの順
+    fn fields(&self) -> Vec<F> {
+        match self {
+            Self::Fields(fields) => fields.clone(),
+            Self::Wide(field) => vec![*field],
+        }
+    }
 }
 
 impl<F: Field> Layout<F> {
     /// 欄の順（読めない欄の理由を並べる順）
     fn fields(&self) -> Vec<F> {
         match self {
-            Self::RowHeads(rows) => rows.iter().flatten().copied().collect(),
+            Self::RowHeads(rows) => rows.iter().flat_map(Row::fields).collect(),
             Self::ColumnHeads(fields) => fields.clone(),
         }
     }
@@ -451,9 +576,9 @@ pub(crate) fn InputGroup<F: Field>(
             .map(|(_, text)| text.clone())
             .collect()
     };
-    // 1 行の組の数の最大。これより少ない行は空きで埋める
+    // 1 行の組の数の最大。これより少ない行は空きで埋め、行いっぱいの欄はその列まで広げる
     let pairs = match &layout {
-        Layout::RowHeads(rows) => rows.iter().map(Vec::len).max().unwrap_or(0),
+        Layout::RowHeads(rows) => rows.iter().map(|row| row.fields().len()).max().unwrap_or(0),
         Layout::ColumnHeads(_) => 0,
     };
     let across = here(record.across());
@@ -469,14 +594,24 @@ pub(crate) fn InputGroup<F: Field>(
                             tbody {
                                 for row in rows.iter() {
                                     SheetRow {
-                                        for field in row.iter().copied() {
-                                            SheetHead { label: field.definition().name, error: head_error(field) }
-                                            SheetCell {
-                                                Cell { inputs, field, error: has_error(field), shown: shown(field) }
-                                            }
-                                        }
-                                        if row.len() < pairs {
-                                            SheetBlank { span: 2 * (pairs - row.len()) }
+                                        match row {
+                                            Row::Fields(fields) => rsx! {
+                                                for field in fields.iter().copied() {
+                                                    SheetHead { label: field.definition().name, error: head_error(field) }
+                                                    SheetCell {
+                                                        Cell { inputs, field, error: has_error(field), shown: shown(field) }
+                                                    }
+                                                }
+                                                if fields.len() < pairs {
+                                                    SheetBlank { span: 2 * (pairs - fields.len()) }
+                                                }
+                                            },
+                                            Row::Wide(field) => rsx! {
+                                                SheetHead { label: field.definition().name, error: head_error(*field) }
+                                                SheetCell { span: 2 * pairs - 1,
+                                                    Cell { inputs, field: *field, error: has_error(*field), shown: shown(*field) }
+                                                }
+                                            },
                                         }
                                     }
                                 }
@@ -566,6 +701,18 @@ fn Cell<F: Field>(inputs: Signal<Inputs<F>>, field: F, error: bool, shown: Strin
                 options,
                 selected: inputs.read().choice(field),
                 onchange: move |symbol: char| inputs.write().set(field, symbol),
+            }
+        },
+        Kind::Candidates {
+            candidates, empty, ..
+        } => rsx! {
+            SheetCombobox {
+                label: name,
+                candidates,
+                empty,
+                value: inputs.read().value(field).to_string(),
+                error,
+                onchange: move |name: String| inputs.write().set(field, name),
             }
         },
     }
@@ -795,9 +942,9 @@ mod tests {
             InputGroup {
                 inputs,
                 layout: Layout::RowHeads(vec![
-                    vec![Test::Positive, Test::Load],
-                    vec![Test::Ratio],
-                    vec![Test::Table, Test::Support],
+                    vec![Test::Positive, Test::Load].into(),
+                    vec![Test::Ratio].into(),
+                    vec![Test::Table, Test::Support].into(),
                 ]),
                 notes: vec!["注記".into()],
                 record,
@@ -1005,7 +1152,7 @@ mod tests {
         rsx! {
             InputGroup {
                 inputs,
-                layout: Layout::RowHeads(vec![vec![Test::Positive], vec![Test::Load]]),
+                layout: Layout::RowHeads(vec![vec![Test::Positive].into(), vec![Test::Load].into()]),
                 record: record.clone(),
                 p { "上の組の結果" }
             }
