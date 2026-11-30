@@ -277,6 +277,23 @@ pub enum Member {
     Column,
 }
 
+impl Member {
+    pub const ALL: &[Self] = &[Self::Beam, Self::Column];
+
+    /// 保存の字（"beam"・"column"）
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Beam => "beam",
+            Self::Column => "column",
+        }
+    }
+
+    /// 保存の字から部材を引く
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|m| m.key() == key)
+    }
+}
+
 /// 幅厚比を取る H 形鋼の板。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HPlate {
@@ -397,7 +414,23 @@ pub enum HSectionList {
 
 impl HSectionList {
     pub const ALL: &[Self] = &[Self::Rolled, Self::FixedOuter];
+
+    /// 保存の字（"rolled"・"fixed_outer"）。継手リストの保存形式と標準の継手の表で同じ字。
+    /// 画面の呼び名（JIS・SH）は保存しない
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Rolled => "rolled",
+            Self::FixedOuter => "fixed_outer",
+        }
+    }
+
+    /// 保存の字から一覧を引く
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|l| l.key() == key)
+    }
 }
+
+serde_by_key!(HSectionList, "rolled か fixed_outer");
 
 /// 一覧の断面の系列。圧延 H 形鋼は広幅・中幅・細幅、外法一定 H 形鋼は外法一定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
