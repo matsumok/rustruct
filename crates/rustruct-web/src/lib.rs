@@ -45,6 +45,9 @@ mod tools;
 /// 図の色と書体（charta の Theme）と、図の SVG。
 mod chart;
 
+/// 計算書の式の木 → MathML の文字（記号の式と数値の式、計算と判定の 1 行）。
+pub mod mathml;
+
 /// Tool「高力ボルト継手」のページ。
 mod bolted_splice;
 
