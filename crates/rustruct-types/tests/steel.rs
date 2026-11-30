@@ -1,7 +1,7 @@
-//! 鋼材の鋼種・基準強度 F・E・ν。期待値は ADR materials-0004 の写し。
+//! 鋼材の鋼種・基準強度 F・級・引張強さ σu・E・ν。期待値は ADR materials-0004 の写し。
 
 use rustruct_types::quantity::Length;
-use rustruct_types::steel::{self, SteelGrade};
+use rustruct_types::steel::{self, SteelClass, SteelGrade};
 
 /// 鋼種, 記号, t ≤ 40 の F, 40 < t ≤ 100 の F（N/mm²）
 const TABLE: [(SteelGrade, &str, f64, Option<f64>); 12] = [
@@ -67,4 +67,51 @@ fn standard_strength_is_none_outside_the_ranges() {
 fn young_modulus_and_poisson_ratio_are_shared_by_every_grade() {
     assert_eq!(steel::young_modulus().as_n_per_mm2(), 205000.0);
     assert_eq!(steel::poisson_ratio().value(), 0.3);
+}
+
+/// 鋼種, 級, 引張強さ σu（N/mm²）
+const CLASS_TABLE: [(SteelGrade, SteelClass, f64); 12] = [
+    (SteelGrade::Ss400, SteelClass::C400, 400.0),
+    (SteelGrade::Sn400A, SteelClass::C400, 400.0),
+    (SteelGrade::Sn400B, SteelClass::C400, 400.0),
+    (SteelGrade::Sn400C, SteelClass::C400, 400.0),
+    (SteelGrade::Sn490B, SteelClass::C490, 490.0),
+    (SteelGrade::Sn490C, SteelClass::C490, 490.0),
+    (SteelGrade::Sm490A, SteelClass::C490, 490.0),
+    (SteelGrade::Stkr400, SteelClass::C400, 400.0),
+    (SteelGrade::Stkr490, SteelClass::C490, 490.0),
+    (SteelGrade::Bcr295, SteelClass::C400, 400.0),
+    (SteelGrade::Bcp235, SteelClass::C400, 400.0),
+    (SteelGrade::Bcp325, SteelClass::C490, 490.0),
+];
+
+#[test]
+fn every_grade_has_its_class_and_tensile_strength() {
+    let listed: Vec<_> = CLASS_TABLE.iter().map(|row| row.0).collect();
+    assert_eq!(SteelGrade::ALL.to_vec(), listed);
+    for (grade, class, sigma_u) in CLASS_TABLE {
+        let symbol = grade.symbol();
+        assert_eq!(grade.class(), class, "{symbol} の級");
+        assert_eq!(
+            grade.tensile_strength().as_n_per_mm2(),
+            sigma_u,
+            "{symbol} の σu"
+        );
+    }
+}
+
+#[test]
+fn classes_have_a_symbol_and_a_name() {
+    assert_eq!(
+        SteelClass::ALL.to_vec(),
+        [SteelClass::C400, SteelClass::C490]
+    );
+    assert_eq!(SteelClass::C400.symbol(), "400");
+    assert_eq!(SteelClass::C490.symbol(), "490");
+    assert_eq!(SteelClass::C400.name(), "400 級");
+    assert_eq!(SteelClass::C490.name(), "490 級");
+    for class in SteelClass::ALL.iter().copied() {
+        assert_eq!(SteelClass::from_symbol(class.symbol()), Some(class));
+    }
+    assert_eq!(SteelClass::from_symbol("520"), None);
 }
