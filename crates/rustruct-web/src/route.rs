@@ -4,7 +4,7 @@
 use dioxus::prelude::*;
 
 use crate::bolted_splice::BoltedSplicePage;
-use crate::data::{ConcretePage, DataIndex, RebarPage};
+use crate::data::{ConcretePage, DataIndex, HSectionsPage, RebarPage};
 use crate::kirchhoff_plate::KirchhoffPlatePage;
 use crate::page::{Home, NotFound, RootPage, SectionPage};
 use crate::prose::ProsePage;
@@ -60,6 +60,8 @@ mod routes {
             DataConcrete {},
             #[route("/data/rebar", RebarPage)]
             DataRebar {},
+            #[route("/data/h-sections", HSectionsPage)]
+            DataHSections {},
             #[route("/studies", SectionPage)]
             Studies {},
             #[route("/notes", SectionPage)]
@@ -134,6 +136,10 @@ impl Route {
                 "鉄筋",
                 "異形棒鋼の呼び名ごとの寸法と単位質量、種類ごとの許容応力度。",
             ),
+            Route::DataHSections {} => (
+                "H 形鋼",
+                "圧延 H 形鋼と外法一定 H 形鋼の寸法・断面性能・幅厚比種別。",
+            ),
             Route::Studies {} => ("Studies", "数学やかたちを眺めて考えるための可視化。"),
             Route::Notes {} => ("Notes", "構造や数学についての書きもの。"),
             Route::Root {} => ("root", "root のための場所。"),
@@ -152,7 +158,7 @@ impl Route {
             Route::ToolsBoltedSplice {} => Listing::Tools(Domain::Steel),
             Route::ToolsKirchhoffPlate {} => Listing::Tools(Domain::Mechanics),
             Route::ToolsSlabThickness {} => Listing::Tools(Domain::Rc),
-            Route::DataConcrete {} | Route::DataRebar {} => Listing::Data,
+            Route::DataConcrete {} | Route::DataRebar {} | Route::DataHSections {} => Listing::Data,
             // 説明書は一覧に載せず、Tool のページの見出しの下とメニューの木から行く
             Route::Home {}
             | Route::ToolsBoltedSpliceManual {}
