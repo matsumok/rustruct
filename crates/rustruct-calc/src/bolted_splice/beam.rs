@@ -411,7 +411,7 @@ fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found
     found.plate(Field::WebPlateThickness, web.plate.t, context.grade);
     let b3_ok = found.positive(Field::WebPlateWidth, web.plate.width);
     if let (true, true, true, Some(emin)) = (m_w_ok, pc_ok, inner_t_ok, context.emin) {
-        let min = row_span(web) + 2.0 * emin;
+        let min = row_span(web.m_w, web.p_c) + 2.0 * emin;
         let max = inner_clear_height(input);
         let b3 = web.plate.width.as_mm();
         if min > max {
@@ -503,9 +503,9 @@ fn force_values(set: ForceSet) -> [Option<f64>; 3] {
 }
 
 /// ウェブのボルトの最上行から最下行まで Pc·(mW − 1) [mm]。mW = 1 は 0
-fn row_span(web: &WebSplice) -> f64 {
-    match web.p_c {
-        Some(p_c) if web.m_w >= 2 => p_c.as_mm() * f64::from(web.m_w - 1),
+pub(super) fn row_span(m_w: u32, p_c: Option<Length>) -> f64 {
+    match p_c {
+        Some(p_c) if m_w >= 2 => p_c.as_mm() * f64::from(m_w - 1),
         _ => 0.0,
     }
 }
@@ -2263,7 +2263,7 @@ fn layout(input: &BeamSpliceInput, pattern: FlangePattern) -> BoltLayout {
     let b1 = input.section.nominal_width().as_mm();
     let g1 = flange.g1.as_mm();
     let g2 = flange.g2.map_or(0.0, |g| g.as_mm());
-    let span = row_span(web);
+    let span = row_span(web.m_w, web.p_c);
     BoltLayout {
         flange_pitch: Length::mm(pattern.pitch()),
         web_pitch: WEB_PITCH,

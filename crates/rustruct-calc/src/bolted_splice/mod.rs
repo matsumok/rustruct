@@ -154,6 +154,37 @@ pub enum Field {
     ShortAxial,
 }
 
+impl Field {
+    /// 欄の名と記号。標準の決め方の範囲外の理由に書く
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Section => "断面",
+            Self::BoltSize => "呼び径",
+            Self::Clearance => "クリアランス c",
+            Self::FlangeColumns => "フランジの材軸方向の列数 nF",
+            Self::FlangeRows => "フランジの幅方向の本数 mF",
+            Self::G1 => "ゲージ g1",
+            Self::G2 => "ゲージ g2",
+            Self::OuterThickness => "外添板の厚さ t1",
+            Self::OuterLength => "外添板の長さ L",
+            Self::InnerThickness => "内添板の厚さ t2",
+            Self::InnerWidth => "内添板の幅 b2",
+            Self::WebRows => "ウェブのせい方向の本数 mW",
+            Self::WebColumns => "ウェブの材軸方向の列数 nW",
+            Self::RowPitch => "ウェブのせい方向のピッチ Pc",
+            Self::WebPlateThickness => "ウェブ添板の厚さ t3",
+            Self::WebPlateWidth => "ウェブ添板の幅 b3",
+            Self::WebPlateLength => "ウェブ添板の長さ L3",
+            Self::LongMoment => "長期の存在応力 M",
+            Self::LongShear => "長期の存在応力 Q",
+            Self::LongAxial => "長期の存在応力 N",
+            Self::ShortMoment => "短期の存在応力 M",
+            Self::ShortShear => "短期の存在応力 Q",
+            Self::ShortAxial => "短期の存在応力 N",
+        }
+    }
+}
+
 /// 欄が不正な理由。文言に欄の名を含めない（画面が欄に付ける）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Reason {

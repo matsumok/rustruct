@@ -123,7 +123,7 @@ const SHIFTABLE_DEPTH: f64 = 200.0;
 /// 標準の決め方の範囲外の理由。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OutOfRange {
-    /// 呼称幅が標準の値（100・125・150・175・200・250・300・350・400）の外
+    /// 呼称幅が標準の値の表に無い（表の呼称幅は 100・125・150・175・200・250・300・350・400）
     NominalWidth { width: Length },
     /// 溶接組立 H 形鋼の B が、最寄りの呼称幅から 12.5 mm を超えて離れる
     BuiltUpWidth { width: Length },
@@ -137,7 +137,8 @@ pub enum OutOfRange {
     WebBolts,
     /// ウェブ添板の厚さが候補の最後でも足りない
     WebPlates,
-    /// 決めた継手が、断面の実寸で継手の規則を外れる。最初の不正な欄と理由
+    /// 決めた継手が、断面の実寸で継手の規則を外れる。最初の不正な欄と理由。`Display` は欄の名を理由の前に
+    /// 書く。理由の文言は手で入れる人に向けた [`InvalidInput`] のまま（画面での形は #177）
     Rule(InvalidInput),
 }
 
@@ -146,7 +147,7 @@ impl fmt::Display for OutOfRange {
         match self {
             Self::NominalWidth { width } => write!(
                 f,
-                "呼称幅 {} mm は標準の値（100〜400 mm）の外",
+                "呼称幅 {} mm は標準の値の表に無い（表の呼称幅は 100・125・150・175・200・250・300・350・400）",
                 super::mm(*width)
             ),
             Self::BuiltUpWidth { width } => write!(
@@ -163,7 +164,11 @@ impl fmt::Display for OutOfRange {
             Self::FlangePlates => f.write_str("フランジ添板が 40 mm の組でも足りない"),
             Self::WebBolts => f.write_str("ウェブのボルトが材軸方向に 6 列までで足りない"),
             Self::WebPlates => f.write_str("ウェブ添板が 28 mm でも足りない"),
-            Self::Rule(invalid) => write!(f, "決めた継手が断面の実寸で規則を外れる: {invalid}"),
+            Self::Rule(invalid) => write!(
+                f,
+                "決めた継手の{}が断面の実寸で規則を外れる: {invalid}",
+                invalid.field.name()
+            ),
         }
     }
 }
@@ -182,8 +187,8 @@ pub struct StandardNote {
 ///
 /// 手順 2〜6 で決めた継手の αJ が α に届かなければ、フランジ添板の破断で決まるとき添板の組を 1 段上げ、
 /// ほかは nF を 1 増やして、今の値を下限に 2 からやり直す（M1/Mp が届かなければ印を付けて増やさない）。
-/// αJ が決まっても断面二次モーメントの比 ρI か断面積の比 ρA が 1.00 に届かなければ、添板の組を 1 段上げて
-/// やり直す
+/// αJ が決まっても `evaluate` の伝達の比（判定する 5 つ）のどれかが 1.00 に届かなければ、添板の組を 1 段
+/// 上げてやり直す（組が尽きれば [`OutOfRange::FlangePlates`]）
 pub fn standard_beam_splice(
     section: &SectionInput,
     grade: SteelClass,
@@ -211,8 +216,7 @@ pub fn standard_beam_splice(
         let solution = beam::evaluate(&checked);
         let shown = &solution.shown;
         let alpha_settled = shown.alpha_j_holds || shown.base_below_alpha;
-        let stiff_enough = reaches(solution.ratios.second_moment) && reaches(solution.ratios.area);
-        if alpha_settled && stiff_enough {
+        if alpha_settled && shown.transfers {
             let note = StandardNote {
                 base_below_alpha: !shown.alpha_j_holds,
             };
@@ -268,7 +272,7 @@ impl WebBolts {
 
     /// 最上行から最下行まで Pc·(mW − 1) [mm]
     fn span(self) -> f64 {
-        self.p_c.map_or(0.0, |p| p * f64::from(self.m_w - 1))
+        beam::row_span(self.m_w, self.p_c.map(Length::mm))
     }
 }
 

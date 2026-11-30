@@ -505,7 +505,7 @@ fn out_of_range_reasons_are_written() {
             reason: Reason::EdgeDistanceBelowMinimum { min: mm(28.0) },
         })
         .to_string()
-        .contains("へりあきが最小の 28 mm より小さい")
+        .contains("ゲージ g1が断面の実寸で規則を外れる: へりあきが最小の 28 mm より小さい")
     );
 }
 
