@@ -50,7 +50,7 @@ pub enum HSectionError {
     /// H・B・tw・tF のどれかが正の有限値でない
     NotPositive(HDimension),
     /// r が 0 以上の有限値でない
-    NegativeFillet,
+    InvalidFillet,
     /// tw が B 以上
     WebNotThinnerThanFlange,
     /// 2·tF が H 以上（上下のフランジがせいを埋める）
@@ -63,7 +63,7 @@ impl fmt::Display for HSectionError {
             Self::NotPositive(dimension) => {
                 write!(f, "{} が正の有限値でない", dimension.symbol())
             }
-            Self::NegativeFillet => f.write_str("r が 0 以上の有限値でない"),
+            Self::InvalidFillet => f.write_str("r が 0 以上の有限値でない"),
             Self::WebNotThinnerThanFlange => f.write_str("tw が B より小さくない"),
             Self::FlangesFillDepth => f.write_str("2·tF が H より小さくない"),
         }
@@ -96,7 +96,7 @@ impl HSection {
         }
         let fillet = r.as_mm();
         if !fillet.is_finite() || fillet < 0.0 {
-            return Err(HSectionError::NegativeFillet);
+            return Err(HSectionError::InvalidFillet);
         }
         if tw >= b {
             return Err(HSectionError::WebNotThinnerThanFlange);

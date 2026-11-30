@@ -99,6 +99,9 @@ fn designations_write_whole_numbers_whole_and_halves_with_one_decimal() {
     let designation = fixed_outer.designation();
     assert!(designation.starts_with("H-"), "{designation}");
     assert_eq!(designation.matches('×').count(), 3, "{designation}");
+    let named = ListedHSection::find(HSectionList::FixedOuter, "H-600×200×9×19")
+        .expect("外法一定 H 形鋼の一覧に H-600×200×9×19 がある");
+    assert_eq!(named.designation(), "H-600×200×9×19");
 }
 
 #[test]
@@ -222,7 +225,7 @@ fn a_negative_or_unbounded_fillet_is_refused() {
     for r in [-1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(
             section(400.0, 200.0, 8.0, 13.0, r),
-            Err(HSectionError::NegativeFillet),
+            Err(HSectionError::InvalidFillet),
             "r = {r}"
         );
     }
@@ -261,7 +264,7 @@ fn the_reasons_read_in_words() {
         "2·tF が H より小さくない"
     );
     assert_eq!(
-        HSectionError::NegativeFillet.to_string(),
+        HSectionError::InvalidFillet.to_string(),
         "r が 0 以上の有限値でない"
     );
 }
