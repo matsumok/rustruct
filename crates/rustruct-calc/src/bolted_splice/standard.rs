@@ -1,6 +1,7 @@
 //! 継手ごとに変えない標準の値と、標準の決め方。標準の値は入力にしない（ADR bolted-splice-0004）。
 //! 標準の決め方は、標準の継手の表に無い継手の諸元を、継手の設計応力（母材の有効断面の短期許容耐力）を
-//! 伝える最小の継手として断面ごとに決める（ADR bolted-splice-0005）。梁継手の入口は [`standard_beam_splice`]。
+//! 伝える最小の継手として断面ごとに決める（ADR bolted-splice-0005）。入口は梁継手の [`standard_beam_splice`] と
+//! 柱継手の [`standard_column_splice`]。
 
 use std::fmt;
 
@@ -11,7 +12,8 @@ use rustruct_types::high_strength_bolt::{FrictionPlanes, allowable_shear};
 use rustruct_types::quantity::Length;
 use rustruct_types::steel::SteelClass;
 
-use super::beam::{self, BeamSpliceInput, FlangePattern};
+use super::beam::{self, BeamSpliceInput, FlangePattern, UltimateMoment};
+use super::column::{self, ColumnSpliceInput};
 use super::{InvalidInput, SectionInput, display, min_edge_distance};
 
 /// フランジの材軸方向のピッチ p（2 列・4 列）
@@ -30,9 +32,12 @@ pub const SHIFT_EXTRA_LENGTH: Length = Length::mm(60.0);
 pub const CLEARANCE_MAX: Length = Length::mm(20.0);
 /// 内添板が無いフランジの呼称幅の上限
 pub const OUTER_PLATE_ONLY_WIDTH: Length = Length::mm(125.0);
-/// 第 1 ボルトと内添板の間 Lw の下限。標準の決め方はこれをあけてウェブのボルトを並べ、
+/// 第 1 ボルトと内添板の間 Lw の下限。梁継手の標準の決め方はこれをあけてウェブのボルトを並べ、
 /// 決めた配列でこれより狭ければ半ピッチずらしにする。手で入れた継手では警告の境
 pub const WEB_BOLT_CLEARANCE: Length = Length::mm(55.0);
+/// 柱継手の標準の決め方で、一番外のボルトと内添板の間 Lw の下限。これをあけてウェブのボルトを並べ、
+/// 決めた配列でこれより狭ければ半ピッチずらしにする
+pub const COLUMN_WEB_BOLT_CLEARANCE: Length = Length::mm(60.0);
 
 /// 呼称幅ごとの標準の値の行。
 struct WidthRow {
@@ -195,14 +200,8 @@ pub fn standard_beam_splice(
     bolt: BoltSpec,
     clearance: Length,
 ) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
-    let rules = BeamRules::new(*section, grade, bolt, clearance)?;
-    let mut bounds = Bounds {
-        plates: 0,
-        n_f: MIN_FLANGE_COLUMNS,
-    };
-    loop {
-        let decided = rules.decide(bounds)?;
-        let (flange, web) = rules.splice(&decided);
+    let rules = Rules::new(Member::Beam, *section, grade, bolt, clearance)?;
+    rules.settle(|flange, web| {
         let input = BeamSpliceInput {
             section: *section,
             grade,
@@ -215,28 +214,74 @@ pub fn standard_beam_splice(
         let checked = beam::check(&input).map_err(|invalid| OutOfRange::Rule(invalid[0]))?;
         let solution = beam::evaluate(&checked);
         let shown = &solution.shown;
-        let alpha_settled = shown.alpha_j_holds || shown.base_below_alpha;
-        if alpha_settled && shown.transfers {
-            let note = StandardNote {
-                base_below_alpha: !shown.alpha_j_holds,
-            };
-            return Ok((flange, web, note));
-        }
-        let ultimate = &solution.ultimate;
-        let plates_break_first = ultimate.flange_plates.as_n()
-            <= ultimate.flange_bolts.as_n().min(ultimate.flange_end.as_n());
-        bounds = if !alpha_settled && !plates_break_first {
-            Bounds {
-                plates: decided.plates,
-                n_f: decided.n_f + 1,
-            }
-        } else {
-            Bounds {
-                plates: decided.plates + 1,
-                n_f: decided.n_f,
-            }
+        Ok(Verdict {
+            alpha_j_holds: shown.alpha_j_holds,
+            base_below_alpha: shown.base_below_alpha,
+            transfers: shown.transfers,
+            plates_break_first: plates_break_first(&solution.ultimate),
+        })
+    })
+}
+
+/// 柱継手の諸元を標準の決め方で決める。決めた継手は [`column::check`] を通り、[`column::evaluate`] の
+/// 伝達の比（梁継手の 5 つと ρNf・ρNw）がすべて 1.00 以上で、印が無ければ αJ（軸力 0 の値）が α 以上。
+/// 範囲の外は理由を返す。
+///
+/// 梁継手と違うのは、フランジの設計用の力 NF = max(NF1, NF2) でフランジのボルトと添板を決めること、
+/// ウェブのボルトを総数 n で増やして軸力と、せん断と曲げの両方で決めること、ウェブの孔のやり直しを控除の
+/// 有無が変わらなくなるまで続けること（ADR bolted-splice-0005 の「柱継手」）。αJ と伝達の比の見直しは
+/// 梁継手と同じ
+pub fn standard_column_splice(
+    section: &SectionInput,
+    grade: SteelClass,
+    bolt: BoltSpec,
+    clearance: Length,
+) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
+    let rules = Rules::new(Member::Column, *section, grade, bolt, clearance)?;
+    rules.settle(|flange, web| {
+        let input = ColumnSpliceInput {
+            section: *section,
+            grade,
+            bolt,
+            clearance,
+            flange,
+            web,
+            forces: Forces::default(),
         };
-    }
+        let checked = column::check(&input).map_err(|invalid| OutOfRange::Rule(invalid[0]))?;
+        let solution = column::evaluate(&checked);
+        let shown = &solution.shown;
+        Ok(Verdict {
+            alpha_j_holds: shown.alpha_j_holds,
+            base_below_alpha: shown.base_below_alpha,
+            transfers: shown.transfers,
+            plates_break_first: plates_break_first(&solution.ultimate),
+        })
+    })
+}
+
+/// フランジ添板の破断で決まる（A3 ≤ min(A1, A2)）
+fn plates_break_first(ultimate: &UltimateMoment) -> bool {
+    ultimate.flange_plates.as_n() <= ultimate.flange_bolts.as_n().min(ultimate.flange_end.as_n())
+}
+
+/// 決めた継手を検査と性能の計算にかけた結果のうち、手順 7 と見直しが見るもの
+struct Verdict {
+    /// αJ を小数 2 桁に四捨五入した値が α 以上
+    alpha_j_holds: bool,
+    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満
+    base_below_alpha: bool,
+    /// 丸めた伝達の比がすべて 1.00 以上
+    transfers: bool,
+    /// フランジ添板の破断で決まる
+    plates_break_first: bool,
+}
+
+/// 標準の決め方で決める継手の部位
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Member {
+    Beam,
+    Column,
 }
 
 /// nF の下限
@@ -291,8 +336,9 @@ struct Decided {
     t3: f64,
 }
 
-/// 断面・級・ボルトで決まる、標準の決め方の値
-struct BeamRules {
+/// 部位・断面・級・ボルトで決まる、標準の決め方の値
+struct Rules {
+    member: Member,
     row: &'static WidthRow,
     pattern: FlangePattern,
     /// 外添板の幅 b1 = 呼称幅（溶接組立 H 形鋼は B） [mm]
@@ -302,6 +348,8 @@ struct BeamRules {
     hh: f64,
     tw: f64,
     tf: f64,
+    /// フランジ 1 枚の有効断面積 AeF = (B − g·dh)·tF [mm²]。柱継手の NF1 に使う
+    aef: f64,
     /// ウェブの高さ h = H − 2·tF [mm]
     web_h: f64,
     i0: f64,
@@ -319,9 +367,10 @@ struct BeamRules {
     clearance: f64,
 }
 
-impl BeamRules {
+impl Rules {
     /// 範囲を確かめ、断面で決まる値を求める
     fn new(
+        member: Member,
         section: SectionInput,
         grade: SteelClass,
         bolt: BoltSpec,
@@ -361,7 +410,9 @@ impl BeamRules {
                 .as_n()
         };
         let web_h = hh - 2.0 * tf;
+        let dh = bolt.size.hole_diameter().as_mm();
         Ok(Self {
+            member,
             row,
             pattern,
             b1: width.as_mm(),
@@ -369,10 +420,11 @@ impl BeamRules {
             hh,
             tw,
             tf,
+            aef: (d.b().as_mm() - pattern.gauge_lines() * dh) * tf,
             web_h,
             i0: d.second_moment_x().as_mm4(),
             iw: tw * web_h.powi(3) / 12.0,
-            dh: bolt.size.hole_diameter().as_mm(),
+            dh,
             f,
             rs_flange: rs(flange_planes),
             rs_web: rs(FrictionPlanes::Two),
@@ -395,8 +447,52 @@ impl BeamRules {
         self.ze_without_web_holes() - di_w / (self.hh / 2.0)
     }
 
+    /// 手順 2〜7 と見直し。`judge` は決めた継手を検査と性能の計算にかける。αJ と伝達の比が決まるまで、
+    /// フランジ添板の組か nF の下限を上げて決め直す
+    fn settle(
+        &self,
+        judge: impl Fn(FlangeSplice, WebSplice) -> Result<Verdict, OutOfRange>,
+    ) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
+        let mut bounds = Bounds {
+            plates: 0,
+            n_f: MIN_FLANGE_COLUMNS,
+        };
+        loop {
+            let decided = self.decide(bounds)?;
+            let (flange, web) = self.splice(&decided);
+            let verdict = judge(flange, web)?;
+            let alpha_settled = verdict.alpha_j_holds || verdict.base_below_alpha;
+            if alpha_settled && verdict.transfers {
+                let note = StandardNote {
+                    base_below_alpha: !verdict.alpha_j_holds,
+                };
+                return Ok((flange, web, note));
+            }
+            bounds = if !alpha_settled && !verdict.plates_break_first {
+                Bounds {
+                    plates: decided.plates,
+                    n_f: decided.n_f + 1,
+                }
+            } else {
+                Bounds {
+                    plates: decided.plates + 1,
+                    n_f: decided.n_f,
+                }
+            };
+        }
+    }
+
     /// 手順 2〜6。ウェブの孔の控除で減らせるなら減らす
     fn decide(&self, bounds: Bounds) -> Result<Decided, OutOfRange> {
+        match self.member {
+            Member::Beam => self.decide_beam(bounds),
+            Member::Column => self.decide_column(bounds),
+        }
+    }
+
+    /// 梁継手の手順 6。控除しない Ze で決め、nF < nW + 2 ならその配列の孔を控除した Ze で 1 度だけやり直す。
+    /// やり直して nF ≥ nW + 2 になれば控除しない結果に戻す
+    fn decide_beam(&self, bounds: Bounds) -> Result<Decided, OutOfRange> {
         let first = self.pass(self.ze_without_web_holes(), bounds, None)?;
         if first.n_f >= first.web.n_w + 2 {
             return Ok(first);
@@ -409,7 +505,28 @@ impl BeamRules {
         })
     }
 
-    /// 手順 1〜5 を Ze で。`previous` があれば、内添板の厚さが同じときウェブのボルトの配列をそれから引き継ぐ
+    /// 柱継手の手順 6。控除しない Ze で決め、nF < nW + 2 なら決めた配列の孔を控除した Ze でやり直すことを、
+    /// 控除する配列が変わらなくなるまで続ける。やり直して nF ≥ nW + 2 になり控除が外れるとき、前に控除した配列に
+    /// 戻るときは、控除しない結果に戻す
+    fn decide_column(&self, bounds: Bounds) -> Result<Decided, OutOfRange> {
+        let first = self.pass(self.ze_without_web_holes(), bounds, None)?;
+        let mut current = first;
+        let mut deducted: Vec<WebBolts> = Vec::new();
+        while current.n_f < current.web.n_w + 2 {
+            if deducted.last() == Some(&current.web) {
+                return Ok(current);
+            }
+            if deducted.contains(&current.web) {
+                return Ok(first);
+            }
+            deducted.push(current.web);
+            current = self.pass(self.ze_with_web_holes(current.web), bounds, Some(&current))?;
+        }
+        Ok(if deducted.is_empty() { current } else { first })
+    }
+
+    /// 手順 1〜5 を Ze で。`previous` があれば、内添板の厚さが同じときウェブのボルトの配列をそれから引き継ぐ。
+    /// 柱継手はフランジの設計用の力 NF = max(AeF·F, ZeF·F/(H − tF)) でフランジ添板とボルトを決める
     fn pass(
         &self,
         ze: f64,
@@ -421,24 +538,39 @@ impl BeamRules {
         let ze_w = web_share * ze;
         let arm = self.hh - self.tf;
 
+        let column_force = (self.aef * self.f).max(ze_f * self.f / arm);
+        let plates_reach = |t1, t2| {
+            let net_area = self.flange_plate_net_area(t1, t2);
+            match self.member {
+                Member::Beam => reaches(net_area * arm / ze_f),
+                Member::Column => reaches(net_area * self.f / column_force),
+            }
+        };
         let (plates, t1, t2) = (bounds.plates..self.plate_candidates())
             .map(|i| {
                 let (t1, t2) = self.plate_pair(i);
                 (i, t1, t2)
             })
-            .find(|&(_, t1, t2)| reaches(self.flange_plate_net_area(t1, t2) * arm / ze_f))
+            .find(|&(_, t1, t2)| plates_reach(t1, t2))
             .ok_or(OutOfRange::FlangePlates)?;
 
         let need = ze_f * self.f / (self.rs_flange * arm);
         let m_f = f64::from(self.row.m_f);
+        let bolts_reach = |n: u32| match self.member {
+            Member::Beam => reaches(f64::from(n) * m_f / need),
+            Member::Column => reaches(f64::from(n) * m_f * self.rs_flange / column_force),
+        };
         let n_f = (bounds.n_f.max(MIN_FLANGE_COLUMNS)..)
-            .find(|&n| reaches(f64::from(n) * m_f / need))
+            .find(|&n| bolts_reach(n))
             .expect("nF を増やせば比は届く");
 
         let h2 = self.web_h - 2.0 * t2.unwrap_or(0.0);
         let web = match previous {
             Some(previous) if previous.t2 == t2 => previous.web,
-            _ => self.web_bolts(h2, ze_w)?,
+            _ => match self.member {
+                Member::Beam => self.web_bolts(h2, ze_w)?,
+                Member::Column => self.column_web_bolts(h2, ze_w)?,
+            },
         };
         let t3 = self.web_plate(web, ze_w)?;
         Ok(Decided {
@@ -480,8 +612,8 @@ impl BeamRules {
         }
     }
 
-    /// 手順 4。ウェブのボルトの配列を、nW = 1 から 6 の順、各 nW で mW の小さい順に探し、最も遠いボルトの力が
-    /// Rs に届く最初の配列
+    /// 梁継手の手順 4。ウェブのボルトの配列を、nW = 1 から 6 の順、各 nW で mW の小さい順に探し、最も遠い
+    /// ボルトの力が Rs に届く最初の配列
     fn web_bolts(&self, h2: f64, ze_w: f64) -> Result<WebBolts, OutOfRange> {
         let clearance = WEB_BOLT_CLEARANCE.as_mm();
         let min_pitch = ROW_PITCHES[0];
@@ -509,9 +641,57 @@ impl BeamRules {
             .ok_or(OutOfRange::WebBolts)
     }
 
-    /// せい方向のピッチ Pc。P = (h2 − 110)/(mW − 1) が 90 未満は 60、120 未満は 90、ほかは 120（mW ≥ 2）
+    /// 柱継手の手順 4。ウェブのボルトの総数 n を 2 から増やし、軸力の比 mW·nW·Rs/(AeW·F) と、せん断 Qy と
+    /// 曲げ MW を受ける最も遠いボルトの力の比 Rs/f がどちらも 1.00 以上の最初の配列。
+    ///
+    /// 1 列の本数 m = ⌊(h2 − 120)/60⌋ + 1（一番外のボルトと内添板の間を 60 以上あける）。呼称のせいが 200 以下で
+    /// n > m なら、m = ⌊(h2 − 80)/60⌋ + 1（ウェブ添板が h2 に収まる本数。半ピッチずらしになる）。m は 1 以上。
+    /// n ≤ m なら 1 列（mW = n）、超えれば nW = ⌈n/m⌉、mW = ⌈n/nW⌉。nW が 6 を超えれば範囲外
+    fn column_web_bolts(&self, h2: f64, ze_w: f64) -> Result<WebBolts, OutOfRange> {
+        let rows_within = |room: f64| (room / ROW_PITCHES[0]).floor() + 1.0;
+        let usual = rows_within(h2 - 2.0 * COLUMN_WEB_BOLT_CLEARANCE.as_mm());
+        let widened = rows_within(h2 - 2.0 * WEB_PLATE_EDGE);
+        let moment = ze_w * self.f;
+        for n in 2u32.. {
+            let rows = if self.hs <= SHIFTABLE_DEPTH && f64::from(n) > usual {
+                widened
+            } else {
+                usual
+            };
+            let rows = rows.max(1.0) as u32;
+            let n_w = n.div_ceil(rows);
+            if n_w > MAX_WEB_COLUMNS {
+                return Err(OutOfRange::WebBolts);
+            }
+            let m_w = n.div_ceil(n_w);
+            let web = WebBolts {
+                m_w,
+                n_w,
+                p_c: (m_w >= 2).then(|| self.row_pitch(h2, m_w)),
+            };
+            let bolts = f64::from(m_w * n_w) * self.rs_web;
+            let axial = self.web_net_area(web) * self.f;
+            if reaches(bolts / axial)
+                && reaches(self.rs_web / self.farthest_bolt_force(web, moment))
+            {
+                return Ok(web);
+            }
+        }
+        unreachable!("n を増やせば nW は 6 を超える")
+    }
+
+    /// 一番外のボルトと内添板の間 Lw の下限 [mm]。梁継手は 55、柱継手は 60
+    fn web_bolt_clearance(&self) -> f64 {
+        match self.member {
+            Member::Beam => WEB_BOLT_CLEARANCE.as_mm(),
+            Member::Column => COLUMN_WEB_BOLT_CLEARANCE.as_mm(),
+        }
+    }
+
+    /// せい方向のピッチ Pc。P = (h2 − 2·Lw の下限)/(mW − 1)（梁継手は (h2 − 110)、柱継手は (h2 − 120)）が
+    /// 90 未満は 60、120 未満は 90、ほかは 120（mW ≥ 2）
     fn row_pitch(&self, h2: f64, m_w: u32) -> f64 {
-        let p = (h2 - 2.0 * WEB_BOLT_CLEARANCE.as_mm()) / f64::from(m_w - 1);
+        let p = (h2 - 2.0 * self.web_bolt_clearance()) / f64::from(m_w - 1);
         ROW_PITCHES
             .iter()
             .rev()
@@ -566,7 +746,7 @@ impl BeamRules {
             .ok_or(OutOfRange::WebPlates)
     }
 
-    /// 決めた値から継手の諸元を作る。手順 8（半ピッチずらし）と 9（添板の長さ）
+    /// 決めた値から継手の諸元を作る。手順 8（半ピッチずらし。Lw が下限より狭いとき）と 9（添板の長さ）
     fn splice(&self, decided: &Decided) -> (FlangeSplice, WebSplice) {
         let row = self.row;
         let mm = Length::mm;
@@ -597,7 +777,7 @@ impl BeamRules {
             m_w: bolts.m_w,
             n_w: bolts.n_w,
             p_c: bolts.p_c.map(mm),
-            shifted: (h2 - bolts.span()) / 2.0 < WEB_BOLT_CLEARANCE.as_mm(),
+            shifted: (h2 - bolts.span()) / 2.0 < self.web_bolt_clearance(),
             plate: WebPlate {
                 t: mm(decided.t3),
                 width: mm(self.web_plate_width(bolts)),
