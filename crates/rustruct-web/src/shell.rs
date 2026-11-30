@@ -35,23 +35,24 @@ pub(crate) fn Frame() -> Element {
 
 /// 画面の左右の余白（tokens の `layout` の `margin`。スマホ `space-5`、iPad `space-7`、PC `space-8`）を内側に持つ箱。
 /// 本文・ヘッダー・メニューの行が使い、余白の段はここにだけ書く。`class` はこの箱の残りの形（並べ方・罫・塗り）。
+/// 印刷では余白を紙の余白（`@page`）に任せ、本文を紙の幅いっぱいに置く（ADR site-0021）。
 #[component]
 fn Margin(#[props(default)] class: &'static str, children: Element) -> Element {
     rsx! {
-        div { class: "px-margin-sm md:px-margin-md lg:px-margin-lg", class: "{class}", {children} }
+        div { class: "px-margin-sm md:px-margin-md lg:px-margin-lg print:px-0", class: "{class}", {children} }
     }
 }
 
 /// ヘッダー。左右の余白の内側いっぱいに、左の組（サイト名）と右の組（ライトとダーク・アカウント）。
 /// スマホ（`md` 未満）はサイト名を `rustruct` だけにする。四部へはどの幅でもメニューから行く（メニューのボタンは左の組の頭）。
 /// 組の中の間は `space-4`。アイコンのボタンは押せる範囲を `space-3` の内側の余白で取り、その範囲の端を
-/// 左右の余白の線にそろえる。
+/// 左右の余白の線にそろえる。印刷では隠す（`print:hidden`。ADR site-0021）。
 #[component]
 fn Header(route: Route) -> Element {
     let mut menu_open = use_signal(|| false);
     let mut account_note = use_signal(|| false);
     rsx! {
-        header { class: "sticky top-0 z-20",
+        header { class: "sticky top-0 z-20 print:hidden",
             Margin { class: "flex h-header items-center justify-between border-b border-line bg-paper",
                 div { class: "flex items-center gap-4",
                     // 閉じるボタンはメニューの右上にある（メニューは幕ごとヘッダーに重なる）
@@ -153,13 +154,13 @@ fn ThemeIcon() -> Element {
 /// iPad・PC では木の1単位（`w-column`）と左右の余白の幅。
 /// 振る舞いは `dioxus-primitives` の dialog に任せる（Esc と幕を押すと閉じる、フォーカスをパネルに閉じ込める、
 /// `role="dialog"`）。幕がヘッダーにも重なるので、ヘッダーのボタンと「外を押すと閉じる」がぶつからない。
-/// 中身は住所の木（四部と、その下のページ）。項目を選ぶと閉じる。
+/// 中身は住所の木（四部と、その下のページ）。項目を選ぶと閉じる。開いたまま印刷しても刷らない。
 #[component]
 fn Menu(route: Route, open: Signal<bool>) -> Element {
     let mut open = open;
     rsx! {
         DialogRoot {
-            class: "fixed inset-0 z-30 bg-scrim",
+            class: "fixed inset-0 z-30 bg-scrim print:hidden",
             open: Some(open()),
             on_open_change: move |v| open.set(v),
             DialogContent {
