@@ -11,16 +11,19 @@ use crate::page::{Page, RouteList};
 pub(crate) enum Domain {
     /// 鉄筋コンクリート
     Rc,
+    /// 鋼構造
+    Steel,
     /// 材料に依らない梁・板の弾性解（ADR site-0010）
     Mechanics,
 }
 
 impl Domain {
-    const ALL: [Self; 2] = [Self::Rc, Self::Mechanics];
+    const ALL: [Self; 3] = [Self::Rc, Self::Steel, Self::Mechanics];
 
     fn name(self) -> &'static str {
         match self {
             Self::Rc => "RC",
+            Self::Steel => "Steel",
             Self::Mechanics => "Mechanics",
         }
     }
