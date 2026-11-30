@@ -3,6 +3,7 @@
 //! 一覧の行（[`ListedHSection`]）から寸法を引き、溶接組立 H 形鋼は寸法を入れて作る。
 //! 一覧は寸法・系列・呼称・印だけを持ち、断面の名と裏サイズは寸法と呼称から導く。
 //! 断面性能と幅厚比種別は [`HSection`] の寸法から計算し、丸めない値を返す（表示の丸めは表示側）。
+//! ただし単位質量と断面二次半径は、断面性能の表の丸め方に合わせて、途中で断面積を丸める（ADR materials-0006）。
 
 mod list;
 
@@ -10,6 +11,7 @@ use std::f64::consts::PI;
 use std::fmt;
 
 use crate::quantity::{Area, Length, LinearMass, SecondMomentOfArea, SectionModulus, Stress};
+use crate::rounding::{Mode, Rounding};
 use crate::steel::{SteelClass, SteelGrade};
 
 /// H 形鋼の断面の寸法。寸法の規則（H・B・tw・tF が正、r が 0 以上、tw < B、2·tF < H）は
@@ -135,6 +137,15 @@ impl HSection {
 /// 鋼材の密度 7.85 × 10⁻³ kg/(m·mm²)。断面積 1 mm² の材が長さ 1 m で持つ質量
 const STEEL_KG_PER_M_PER_MM2: f64 = 7.85e-3;
 
+/// 断面積の表示の桁（有効数字）
+pub const AREA_FIGURES: u32 = 4;
+
+/// 断面積の表示の丸め: 有効数字 4 桁、JIS Z 8401 の規則 A。単位質量はこの桁に丸めた A から出す
+pub const AREA_ROUNDING: Rounding = Rounding::significant(AREA_FIGURES, Mode::HalfEven);
+
+/// 断面二次半径の A の丸め: 1 mm²（0.01 cm²）、JIS Z 8401 の規則 A
+const RADIUS_AREA_ROUNDING: Rounding = Rounding::places(0, Mode::HalfEven);
+
 /// フランジとウェブの付け根の 1 つのフィレット。板の面の交点から r × r の正方形から、
 /// 半径 r の四分円を除いた形。4 隅とも同じ形で、板の和に足す
 struct Fillet {
@@ -192,9 +203,15 @@ impl HSection {
         Area::mm2(2.0 * b * tf + tw * self.web_height() + 4.0 * self.fillet().area)
     }
 
-    /// 単位質量 w = 7.85 × 10⁻³ kg/(m·mm²) × A
+    /// 単位質量 w = 7.85 × 10⁻³ kg/(m·mm²) × A。A は表示の桁（[`AREA_ROUNDING`]、有効数字 4 桁）に丸めた値。
+    /// 丸めるのは A だけで、w は丸めない
     pub fn unit_mass(self) -> LinearMass {
-        LinearMass::kg_per_m(STEEL_KG_PER_M_PER_MM2 * self.area().as_mm2())
+        LinearMass::kg_per_m(STEEL_KG_PER_M_PER_MM2 * AREA_ROUNDING.apply(self.area().as_mm2()))
+    }
+
+    /// 断面二次半径に使う A [mm²]。1 mm² に丸めた値
+    fn area_for_radius(self) -> f64 {
+        RADIUS_AREA_ROUNDING.apply(self.area().as_mm2())
     }
 
     /// 強軸の断面二次モーメント Ix = B·H³/12 − (B − tw)·h³/12 + 4·(if + af·(h/2 − cf)²)
@@ -221,14 +238,14 @@ impl HSection {
         )
     }
 
-    /// 強軸の断面二次半径 ix = √(Ix/A)
+    /// 強軸の断面二次半径 ix = √(Ix/A)。A は 1 mm² に丸めた値、Ix は丸めない
     pub fn radius_of_gyration_x(self) -> Length {
-        Length::mm((self.second_moment_x().as_mm4() / self.area().as_mm2()).sqrt())
+        Length::mm((self.second_moment_x().as_mm4() / self.area_for_radius()).sqrt())
     }
 
-    /// 弱軸の断面二次半径 iy = √(Iy/A)
+    /// 弱軸の断面二次半径 iy = √(Iy/A)。A は 1 mm² に丸めた値、Iy は丸めない
     pub fn radius_of_gyration_y(self) -> Length {
-        Length::mm((self.second_moment_y().as_mm4() / self.area().as_mm2()).sqrt())
+        Length::mm((self.second_moment_y().as_mm4() / self.area_for_radius()).sqrt())
     }
 
     /// 強軸の断面係数 Zx = Ix/(H/2)
