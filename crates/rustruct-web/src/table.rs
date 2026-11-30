@@ -8,9 +8,14 @@
 //!   「—」は `Table` が決める。数の書き方（有効数字、3 桁区切り、E）は `numerus` で、値を作る側が決める
 //! - 本文は1単位（`width-column`）の列（`Column`）を `Columns` で並べ、「入力＋結果」と根拠の間に `Divider`
 //! - 表や式は `Block` に、見出し（`Caption`）、表や式、注記（`Notes`）の順で置く。出典は画面に出さない
+//! - 列の見出しで並べ替える表は `SortableTable`（ADR site-0023）。形は `Table` と同じで、見出しがボタンになる
+
+use std::cmp::Ordering;
 
 use dioxus::prelude::*;
 use numerus::{FIGURE_SPACE, point_pads};
+
+use crate::icons::{ChevronIcon, ChevronUpIcon};
 
 /// 本文の列を並べる（ui-decisions「列の単位」）。iPad・PC では1単位（`width-column`）の列と区切りを横に並べ、
 /// 間は tokens の `layout` の `gap`（iPad `space-4`、PC `space-9`。区切りの線の左右が同じ空きになる）。スマホでは縦に積み、間は `space-8`
@@ -20,7 +25,9 @@ use numerus::{FIGURE_SPACE, point_pads};
 #[component]
 pub(crate) fn Columns(children: Element) -> Element {
     rsx! {
-        div { class: "flex flex-col gap-8 md:flex-row md:items-start md:gap-gap-md lg:gap-gap-lg", {children} }
+        div { class: "flex flex-col gap-8 md:flex-row md:items-start md:gap-gap-md lg:gap-gap-lg",
+            {children}
+        }
     }
 }
 
@@ -110,13 +117,16 @@ const FIXED_NUMBER_COLUMNS: usize = 3;
 ///
 /// - 横罫だけで、線はすべて `line`（`ink` は部の見出しの上だけ）。縦罫と塗りは使わない。幅は列いっぱい（1単位）
 /// - セルは左に `space-3` を取り、最初の列だけ左を詰めて右に `space-3`（表の端の列を端に寄せる）。
-///   位置で変わる形は CSS の `first:` で決め、セルに「最初かどうか」を渡さない
+///   位置で変わる形は CSS の `first:` で決め、セルに「最初かどうか」を渡さない。見出しは、最初のセルが
+///   最初の列の見出しである行（まとまりの行か、まとまりの無い表の列見出しの行）が `*:first:` で決める。
+///   まとまりの下の列見出しの行の最初のセルは、最初の列の見出しでないので詰めない
 /// - 揃えは列の種類で決める。名前と式の列は左、数値の列は右で、小数の桁数が行で違えば足りない桁を
 ///   数字幅の空白（U+2007）で埋めて小数点を揃える。値の無いセルは「—」（`NO_VALUE`）
-/// - 見出しと名前の `\n` は `br` で改行する（列見出しは勝手には折り返さない）。単位は見出しの後に括弧で
+/// - 見出しと名前と式の `\n` は `br` で改行する（列見出しは勝手には折り返さない）。単位は見出しの後に括弧で
 /// - まとまり（`group`）のある列は、まとまりの見出しの行の下に並べる。括弧書きの列（`paren`）は前の数値の列と
 ///   見出しとまとまりを分け合う
-/// - 列が1単位に入りきらない表（`COLUMNS_IN_UNIT` を超える）は、その表だけ横にスクロールする
+/// - 列が1単位に入りきらない表（`COLUMNS_IN_UNIT` を超える）は、その表だけ横にスクロールする。中身の幅で組み
+///   （セルを折り返さない）、最初の列は横に動いても左に残る（`position: sticky` と `paper` の地）
 /// - `fixed` の表は列の幅を中身で変えず、すべての列を等分する（入力で値が変わっても列が動かない）
 #[component]
 pub(crate) fn Table(
@@ -134,41 +144,192 @@ pub(crate) fn Table(
             "入力で変わる表の値の列は 3 つまで"
         );
     }
-    let pads: Vec<Vec<usize>> = (0..columns.len())
-        .map(|i| match columns[i].kind {
-            Kind::Number => point_pads(rows.iter().map(|row| row[i].text())),
-            _ => vec![0; rows.len()],
+    let lines = rows
+        .iter()
+        .enumerate()
+        .map(|(r, row)| Line {
+            key: r.to_string(),
+            cells: row,
+            at: r,
         })
         .collect();
-    let heads = heads(&columns);
+    draw(&columns, lines, fixed, None)
+}
+
+/// 列の見出しで並べ替えられる表示用の表（README「表」、ADR site-0023）。形は `Table` と同じで、列の見出しが
+/// 押せるボタンになる。押すとその列の昇順、もう一度で降順、もう一度で一覧の順（`rows` の順）に戻る
+/// （`Sort::after_press`）。並べ方は表が持ち、行が替わっても（一覧を切り替えても）同じ列と向きのまま。
+/// SSG の HTML は一覧の順で、並べ替えは WASM が起きてから。行は `SortableRow::key` を key にして描く
+#[component]
+pub(crate) fn SortableTable(columns: Vec<TableColumn>, rows: Vec<SortableRow>) -> Element {
+    let mut sort = use_signal(|| None::<Sort>);
+    rsx! {
+        SortedTable {
+            columns,
+            rows,
+            sort: sort(),
+            onsort: move |column| sort.set(Sort::after_press(sort(), column)),
+        }
+    }
+}
+
+/// `SortableTable` の、並べ方 `sort` を受けて描く側。見出しを押すと `onsort` に列の番号を渡す
+#[component]
+fn SortedTable(
+    columns: Vec<TableColumn>,
+    rows: Vec<SortableRow>,
+    sort: Option<Sort>,
+    onsort: EventHandler<usize>,
+) -> Element {
+    debug_assert!(
+        rows.iter()
+            .all(|row| row.cells.len() == columns.len() && row.order.len() == columns.len()),
+        "行のセルか並べ替えの値の数が列の数と違う"
+    );
+    let at = match sort {
+        Some(sort) => sorted(
+            &rows
+                .iter()
+                .map(|row| row.order[sort.column])
+                .collect::<Vec<_>>(),
+            sort.direction,
+        ),
+        None => (0..rows.len()).collect(),
+    };
+    let lines = at
+        .into_iter()
+        .map(|r| Line {
+            key: rows[r].key.clone(),
+            cells: &rows[r].cells,
+            at: r,
+        })
+        .collect();
+    draw(&columns, lines, false, Some(Sorting { sort, onsort }))
+}
+
+/// 列の見出しで並べ替えられる表の 1 行
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SortableRow {
+    /// 行の名。描くときの key で、表の中で一意（H 形鋼の断面の名）
+    pub(crate) key: String,
+    /// 列の値。列の定義と同じ数
+    pub(crate) cells: Vec<Cell>,
+    /// 列ごとの並べ替えの値（`SortKey`）。列の定義と同じ数
+    pub(crate) order: Vec<SortKey>,
+}
+
+/// 並べ替えの値。数の列は値（表示に丸めた値）、文字の列は意味の順の番号（系列は広幅・中幅・細幅、
+/// 種別は FA → FD）。値の無いセルは `None` で、向きによらず後ろに置く
+pub(crate) type SortKey = Option<f64>;
+
+/// 並べ替えの向き
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Ascending,
+    Descending,
+}
+
+/// 表の今の並べ方。どの列（列の定義の番号）をどちら向きに
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sort {
+    pub(crate) column: usize,
+    pub(crate) direction: Direction,
+}
+
+impl Sort {
+    /// 列 `column` の見出しを押した後の並べ方。ほかの列で並べている（か並べていない）なら `column` の昇順、
+    /// `column` の昇順なら降順、降順なら一覧の順（`None`）
+    pub(crate) fn after_press(current: Option<Self>, column: usize) -> Option<Self> {
+        let direction = match current {
+            Some(sort) if sort.column == column => match sort.direction {
+                Direction::Ascending => Some(Direction::Descending),
+                Direction::Descending => None,
+            },
+            _ => Some(Direction::Ascending),
+        };
+        direction.map(|direction| Self { column, direction })
+    }
+}
+
+/// 並べ替えた行の番号（一覧の順の番号）の並び。`keys` は一覧の順の行の並べ替えの値。同じ値の行は向きに
+/// よらず一覧の順を保つ（安定）。値の無い行（`None`）は向きによらず後ろに、一覧の順で置く
+pub(crate) fn sorted(keys: &[SortKey], direction: Direction) -> Vec<usize> {
+    let mut at: Vec<usize> = (0..keys.len()).collect();
+    at.sort_by(|&a, &b| match (keys[a], keys[b]) {
+        (Some(a), Some(b)) => match direction {
+            Direction::Ascending => a.total_cmp(&b),
+            Direction::Descending => b.total_cmp(&a),
+        },
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    });
+    at
+}
+
+/// 描く 1 行。`at` は一覧の順での番号（小数点の埋めを引く）
+struct Line<'a> {
+    key: String,
+    cells: &'a [Cell],
+    at: usize,
+}
+
+/// 並べ替えられる表の見出しが要るもの: 今の並べ方と、見出しを押したときに列の番号を渡す先
+#[derive(Clone, Copy, PartialEq)]
+struct Sorting {
+    sort: Option<Sort>,
+    onsort: EventHandler<usize>,
+}
+
+/// 表を描く。`lines` は描く順の行。小数点の埋めは一覧のすべての行から列ごとに決め、並べ替えても変わらない
+fn draw(
+    columns: &[TableColumn],
+    lines: Vec<Line<'_>>,
+    fixed: bool,
+    sorting: Option<Sorting>,
+) -> Element {
+    let mut by_list: Vec<&Line<'_>> = lines.iter().collect();
+    by_list.sort_by_key(|line| line.at);
+    let pads: Vec<Vec<usize>> = (0..columns.len())
+        .map(|i| match columns[i].kind {
+            Kind::Number => point_pads(by_list.iter().map(|line| line.cells[i].text())),
+            _ => vec![0; lines.len()],
+        })
+        .collect();
+    let heads = heads(columns);
+    let scrolls = columns.len() > COLUMNS_IN_UNIT;
     let table = rsx! {
-        table { class: if fixed { "w-full table-fixed" } else { "w-full" },
+        table { class: if fixed { "w-full table-fixed" } else if scrolls { "w-max min-w-full" } else { "w-full" },
             thead {
                 if let Some(groups) = heads.groups {
-                    tr {
+                    tr { class: "*:first:sticky *:first:left-0 *:first:bg-paper *:first:pl-0 *:first:pr-3",
                         for head in groups {
-                            {head.render()}
+                            {head.render(sorting)}
                         }
                     }
                 }
-                tr { class: "border-b border-line",
+                tr {
+                    class: "border-b border-line",
+                    class: if heads.columns_lead { "*:first:sticky *:first:left-0 *:first:bg-paper *:first:pl-0 *:first:pr-3" } else { "" },
                     for head in heads.columns {
-                        {head.render()}
+                        {head.render(sorting)}
                     }
                 }
             }
             tbody {
-                for (r , row) in rows.iter().enumerate() {
-                    tr { class: "border-b border-line",
-                        for (c , cell) in row.iter().enumerate() {
-                            {body_cell(columns[c].kind, cell, pads[c][r])}
+                for line in lines {
+                    tr {
+                        key: "{line.key}",
+                        class: "border-b border-line *:first:sticky *:first:left-0 *:first:bg-paper",
+                        for (c, cell) in line.cells.iter().enumerate() {
+                            {body_cell(columns[c].kind, cell, pads[c][line.at])}
                         }
                     }
                 }
             }
         }
     };
-    if columns.len() > COLUMNS_IN_UNIT {
+    if scrolls {
         rsx! {
             div { class: "overflow-x-auto", {table} }
         }
@@ -181,16 +342,21 @@ pub(crate) fn Table(
 struct Heads {
     groups: Option<Vec<Head>>,
     columns: Vec<Head>,
+    /// 列見出しの行の最初のセルが表の最初の列の見出しか（まとまりの無い表）。まとまりのある表では、
+    /// 最初の列の見出しはまとまりの行から 2 行にまたがる
+    columns_lead: bool,
 }
 
 /// 見出しのセル
 enum Head {
-    /// 列見出し。`left` は名前と式の列。`span` は括弧書きの列とのまたぎ、`rows` はまとまりの見出しの行とのまたぎ
+    /// 列見出し。`left` は名前と式の列。`span` は括弧書きの列とのまたぎ、`rows` はまとまりの見出しの行とのまたぎ。
+    /// `column` は列の定義の番号（並べ替えで押されたときに渡す）
     Column {
         left: bool,
         text: String,
         span: Option<u32>,
         rows: Option<u32>,
+        column: usize,
     },
     /// まとまりの見出し。`span` 列にまたがる
     Group { text: &'static str, span: u32 },
@@ -202,7 +368,7 @@ fn heads(columns: &[TableColumn]) -> Heads {
     let mut heads: Vec<Head> = Vec::new();
     let has_groups = columns.iter().any(|c| c.group.is_some());
     let mut group: Option<&'static str> = None;
-    for column in columns {
+    for (index, column) in columns.iter().enumerate() {
         if column.kind == Kind::Paren {
             if let Some(Head::Column { span, .. }) = heads.last_mut() {
                 *span = Some(span.unwrap_or(1) + 1);
@@ -219,6 +385,7 @@ fn heads(columns: &[TableColumn]) -> Heads {
             text: column.head_text(),
             span: None,
             rows,
+            column: index,
         };
         group = column.group;
         match column.group {
@@ -236,27 +403,36 @@ fn heads(columns: &[TableColumn]) -> Heads {
     Heads {
         groups: has_groups.then_some(groups),
         columns: heads,
+        columns_lead: !has_groups,
     }
 }
 
 impl Head {
+    /// 最初の列の見出しの左の詰めは行が決める（`draw`）。
     /// 列見出しは `label` の muted で、上下は中央（2行の見出しと並ぶ1行の見出しも）、折り返さない。
     /// 数値の列の見出しは、改行した行どうしを左で揃え、そのまとまりを列の右に寄せる。
     /// まとまりの見出しは中央に置いて下に `line`。線はセルの左の空きを除いた中身に引き、隣のまとまりの線と
-    /// `space-3` 離す
-    fn render(&self) -> Element {
+    /// `space-3` 離す。並べ替えられる表（`sorting`）では、列見出しの中身が押せるボタン（`label`）になる
+    fn render(&self, sorting: Option<Sorting>) -> Element {
         match self {
             Self::Column {
                 left: true,
                 text,
                 span,
                 rows,
+                column,
             } => rsx! {
                 th {
                     colspan: *span,
                     rowspan: *rows,
-                    class: "py-2 pl-3 first:pl-0 first:pr-3 text-left text-label text-muted font-normal whitespace-nowrap",
-                    {lines(text)}
+                    "aria-sort": aria_sort(sorting, *column),
+                    class: "py-2 pl-3 text-left text-label text-muted font-normal whitespace-nowrap",
+                    match sorting {
+                        Some(sorting) => rsx! {
+                            SortButton { sorting, column: *column, left: true, {lines(text)} }
+                        },
+                        None => lines(text),
+                    }
                 }
             },
             Self::Column {
@@ -264,21 +440,80 @@ impl Head {
                 text,
                 span,
                 rows,
+                column,
             } => rsx! {
                 th {
                     colspan: *span,
                     rowspan: *rows,
-                    class: "py-2 pl-3 first:pl-0 first:pr-3 text-right text-label text-muted font-normal whitespace-nowrap",
-                    span { class: "inline-block text-left", {lines(text)} }
+                    "aria-sort": aria_sort(sorting, *column),
+                    class: "py-2 pl-3 text-right text-label text-muted font-normal whitespace-nowrap",
+                    match sorting {
+                        Some(sorting) => rsx! {
+                            SortButton { sorting, column: *column, left: false,
+                                span { class: "text-left", {lines(text)} }
+                            }
+                        },
+                        None => rsx! {
+                            span { class: "inline-block text-left", {lines(text)} }
+                        },
+                    }
                 }
             },
             Self::Group { text, span } => rsx! {
                 th {
                     colspan: *span,
-                    class: "pt-2 pl-3 first:pl-0 first:pr-3 text-center text-label text-muted font-normal whitespace-nowrap",
+                    class: "pt-2 pl-3 text-center text-label text-muted font-normal whitespace-nowrap",
                     div { class: "pb-2 border-b border-line", {*text} }
                 }
             },
+        }
+    }
+}
+
+/// 列見出しの `aria-sort`。並べ替えている列だけに付ける（ほかの列は並べ替えられるが、付けない）
+fn aria_sort(sorting: Option<Sorting>, column: usize) -> Option<&'static str> {
+    let sort = sorting?.sort?;
+    (sort.column == column).then_some(match sort.direction {
+        Direction::Ascending => "ascending",
+        Direction::Descending => "descending",
+    })
+}
+
+/// 並べ替えられる列の見出しのボタン。中身（見出しの文字）と向きの印（昇順は `chevron--up`、降順は
+/// `chevron--down`、`size-4` の muted）を `space-1` 離して並べる。印は揃える端と逆の側に置き（名前の列は
+/// 文字の右、数値の列は文字の左）、文字を列の値と同じ端に揃える。並べていない列は印の場所を空けておき、
+/// 並べ替えで見出しの幅が変わらないようにする。フォーカスは Tab で来たときだけ `ink` の輪
+#[component]
+fn SortButton(sorting: Sorting, column: usize, left: bool, children: Element) -> Element {
+    let mark = match sorting.sort {
+        Some(Sort {
+            column: sorted,
+            direction: Direction::Ascending,
+        }) if sorted == column => rsx! {
+            ChevronUpIcon { class: "size-4 shrink-0 text-muted" }
+        },
+        Some(Sort {
+            column: sorted,
+            direction: Direction::Descending,
+        }) if sorted == column => rsx! {
+            ChevronIcon { class: "size-4 shrink-0 text-muted" }
+        },
+        _ => rsx! {
+            span { class: "size-4 shrink-0", "aria-hidden": "true" }
+        },
+    };
+    rsx! {
+        button {
+            r#type: "button",
+            class: "inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-ink",
+            onclick: move |_| sorting.onsort.call(column),
+            if left {
+                {children}
+                {mark}
+            } else {
+                {mark}
+                {children}
+            }
         }
     }
 }
@@ -291,10 +526,14 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
         (_, Cell::Formula(formula)) => rsx! {
             td { class: "py-2 pl-3 first:pl-0 first:pr-3 font-mono text-num whitespace-nowrap",
                 match *formula {
-                    Formula::Plain(f) => rsx! { {f} },
+                    Formula::Plain(f) => lines(f),
                     Formula::Min(a, b) => rsx! {
                         "min("
-                        span { class: "inline-block align-top", "{a}," br {} "{b})" }
+                        span { class: "inline-block align-top",
+                            "{a},"
+                            br {}
+                            "{b})"
+                        }
                     },
                 }
             }
@@ -303,7 +542,9 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
             td { class: "py-2 pl-3 first:pl-0 first:pr-3 text-body", {lines(cell.text())} }
         },
         (Kind::Formula, cell) => rsx! {
-            td { class: "py-2 pl-3 first:pl-0 first:pr-3 font-mono text-num whitespace-nowrap", {cell.text()} }
+            td { class: "py-2 pl-3 first:pl-0 first:pr-3 font-mono text-num whitespace-nowrap",
+                {cell.text()}
+            }
         },
         (Kind::Number, cell) => {
             let pad = FIGURE_SPACE.to_string().repeat(pad);
@@ -325,7 +566,7 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
 /// `\n` で分けた行を `br` でつなぐ
 fn lines(text: &str) -> Element {
     rsx! {
-        for (i , line) in text.split('\n').enumerate() {
+        for (i, line) in text.split('\n').enumerate() {
             if i > 0 {
                 br {}
             }
@@ -334,8 +575,8 @@ fn lines(text: &str) -> Element {
     }
 }
 
-/// 式のセルの式。`Min` は min(A, B) で、A の後で折り返して B を A の下に揃える。
-/// 1行の min(A, B) では式の列が広く、名前の列が語の途中で切れたため。
+/// 式のセルの式。`Plain` は `\n` で改行する（長い式を項の切れ目で 2 行に）。`Min` は min(A, B) で、A の後で
+/// 折り返して B を A の下に揃える。1行の min(A, B) では式の列が広く、名前の列が語の途中で切れたため。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Formula {
     Plain(&'static str),
@@ -596,6 +837,131 @@ mod tests {
             false,
         );
         assert!(html.starts_with("<table"), "{html}");
+    }
+
+    /// 押すたびに、昇順 → 降順 → 一覧の順。ほかの列を押すとその列の昇順から
+    #[test]
+    fn pressing_a_head_sorts_ascending_then_descending_then_back_to_the_list() {
+        let ascending = Sort::after_press(None, 2);
+        assert_eq!(
+            ascending,
+            Some(Sort {
+                column: 2,
+                direction: Direction::Ascending
+            })
+        );
+        let descending = Sort::after_press(ascending, 2);
+        assert_eq!(
+            descending,
+            Some(Sort {
+                column: 2,
+                direction: Direction::Descending
+            })
+        );
+        assert_eq!(Sort::after_press(descending, 2), None);
+        for current in [ascending, descending] {
+            assert_eq!(
+                Sort::after_press(current, 5),
+                Some(Sort {
+                    column: 5,
+                    direction: Direction::Ascending
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_number_column_sorts_by_value_up_and_down() {
+        let keys = [Some(12.7), Some(1.25), Some(1140.0), Some(-3.0)];
+        assert_eq!(sorted(&keys, Direction::Ascending), [3, 1, 0, 2]);
+        assert_eq!(sorted(&keys, Direction::Descending), [2, 0, 1, 3]);
+    }
+
+    /// 同じ値の行は、昇順でも降順でも一覧の順のまま
+    #[test]
+    fn rows_with_the_same_value_keep_the_list_order_either_way() {
+        let keys = [Some(2.0), Some(1.0), Some(2.0), Some(1.0), Some(2.0)];
+        assert_eq!(sorted(&keys, Direction::Ascending), [1, 3, 0, 2, 4]);
+        assert_eq!(sorted(&keys, Direction::Descending), [0, 2, 4, 1, 3]);
+    }
+
+    #[test]
+    fn rows_without_a_value_go_last_either_way() {
+        let keys = [None, Some(1.0), Some(2.0), None];
+        assert_eq!(sorted(&keys, Direction::Ascending), [1, 2, 0, 3]);
+        assert_eq!(sorted(&keys, Direction::Descending), [2, 1, 0, 3]);
+    }
+
+    #[component]
+    fn Sorted(columns: Vec<TableColumn>, rows: Vec<SortableRow>, sort: Option<Sort>) -> Element {
+        rsx! {
+            SortedTable {
+                columns,
+                rows,
+                sort,
+                onsort: |_| {},
+            }
+        }
+    }
+
+    fn render_sorted(rows: Vec<SortableRow>, sort: Option<Sort>) -> String {
+        let mut dom = VirtualDom::new_with_props(
+            Sorted,
+            SortedProps {
+                columns: vec![TableColumn::name("断面"), TableColumn::number("A")],
+                rows,
+                sort,
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn sortable_rows() -> Vec<SortableRow> {
+        [
+            ("a", "12.7", 12.7),
+            ("b", "1.25", 1.25),
+            ("c", "1,140", 1140.0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (name, text, value))| SortableRow {
+            key: name.to_string(),
+            cells: vec![name.into(), text.into()],
+            order: vec![Some(at as f64), Some(value)],
+        })
+        .collect()
+    }
+
+    /// 見出しはボタンで、並べていないときは一覧の順に描き、`aria-sort` も印も無い
+    #[test]
+    fn a_sortable_table_draws_the_list_order_with_buttons_and_no_marks_until_sorted() {
+        let html = render_sorted(sortable_rows(), None);
+        assert_eq!(html.matches("<button").count(), 2, "{html}");
+        assert!(!html.contains("aria-sort"), "{html}");
+        assert!(!html.contains("<svg"), "{html}");
+        assert_eq!(
+            text_of(&html[html.find("<tbody").unwrap()..]),
+            format!("a12.7{FIGURE_SPACE}b1.25c1,140{FIGURE_SPACE}{FIGURE_SPACE}{FIGURE_SPACE}")
+        );
+    }
+
+    /// 並べた列の見出しにだけ `aria-sort` と印。小数点の埋めは行について動く
+    #[test]
+    fn a_sorted_column_is_marked_and_its_rows_follow_the_order() {
+        let html = render_sorted(
+            sortable_rows(),
+            Some(Sort {
+                column: 1,
+                direction: Direction::Descending,
+            }),
+        );
+        assert_eq!(html.matches("aria-sort").count(), 1, "{html}");
+        assert_in_order(&html, &["断面", "aria-sort=\"descending\"", "<svg", "A"]);
+        assert_eq!(
+            text_of(&html[html.find("<tbody").unwrap()..]),
+            format!("c1,140{FIGURE_SPACE}{FIGURE_SPACE}{FIGURE_SPACE}a12.7{FIGURE_SPACE}b1.25")
+        );
     }
 
     fn assert_in_order(haystack: &str, needles: &[&str]) {

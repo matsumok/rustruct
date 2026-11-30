@@ -30,6 +30,13 @@ impl Length {
     pub fn as_m(self) -> f64 {
         self.0 / 1e3
     }
+    /// 1 cm = 10 mm
+    pub const fn cm(value: f64) -> Self {
+        Self(value * 1e1)
+    }
+    pub fn as_cm(self) -> f64 {
+        self.0 / 1e1
+    }
 }
 
 quantity!(

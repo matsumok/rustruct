@@ -1,5 +1,5 @@
 //! 物理量（ADR site-0004）。生成の単位と取り出しの単位の換算、面荷重と長方形の力の合計、ポアソン比の範囲。
-//! 曲げモーメント・断面係数・断面二次モーメントと面積の cm² は、表示の単位と内部の単位の往復。
+//! 曲げモーメント・断面係数・断面二次モーメントと面積の cm²・長さの cm は、表示の単位と内部の単位の往復。
 //! 期待値は換算の係数（10³ 倍など）の手計算。
 
 mod common;
@@ -15,6 +15,15 @@ fn length_converts_between_m_and_mm() {
     assert_eq!(Length::mm(4000.0).as_m(), 4.0);
     assert_close(Length::m(0.25).as_mm(), 250.0, "0.25 m");
     assert_close(Length::mm(150.0).as_m(), 0.15, "150 mm");
+}
+
+#[test]
+fn length_converts_between_cm_and_mm() {
+    // 1 cm = 10 mm
+    assert_close(Length::cm(1.0).as_mm(), 10.0, "1 cm");
+    assert_close(Length::mm(10.0).as_cm(), 1.0, "10 mm");
+    assert_close(Length::cm(8.37).as_mm(), 83.7, "8.37 cm");
+    assert_close(Length::mm(83.7).as_cm(), 8.37, "83.7 mm");
 }
 
 #[test]

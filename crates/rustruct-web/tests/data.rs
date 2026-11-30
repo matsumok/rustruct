@@ -1,17 +1,22 @@
-//! Data（Issue #19）: `/data` とその下のコンクリート・鉄筋のページ。
+//! Data（Issue #19）: `/data` とその下のコンクリート・鉄筋・H 形鋼（Issue #169）のページ。
 //! 数値は `rustruct-types` が出し、ここでは表示の文字列を見る。期待値は `docs/materials/adr/` の表の写し。
+//! H 形鋼の表の期待値は、`rustruct-types` の値を表示の桁（ADR materials-0006）に丸めたもの
 
 mod common;
 use common::markup::count_tags;
 use common::{
     Said, assert_in_order, element, flagged_heads, input_groups, paragraphs, said, text_of,
 };
+use numerus::significant;
+use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
+use rustruct_types::rounding::{Mode, Rounding};
+use rustruct_types::steel::SteelClass;
 use rustruct_web::{
     ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues, render_path, render_path_with,
 };
 
 #[test]
-fn data_lists_concrete_then_rebar_with_path_name_and_blurb() {
+fn data_lists_concrete_rebar_and_h_sections_with_path_name_and_blurb() {
     let html = render_path("/data");
     assert_in_order(
         &text_of(&html),
@@ -22,9 +27,12 @@ fn data_lists_concrete_then_rebar_with_path_name_and_blurb() {
             "コンクリート",
             "/data/rebar",
             "鉄筋",
+            "/data/h-sections",
+            "H 形鋼",
+            "圧延 H 形鋼と外法一定 H 形鋼の寸法・断面性能・幅厚比種別。",
         ],
     );
-    for path in ["/data/concrete", "/data/rebar"] {
+    for path in ["/data/concrete", "/data/rebar", "/data/h-sections"] {
         assert!(
             count_tags(&html, "a", &[("href", path)]) > 0,
             "{path} へのリンクが無い: {html}"
@@ -358,5 +366,169 @@ fn concrete_allowable_stresses_line_up_the_points() {
     assert!(
         html.contains("8.00<span aria-hidden=\"true\">\u{2007}</span>"),
         "長期の 8.00 が 0.730 と小数点で揃っていない: {html}"
+    );
+}
+
+/// H 形鋼のページの一覧の表（最初の表）の本体
+fn h_section_body(html: &str) -> &str {
+    let table = element(html, "table");
+    &table[table.find("<tbody").expect("tbody がある")..]
+}
+
+#[test]
+fn h_sections_page_opens_on_jis_with_its_85_sections_in_the_list_order() {
+    let html = render_path("/data/h-sections");
+    assert_eq!(
+        count_tags(&html, "button", &[("aria-pressed", "true")]),
+        1,
+        "押されている切り替えが 1 つでない: {html}"
+    );
+    assert_in_order(
+        &html,
+        &["aria-pressed=true", ">JIS<", "aria-pressed=false", ">SH<"],
+    );
+    assert_in_order(
+        &text_of(&html),
+        &["H 形鋼", "JIS", "SH", "圧延 H 形鋼", "断面"],
+    );
+    let body = h_section_body(&html);
+    assert_eq!(count_tags(body, "tr", &[]), 85, "{body}");
+    let designations: Vec<String> = ListedHSection::all(HSectionList::Rolled)
+        .map(ListedHSection::designation)
+        .collect();
+    let cells: Vec<String> = designations.iter().map(|d| format!(">{d}<")).collect();
+    let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
+    assert_in_order(body, &cells);
+}
+
+/// 有効数字 `figures` 桁に JIS Z 8401 の規則 A で丸めて、`numerus` で書いたもの
+fn rounded(x: f64, figures: u32) -> String {
+    significant(
+        Rounding::significant(figures, Mode::HalfEven).apply(x),
+        figures,
+    )
+}
+
+/// 一覧の 1 行目の文字は、`rustruct-types` の寸法と断面性能を表示の桁に丸めたもの。ページは数を書かない
+#[test]
+fn the_first_h_section_row_shows_the_values_of_rustruct_types_rounded() {
+    let first = ListedHSection::all(HSectionList::Rolled)
+        .next()
+        .expect("一覧に断面がある");
+    let d = first.dimensions();
+    let whole = |mm: f64| format!("{mm}");
+    let mut cells = vec![
+        first.designation(),
+        "広幅".to_string(),
+        whole(d.h().as_mm()),
+        whole(d.b().as_mm()),
+        whole(d.tw().as_mm()),
+        whole(d.tf().as_mm()),
+        whole(d.r().as_mm()),
+        rounded(d.area().as_cm2(), 4),
+    ];
+    cells.extend(
+        [
+            d.unit_mass().as_kg_per_m(),
+            d.second_moment_x().as_cm4(),
+            d.second_moment_y().as_cm4(),
+            d.radius_of_gyration_x().as_cm(),
+            d.radius_of_gyration_y().as_cm(),
+            d.section_modulus_x().as_cm3(),
+            d.section_modulus_y().as_cm3(),
+            d.plastic_modulus_x().as_cm3(),
+            d.plastic_modulus_y().as_cm3(),
+        ]
+        .map(|x| rounded(x, 3)),
+    );
+    for class in [SteelClass::C400, SteelClass::C490] {
+        for member in [Member::Column, Member::Beam] {
+            let rank = d
+                .width_thickness_rank(member, class)
+                .expect("一覧の断面は種別を持つ");
+            cells.push(rank.symbol().to_string());
+        }
+    }
+    let html = render_path("/data/h-sections");
+    let body = h_section_body(&html);
+    let first_row = element(body, "tr");
+    let cells: Vec<String> = cells.iter().map(|c| format!(">{c}<")).collect();
+    let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
+    assert_in_order(first_row, &cells);
+}
+
+/// 一覧の表は、見出しがまとまりの行と列の行の 2 行で、列の見出しが並べ替えのボタン
+#[test]
+fn h_section_table_heads_group_the_columns_and_are_sort_buttons() {
+    let html = render_path("/data/h-sections");
+    let table = element(&html, "table");
+    let head = &table[..table.find("<tbody").expect("tbody がある")];
+    assert_in_order(
+        &text_of(head),
+        &[
+            "断面",
+            "系列",
+            "印",
+            "寸法（mm）",
+            "A（cm²）",
+            "w（kg/m）",
+            "断面二次モーメント（cm⁴）",
+            "断面二次半径（cm）",
+            "断面係数（cm³）",
+            "塑性断面係数（cm³）",
+            "幅厚比種別 400 級",
+            "幅厚比種別 490 級",
+            "H",
+            "B",
+            "tw",
+            "tF",
+            "r",
+            "Ix",
+            "Iy",
+            "ix",
+            "iy",
+            "Zx",
+            "Zy",
+            "Zpx",
+            "Zpy",
+            "柱",
+            "梁",
+            "柱",
+            "梁",
+        ],
+    );
+    assert_eq!(
+        count_tags(head, "button", &[("type", "button")]),
+        22,
+        "{head}"
+    );
+    assert!(
+        !head.contains("aria-sort"),
+        "SSG の HTML が並べ替えている: {head}"
+    );
+}
+
+#[test]
+fn h_sections_page_explains_the_marks_and_ranks_and_shows_the_formulas() {
+    let text = text_of(&render_path("/data/h-sections"));
+    assert_in_order(
+        &text,
+        &[
+            "裏: 裏サイズ",
+            "要相談: 常時は圧延しておらず",
+            "要相談（SS・SM）: ",
+            "JIS Z 8401 の規則 A",
+            "幅厚比種別は、フランジの b/tF（b = B/2）とウェブの d/tw（d = H − 2·tF）",
+            "F は 400 級が SN400B、490 級が SN490B",
+            "断面性能",
+            "A2·B·tF + tw·h + 4·af",
+            "ix√(Ix/A)",
+            "h = H − 2·tF",
+            "幅厚比種別の区分",
+            "柱フランジ b/tF",
+            "梁ウェブ d/tw",
+            "√(235/F)",
+            "FC の上限を超えると FD",
+        ],
     );
 }

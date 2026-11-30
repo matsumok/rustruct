@@ -1,6 +1,10 @@
 //! Data（`GLOSSARY.md`、ADR site-0005）: 材料や規格の値を、表と、値を導く式で示すページ。
 //! 数値はすべて `rustruct-types` から引き、ここでは表示の桁だけを決める（Issue #19）。
 
+mod h_sections;
+
+pub(crate) use h_sections::HSectionsPage;
+
 use dioxus::prelude::*;
 use numerus::{exponential, fixed, significant};
 use rustruct_types::allowable_stress::AllowableStress;

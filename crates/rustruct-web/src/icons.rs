@@ -1,4 +1,4 @@
-//! ヘッダーのボタン、メニューの開け閉め、Sheet の選択とチェックの欄のアイコン（`docs/design/README.md`「図とアイコン」）。
+//! ヘッダーのボタン、メニューの開け閉め、Sheet の選択とチェックの欄、表の並べ替えの印のアイコン（`docs/design/README.md`「図とアイコン」）。
 //!
 //! IBM の Carbon（`@carbon/icons` 11.90.0、32 の格子の SVG）の path をそのまま写した。
 //! Copyright IBM Corp. Apache License 2.0（写しは `src/icons/LICENSE`）。
@@ -114,6 +114,17 @@ pub fn ChevronIcon(class: &'static str) -> Element {
         Icon {
             class: "{class}",
             paths: &[("M16 22 6 12 7.4 10.6 16 19.2 24.6 10.6 26 12 16 22z", "")],
+        }
+    }
+}
+
+/// 上向き（`chevron--up`）。並べ替えた列の見出しの昇順の印（降順は `ChevronIcon`）
+#[component]
+pub fn ChevronUpIcon(class: &'static str) -> Element {
+    rsx! {
+        Icon {
+            class: "{class}",
+            paths: &[("M16 10 26 20 24.6 21.4 16 12.8 7.4 21.4 6 20 16 10z", "")],
         }
     }
 }
