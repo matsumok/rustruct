@@ -5,7 +5,8 @@
 use dioxus::prelude::*;
 use numerus::{fixed, significant};
 use rustruct_types::h_section::{
-    Availability, HPlate, HSection, HSectionList, HSeries, ListedHSection, Member, Rank,
+    AREA_FIGURES, AREA_ROUNDING, Availability, HPlate, HSection, HSectionList, HSeries,
+    ListedHSection, Member, Rank,
 };
 use rustruct_types::rounding::{Mode, Rounding};
 use rustruct_types::steel::SteelClass;
@@ -17,10 +18,6 @@ use crate::table::{
     Block, Caption, Cell, Column, Columns, Formula, Notes, SortKey, SortableRow, SortableTable,
     Table, TableColumn,
 };
-
-/// 断面積の表示の丸め: 有効数字 4 桁、JIS Z 8401 の規則 A
-const AREA_ROUNDING: Rounding = Rounding::significant(AREA_FIGURES, Mode::HalfEven);
-const AREA_FIGURES: u32 = 4;
 
 /// 断面積のほかの断面性能と単位質量の表示の丸め: 有効数字 3 桁、JIS Z 8401 の規則 A
 const PROPERTY_ROUNDING: Rounding = Rounding::significant(PROPERTY_FIGURES, Mode::HalfEven);
@@ -397,6 +394,9 @@ pub(crate) fn HSectionsPage() -> Element {
                                     "フィレットは、板の面の交点からの r × r の正方形から半径 r の四分円を除いた形で、4 隅とも同じ。af はその面積、cf は板の面から図心までの距離、if は図心まわりの断面二次モーメント"
                                 }
                                 li { "ρ = 7.85 t/m³（鋼材の密度）" }
+                                li {
+                                    "w の A は有効数字 4 桁（一覧の A）に、ix・iy の A は 1 mm² に丸めた値"
+                                }
                             }
                         }
                     }

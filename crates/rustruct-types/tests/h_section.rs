@@ -4,10 +4,11 @@
 mod common;
 use common::assert_close;
 use rustruct_types::h_section::{
-    Availability, HDimension, HPlate, HSection, HSectionError, HSectionList, HSeries,
-    ListedHSection, Member, Rank,
+    AREA_ROUNDING, Availability, HDimension, HPlate, HSection, HSectionError, HSectionList,
+    HSeries, ListedHSection, Member, Rank,
 };
 use rustruct_types::quantity::{Length, Stress};
+use rustruct_types::rounding::{Mode, Rounding};
 use rustruct_types::steel::SteelClass;
 
 fn count(list: HSectionList, keep: impl Fn(ListedHSection) -> bool) -> usize {
@@ -288,7 +289,7 @@ fn welded(r: f64) -> HSection {
 
 /// 手計算 1（r = 0、板の和）。h = H − 2·tF = 368。
 ///
-/// - A = 2·200·16 + 9·368 = 6400 + 3312 = 9712 mm²
+/// - A = 2·200·16 + 9·368 = 6400 + 3312 = 9712 mm²（有効数字 4 桁でも 1 mm² でも丸めで変わらない）
 /// - w = 7.85 × 10⁻³ × 9712 = 76.2392 kg/m
 /// - Ix = 200·400³/12 − 191·368³/12 = 1,066,666,666.67 − 793,223,509.33 = 273,443,157.33 mm⁴
 /// - Iy = 2·16·200³/12 + 368·9³/12 = 21,333,333.33 + 22,356 = 21,355,689.33 mm⁴
@@ -324,7 +325,8 @@ fn properties_of_a_section_without_fillets_are_the_sums_of_its_plates() {
 /// - A = 9712 + 4·21.4602 = 9797.841 mm²
 /// - Ix = 273,443,157.33 + 4·(75.4512 + 21.4602·181.766²) = 276,279,550.8 mm⁴
 /// - Iy = 21,355,689.33 + 4·(75.4512 + 21.4602·6.73368²) = 21,359,883.4 mm⁴
-/// - ix = √(Ix/A) = 167.923 mm、iy = √(Iy/A) = 46.691 mm
+/// - ix・iy の A は 1 mm² に丸めた 9798 mm²。ix = √(Ix/9798) = 167.9212 mm、iy = √(Iy/9798) = 46.6907 mm
+///   （丸めない A なら 167.9226 mm と 46.6911 mm）
 /// - Zx = Ix/200 = 1,381,397.75 mm³、Zy = Iy/100 = 213,598.83 mm³
 /// - Zpx = 1,533,504 + 4·21.4602·181.766 = 1,549,106.95 mm³
 /// - Zpy = 327,452 + 4·21.4602·6.73368 = 328,030.02 mm³
@@ -334,19 +336,38 @@ fn fillets_add_four_spandrels_to_the_plates() {
     assert_to_the_digit(s.area().as_mm2(), 9797.841, 1e-3, "A");
     assert_to_the_digit(s.second_moment_x().as_mm4(), 276_279_550.8, 0.1, "Ix");
     assert_to_the_digit(s.second_moment_y().as_mm4(), 21_359_883.4, 0.1, "Iy");
-    assert_to_the_digit(s.radius_of_gyration_x().as_mm(), 167.923, 1e-3, "ix");
-    assert_to_the_digit(s.radius_of_gyration_y().as_mm(), 46.691, 1e-3, "iy");
+    assert_to_the_digit(s.radius_of_gyration_x().as_mm(), 167.9212, 1e-4, "ix");
+    assert_to_the_digit(s.radius_of_gyration_y().as_mm(), 46.6907, 1e-4, "iy");
     assert_to_the_digit(s.section_modulus_x().as_mm3(), 1_381_397.75, 0.01, "Zx");
     assert_to_the_digit(s.section_modulus_y().as_mm3(), 213_598.83, 0.01, "Zy");
     assert_to_the_digit(s.plastic_modulus_x().as_mm3(), 1_549_106.95, 0.01, "Zpx");
     assert_to_the_digit(s.plastic_modulus_y().as_mm3(), 328_030.02, 0.01, "Zpy");
 }
 
-/// 単位質量は断面積に密度 7.85 × 10⁻³ kg/(m·mm²) を掛けたもの。手計算 2 で
-/// 7.85 × 10⁻³ × 9797.8407 = 76.91305 kg/m
+/// 単位質量は、断面積を表示の桁（有効数字 4 桁）に丸めてから密度 7.85 × 10⁻³ kg/(m·mm²) を掛けたもの。
+/// 手計算 2 で A = 9797.841 mm² を 9798 mm² に丸め、7.85 × 10⁻³ × 9798 = 76.9143 kg/m
+/// （丸めない A なら 76.91305 kg/m）
 #[test]
-fn unit_mass_is_the_area_times_the_density_of_steel() {
-    assert_to_the_digit(welded(10.0).unit_mass().as_kg_per_m(), 76.91305, 1e-5, "w");
+fn unit_mass_is_the_rounded_area_times_the_density_of_steel() {
+    assert_to_the_digit(welded(10.0).unit_mass().as_kg_per_m(), 76.9143, 1e-4, "w");
+}
+
+/// 丸めの順が表示の w を変える例。H = 350、B = 200、tw = 16、tF = 12、r = 0 で
+/// A = 2·200·12 + 16·326 = 4800 + 5216 = 10016 mm²。
+///
+/// - 先に A を有効数字 4 桁に丸める: 10020 mm²、w = 7.85 × 10⁻³ × 10020 = 78.657 kg/m、表示 78.7
+/// - 丸めない A から出すと 78.6256 kg/m、表示 78.6
+#[test]
+fn unit_mass_rounds_the_area_before_the_density() {
+    let s = section(350.0, 200.0, 16.0, 12.0, 0.0).expect("規則の中");
+    assert_to_the_digit(s.area().as_mm2(), 10016.0, 1.0, "A");
+    let w = s.unit_mass().as_kg_per_m();
+    assert_to_the_digit(w, 78.657, 1e-3, "w");
+    assert_eq!(
+        Rounding::significant(3, Mode::HalfEven).apply(w),
+        78.7,
+        "表示の w"
+    );
 }
 
 /// r を 0 に近づけると、フィレットの足し分は r² 以下で消え、板の和の値に寄る
@@ -384,14 +405,14 @@ fn properties_approach_the_sums_of_plates_as_the_fillet_vanishes() {
 }
 
 /// 断面は上下・左右に対称なので、断面係数は図心から縁までの距離 H/2・B/2 で割ったもの。
-/// 断面二次半径は √(I/A)。一覧の全断面で
+/// 断面二次半径は √(I/A) で、A は 1 mm² に丸めた値。単位質量は有効数字 4 桁に丸めた A から。一覧の全断面で
 #[test]
 fn moduli_and_radii_follow_from_the_second_moments_on_every_listed_section() {
     for list in HSectionList::ALL.iter().copied() {
         for listed in ListedHSection::all(list) {
             let s = listed.dimensions();
             let name = listed.designation();
-            let a = s.area().as_mm2();
+            let a = Rounding::places(0, Mode::HalfEven).apply(s.area().as_mm2());
             let ix = s.second_moment_x().as_mm4();
             let iy = s.second_moment_y().as_mm4();
             assert_close(
@@ -413,6 +434,11 @@ fn moduli_and_radii_follow_from_the_second_moments_on_every_listed_section() {
                 s.radius_of_gyration_y().as_mm().powi(2) * a,
                 iy,
                 &format!("{name} の iy"),
+            );
+            assert_close(
+                s.unit_mass().as_kg_per_m(),
+                7.85e-3 * AREA_ROUNDING.apply(s.area().as_mm2()),
+                &format!("{name} の w"),
             );
             assert!(
                 s.plastic_modulus_x() > s.section_modulus_x()
