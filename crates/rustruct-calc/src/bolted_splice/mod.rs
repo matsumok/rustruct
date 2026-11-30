@@ -1,0 +1,294 @@
+//! 高力ボルト継手。H 形鋼の母材を、フランジとウェブに添板を当てて高力ボルトの摩擦でつなぐ継手の性能を、
+//! 継手の諸元から求める。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、有効断面・継手の許容耐力・伝達の比・
+//! 丸めの判断は ADR bolted-splice-0004。
+//!
+//! 梁継手の入口は [`beam::check`] と [`beam::evaluate`]。継手の諸元は、手で入れたものでも標準の継手の表や
+//! 標準の決め方のものでも同じ型（`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。
+//! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。表示値は [`display`] の規則で
+//! 丸める。
+//!
+//! [`FlangeSplice`]: rustruct_types::bolted_splice::FlangeSplice
+//! [`WebSplice`]: rustruct_types::bolted_splice::WebSplice
+
+pub mod beam;
+mod section;
+
+use std::fmt;
+
+use rustruct_types::high_strength_bolt::BoltSize;
+use rustruct_types::quantity::Length;
+
+pub use section::{FullSection, SectionInput};
+
+/// 継手ごとに変えない標準の値。入力にしない（ADR bolted-splice-0004）
+pub mod standard {
+    use rustruct_types::quantity::Length;
+
+    /// フランジの材軸方向のピッチ p（2 列・4 列）
+    pub const FLANGE_PITCH: Length = Length::mm(60.0);
+    /// フランジの材軸方向のピッチ p（千鳥）
+    pub const FLANGE_PITCH_STAGGERED: Length = Length::mm(45.0);
+    /// ウェブの材軸方向のピッチ PL
+    pub const WEB_PITCH: Length = Length::mm(60.0);
+    /// はしあき e。母材の端から第 1 ボルト、添板の端から最後のボルトとも
+    pub const END_DISTANCE: Length = Length::mm(40.0);
+    /// ウェブの曲げ負担率 η
+    pub const WEB_MOMENT_SHARE: f64 = 0.5;
+    /// 半ピッチずらしでウェブ添板の長さの最小に足す長さ
+    pub const SHIFT_EXTRA_LENGTH: Length = Length::mm(60.0);
+    /// クリアランスの上限
+    pub const CLEARANCE_MAX: Length = Length::mm(20.0);
+    /// 内添板が無いフランジの呼称幅の上限
+    pub const OUTER_PLATE_ONLY_WIDTH: Length = Length::mm(125.0);
+}
+
+/// 表示値の丸め（ADR bolted-splice-0004 の丸めの表）。計算は丸めない値で行い、表示する値だけを丸める
+pub mod display {
+    use rustruct_types::rounding::{Mode, Rounding};
+
+    /// 設計用断面係数 dZ（cm³）。有効 3 桁、規則 A
+    pub const DESIGN_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfEven);
+    /// 設計用せん断断面積 dAw（cm²）。有効 4 桁、規則 A
+    pub const DESIGN_SHEAR_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
+    /// 断面性能の断面積（cm²）。有効 4 桁、規則 A
+    pub const SECTION_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
+    /// 断面積でない断面性能（cm³・cm⁴・cm）。有効 3 桁、規則 A
+    pub const SECTION_PROPERTY: Rounding = Rounding::significant(3, Mode::HalfEven);
+    /// 耐力（My・Qy・Rs など、kN·m・kN）。有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨てる
+    pub const CAPACITY: Rounding = Rounding::significant(3, Mode::Down);
+    /// 伝達の比。有効 3 桁、規則 A。丸めた値が 1.00 以上で可
+    pub const TRANSFER_RATIO: Rounding = Rounding::significant(3, Mode::HalfEven);
+    /// 計算書の途中の値。有効 4 桁、規則 A（表示だけ）
+    pub const REPORT_VALUE: Rounding = Rounding::significant(4, Mode::HalfEven);
+}
+
+/// 長期と短期の組。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Allowable<T> {
+    pub long_term: T,
+    pub short_term: T,
+}
+
+/// 最小のへりあき emin。扱う呼び径は M16・M20・M22 だけで、ほかは `None`
+fn min_edge_distance(size: BoltSize) -> Option<Length> {
+    match size {
+        BoltSize::M16 => Some(Length::mm(22.0)),
+        BoltSize::M20 => Some(Length::mm(26.0)),
+        BoltSize::M22 => Some(Length::mm(28.0)),
+        _ => None,
+    }
+}
+
+/// 継手の欄。不正な欄はこの順で並ぶ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Field {
+    /// 断面（フランジ厚・ウェブ厚）
+    Section,
+    /// 呼び径
+    BoltSize,
+    /// クリアランス c
+    Clearance,
+    /// フランジの材軸方向の列数 nF
+    FlangeColumns,
+    /// フランジの幅方向の本数 mF
+    FlangeRows,
+    /// ゲージ g1
+    G1,
+    /// ゲージ g2
+    G2,
+    /// 外添板の厚さ t1
+    OuterThickness,
+    /// 外添板の長さ L
+    OuterLength,
+    /// 内添板の厚さ t2
+    InnerThickness,
+    /// 内添板の幅 b2
+    InnerWidth,
+    /// ウェブのせい方向の本数 mW
+    WebRows,
+    /// ウェブの材軸方向の列数 nW
+    WebColumns,
+    /// ウェブのせい方向のピッチ Pc
+    RowPitch,
+    /// ウェブ添板の厚さ t3
+    WebPlateThickness,
+    /// ウェブ添板の幅 b3
+    WebPlateWidth,
+    /// ウェブ添板の長さ L3
+    WebPlateLength,
+    /// 長期の存在応力 M
+    LongMoment,
+    /// 長期の存在応力 Q
+    LongShear,
+    /// 長期の存在応力 N
+    LongAxial,
+    /// 短期の存在応力 M
+    ShortMoment,
+    /// 短期の存在応力 Q
+    ShortShear,
+    /// 短期の存在応力 N
+    ShortAxial,
+}
+
+/// 欄が不正な理由。文言に欄の名を含めない（画面が欄に付ける）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reason {
+    /// 正の有限値でない
+    NotPositive,
+    /// 有限の数でない
+    NotFinite,
+    /// 扱わない呼び径（M16・M20・M22 の外）
+    UnsupportedBoltSize,
+    /// F の無い板厚（100 mm 超）
+    NoStandardStrength,
+    /// クリアランスが 0〜20 mm の外
+    ClearanceOutOfRange,
+    /// nF < 2
+    TooFewFlangeColumns,
+    /// mF が 2・4 の外
+    FlangeRowsNotTwoOrFour,
+    /// mF = 4 で g2 が無い
+    G2Required,
+    /// へりあきが最小のへりあき emin より小さい
+    EdgeDistanceBelowMinimum { min: Length },
+    /// 千鳥の斜めの孔の間隔が 2.5·d より小さい
+    StaggerTooClose { min: Length },
+    /// 最小の長さより短い
+    ShorterThanMinimum { min: Length },
+    /// 呼称幅 125 mm 以下の断面に内添板がある
+    InnerPlateNotAllowed,
+    /// 内添板のウェブ側の縁がウェブ心を越える（cI ≤ 0）
+    InnerPlateTooWide,
+    /// 内側のゲージ線から内添板のウェブ側の縁までが emin より小さい
+    InnerPlateTooCloseToBolts { min: Length },
+    /// mW·nW < 2
+    TooFewWebBolts,
+    /// mW ≥ 2 で Pc が無い
+    RowPitchRequired,
+    /// Pc < 2.5·d
+    RowPitchTooSmall { min: Length },
+    /// b3 が Pc·(mW − 1) + 2·emin 以上 h2 以下の外
+    WebPlateWidthOutOfRange { min: Length, max: Length },
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotPositive => f.write_str("0 より大きい値を入れる"),
+            Self::NotFinite => f.write_str("数を入れる"),
+            Self::UnsupportedBoltSize => f.write_str("M16・M20・M22 から選ぶ"),
+            Self::NoStandardStrength => f.write_str("100 mm を超える板厚は基準強度 F が無い"),
+            Self::ClearanceOutOfRange => f.write_str("0 mm 以上 20 mm 以下にする"),
+            Self::TooFewFlangeColumns => f.write_str("2 以上にする"),
+            Self::FlangeRowsNotTwoOrFour => f.write_str("2 か 4 にする"),
+            Self::G2Required => f.write_str("幅方向に 4 本並べるときは入れる"),
+            Self::EdgeDistanceBelowMinimum { min } => {
+                write!(f, "へりあきが最小の {} mm より小さい", mm(*min))
+            }
+            Self::StaggerTooClose { min } => {
+                write!(f, "千鳥の斜めの孔の間隔が {} mm より小さい", mm(*min))
+            }
+            Self::ShorterThanMinimum { min } => write!(f, "{} mm 以上にする", mm(*min)),
+            Self::InnerPlateNotAllowed => f.write_str("呼称幅 125 mm 以下の断面には付けない"),
+            Self::InnerPlateTooWide => f.write_str("内添板がウェブ心を越える"),
+            Self::InnerPlateTooCloseToBolts { min } => write!(
+                f,
+                "内側のゲージ線から内添板の縁までが {} mm より小さい",
+                mm(*min)
+            ),
+            Self::TooFewWebBolts => f.write_str("ウェブのボルトを 2 本以上にする"),
+            Self::RowPitchRequired => f.write_str("せい方向に 2 本以上並べるときは入れる"),
+            Self::RowPitchTooSmall { min } => write!(f, "{} mm 以上にする", mm(*min)),
+            Self::WebPlateWidthOutOfRange { min, max } => {
+                write!(f, "{} mm 以上 {} mm 以下にする", mm(*min), mm(*max))
+            }
+        }
+    }
+}
+
+/// 不正な欄と理由。`Display` は理由だけを書き、欄の名を含めない
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InvalidInput {
+    pub field: Field,
+    pub reason: Reason,
+}
+
+impl fmt::Display for InvalidInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.reason.fmt(f)
+    }
+}
+
+impl std::error::Error for InvalidInput {}
+
+/// 警告。計算はする。`Display` の文言は ADR bolted-splice-0004 のとおり
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Warning {
+    /// 外添板か内添板が 9 mm より薄い
+    ThinFlangePlate,
+    /// ウェブ添板が 6 mm より薄い
+    ThinWebPlate,
+    /// 内添板がフィレットに重なる（χ = cI − tw/2 − r < 0）。`overlap` は |χ|
+    InnerPlateOverFillet { overlap: Length },
+    /// 第 1 ボルトと内添板の間 Lw が 55 mm より狭く、半ピッチずらしでない
+    WebBoltsNearInnerPlate,
+    /// 呼び径が呼称幅の標準の組の外
+    NonStandardBoltSize,
+    /// はしあき・へりあきが 12·t か 150 mm を超える
+    EdgeDistanceTooLarge,
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ThinFlangePlate => f.write_str("フランジ添板が 9 mm より薄い"),
+            Self::ThinWebPlate => f.write_str("ウェブ添板が 6 mm より薄い"),
+            Self::InnerPlateOverFillet { overlap } => write!(
+                f,
+                "内添板がフィレットに {} mm 重なる。2 mm 以上は面取りが要る",
+                mm(*overlap)
+            ),
+            Self::WebBoltsNearInnerPlate => {
+                f.write_str("第 1 ボルトと内添板の間が 55 mm より狭い。半ピッチずらしを考える")
+            }
+            Self::NonStandardBoltSize => f.write_str("この呼称幅の標準の呼び径の外"),
+            Self::EdgeDistanceTooLarge => f.write_str("縁端距離が大きすぎる"),
+        }
+    }
+}
+
+/// 文言の中の長さ。小数 1 桁に四捨五入し、端数が無ければ整数で書く
+fn mm(length: Length) -> String {
+    use rustruct_types::rounding::{Mode, Rounding};
+    let value = Rounding::places(1, Mode::HalfUp).apply(length.as_mm());
+    format!("{value}")
+}
+
+/// ボルト配置の寸法。画面と計算書の同じ名の表に出す。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoltLayout {
+    /// フランジの材軸方向のピッチ p
+    pub flange_pitch: Length,
+    /// ウェブの材軸方向のピッチ PL
+    pub web_pitch: Length,
+    /// ウェブのせい方向のピッチ Pc。mW = 1 では `None`
+    pub row_pitch: Option<Length>,
+    /// ゲージ g1
+    pub g1: Length,
+    /// ゲージ g2。無ければ `None`
+    pub g2: Option<Length>,
+    /// 母材のはしあき e（母材の端から第 1 ボルト）
+    pub end_distance: Length,
+    /// フランジ添板のはしあき（添板の端から最後のボルト）= e + (L − L_min)/2
+    pub flange_plate_end_distance: Length,
+    /// ウェブ添板のはしあき = e + (L3 − L3_min)/2
+    pub web_plate_end_distance: Length,
+    /// フランジと外添板のへりあき。2 列は (b1 − g1)/2、千鳥・4 列は (b1 − g1 − 2·g2)/2
+    pub flange_edge_distance: Length,
+    /// 内側のゲージ線から内添板のウェブ側の縁まで g1/2 − cI。内添板が無ければ `None`
+    pub inner_plate_edge_distance: Option<Length>,
+    /// ウェブ添板のへりあき（せい方向）(b3 − Pc·(mW − 1))/2
+    pub web_plate_edge_distance: Length,
+    /// 第 1 ボルトと内添板の間 Lw = (h2 − Pc·(mW − 1))/2
+    pub lw: Length,
+}
