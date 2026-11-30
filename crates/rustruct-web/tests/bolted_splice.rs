@@ -41,8 +41,7 @@ fn tools_lists_bolted_splice_under_the_steel_heading() {
 
 #[test]
 fn the_tool_page_is_headed_with_its_name() {
-    // 住所（/tools/bolted-splice）はヘッダーのパンくずで示す（render.rs）
+    // <title> と住所は render.rs の検査が見る
     let html = render_path("/tools/bolted-splice");
-    assert!(html.contains("<title>高力ボルト継手 · rustruct.matsumok.com</title>"));
     assert!(text_of(element(&html, "main")).starts_with("高力ボルト継手"));
 }
