@@ -1006,6 +1006,46 @@ fn rows_that_just_fit_pass() {
     assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 4 });
 }
 
+/// 手計算 2 の継手を H = 190 にすると h2 = 190 − 18 − 18 = 154、h2 − 2·emin = 154 − 44 = 110 < Pc 120 で
+/// 2 行が収まらない。nW = 1 なので mW を 1 にするとボルトが 1 本になる。今の mW = 2 のまま Pc を
+/// 110 以下にすれば収まるので、Pc の欄に「110 mm 以下にする」と言う。Pc 110・b3 154 は通る
+#[test]
+fn rows_that_fit_only_with_a_smaller_pitch_are_invalid_on_the_pitch() {
+    let mut input = case_2();
+    input.section = built_up(190.0, 150.0, 6.0, 9.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::RowPitch]);
+    assert_eq!(found[0].reason, Reason::RowPitchTooLarge { max: mm(110.0) });
+    assert_eq!(found[0].to_string(), "110 mm 以下にする");
+
+    input.web.p_c = Some(mm(110.0));
+    input.web.plate.width = mm(154.0);
+    assert!(check(&input).is_ok());
+}
+
+/// nW = 2 なら mW = 1 で 2 本が残るので、同じ断面でも mW の欄に「1 以下にする」と言う
+#[test]
+fn rows_that_do_not_fit_with_two_columns_are_invalid_on_web_rows() {
+    let mut input = case_2();
+    input.section = built_up(190.0, 150.0, 6.0, 9.0);
+    input.web.n_w = 2;
+    input.web.plate.length = mm(1000.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows]);
+    assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 1 });
+}
+
+/// H = 110 では h2 = 110 − 36 = 74、h2 − 2·emin = 30 < 2.5·d = 40 で、2 行はどの Pc でも収まらない。
+/// Pc の欄には言えず、mW の欄の「1 以下にする」のまま（nW = 1 なら次に 2 本以上の理由が出る）
+#[test]
+fn rows_that_fit_with_no_pitch_stay_on_web_rows() {
+    let mut input = case_2();
+    input.section = built_up(110.0, 150.0, 6.0, 9.0);
+    let found = invalid(&input);
+    assert_eq!(fields(&found), [Field::WebRows]);
+    assert_eq!(found[0].reason, Reason::TooManyWebRows { max: 1 });
+}
+
 /// h2 が 2·emin より狭く 1 行も置けない。内添板の無い H-60×125×6×9 は h2 = 60 − 18 = 42 < 2·22 = 44 で、
 /// ウェブ 1×2 でも不正。b3 の欄の範囲（下限 44 > 上限 42）は出さない
 #[test]

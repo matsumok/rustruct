@@ -177,6 +177,8 @@ pub enum Reason {
     RowPitchRequired,
     /// Pc < 2.5·d
     RowPitchTooSmall { min: Length },
+    /// 行が h2 に収まらず、nW = 1 で mW を 1 にできない。`max` は今の mW が収まる Pc の最大 (h2 − 2·emin)/(mW − 1)
+    RowPitchTooLarge { max: Length },
     /// b3 が Pc·(mW − 1) + 2·emin 以上 h2 以下の外。下限が上限以下のときだけ
     WebPlateWidthOutOfRange { min: Length, max: Length },
 }
@@ -219,6 +221,7 @@ impl fmt::Display for Reason {
             Self::NoRoomForWebRows => f.write_str("せい方向にボルトが収まらない"),
             Self::RowPitchRequired => f.write_str("せい方向に 2 本以上並べるときは入れる"),
             Self::RowPitchTooSmall { min } => write!(f, "{} mm 以上にする", mm(*min)),
+            Self::RowPitchTooLarge { max } => write!(f, "{} mm 以下にする", mm(*max)),
             Self::WebPlateWidthOutOfRange { min, max } => {
                 write!(f, "{} mm 以上 {} mm 以下にする", mm(*min), mm(*max))
             }

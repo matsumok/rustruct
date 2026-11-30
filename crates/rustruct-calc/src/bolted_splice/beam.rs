@@ -409,7 +409,8 @@ fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found
         let max = inner_clear_height(input);
         let b3 = web.plate.width.as_mm();
         if min > max {
-            found.add(Field::WebRows, rows_that_fit(web, max - 2.0 * emin));
+            let (field, reason) = rows_that_fit(web, max - 2.0 * emin, context.min_spacing);
+            found.add(field, reason);
         } else if b3_ok && (b3 < min || b3 > max) {
             found.add(
                 Field::WebPlateWidth,
@@ -435,12 +436,14 @@ fn check_web(input: &BeamSpliceInput, context: &Context, inner_t_ok: bool, found
     }
 }
 
-/// ボルトの行が収まらないときの理由。`room` は最上行から最下行までに使える h2 − 2·emin [mm]。
-/// 負なら 1 行も置けない。ほかは Pc·(k − 1) ≤ room となる k の最大を言う（行が収まらないのは mW ≥ 2 で、
-/// Pc がある）
-fn rows_that_fit(web: &WebSplice, room: f64) -> Reason {
+/// ボルトの行が収まらないときの欄と理由。`room` は最上行から最下行までに使える h2 − 2·emin [mm]。
+/// 負なら 1 行も置けない。ほかは mW の欄に Pc·(k − 1) ≤ room となる k の最大を言う（行が収まらないのは
+/// mW ≥ 2 で、Pc がある）。ただし k = 1 で nW = 1 だと、それに従えばボルトが 1 本になり行き止まるので、
+/// 今の mW のまま Pc を room/(mW − 1)（0.1 mm に切り捨て）まで詰めれば収まり、それが 2.5·d 以上なら
+/// Pc の欄に言う
+fn rows_that_fit(web: &WebSplice, room: f64, min_spacing: f64) -> (Field, Reason) {
     let Some(p_c) = web.p_c.map(Length::as_mm).filter(|_| room >= 0.0) else {
-        return Reason::NoRoomForWebRows;
+        return (Field::WebRows, Reason::NoRoomForWebRows);
     };
     let mut max = (room / p_c).floor() as u32 + 1;
     while max > 1 && p_c * f64::from(max - 1) > room {
@@ -449,7 +452,18 @@ fn rows_that_fit(web: &WebSplice, room: f64) -> Reason {
     while p_c * f64::from(max) <= room {
         max += 1;
     }
-    Reason::TooManyWebRows { max }
+    if max == 1 && web.n_w == 1 {
+        let pitch = (room / f64::from(web.m_w.max(2) - 1) * 10.0).floor() / 10.0;
+        if pitch >= min_spacing {
+            return (
+                Field::RowPitch,
+                Reason::RowPitchTooLarge {
+                    max: Length::mm(pitch),
+                },
+            );
+        }
+    }
+    (Field::WebRows, Reason::TooManyWebRows { max })
 }
 
 /// 存在応力。入れた値が有限の数か
