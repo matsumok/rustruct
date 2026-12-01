@@ -706,10 +706,14 @@ fn marks(section: ListedHSection) -> Option<String> {
     (!marks.is_empty()).then(|| marks.join("、"))
 }
 
-/// 寸法の欄と呼称の書き方。整数は整数、端数（一覧は 0.5 刻み）は小数 1 桁
+/// 長さ（mm）の書き方。小数 1 桁に四捨五入し、端数が残らなければ整数で書く。一覧の寸法と呼称（0.5 刻み）は
+/// そのまま、ボルト配置の寸法（入れた寸法から導くので 2 桁目の端数が出る）は丸めて書く（ADR bolted-splice-0004 の丸め）
 fn millimetres(length: Length) -> String {
-    let mm = length.as_mm();
-    at_place(mm, if mm.fract() == 0.0 { 0 } else { -1 })
+    let tenths = at_place(length.as_mm(), -1);
+    match tenths.strip_suffix(".0") {
+        Some(whole) => whole.to_string(),
+        None => tenths,
+    }
 }
 
 /// 溶接組立 H 形鋼の断面の名（`BH-600×200×9×19`）。寸法は入れた数のまま（f64 の最短の書き方）
@@ -1379,6 +1383,16 @@ mod tests {
             .filter(|candidate| candidate.matches(query))
             .map(|candidate| candidate.name.clone())
             .collect()
+    }
+
+    /// 長さは小数 1 桁に四捨五入し、端数が残らなければ整数。0.5 刻みの寸法はそのまま
+    #[test]
+    fn a_length_is_rounded_to_one_decimal_place_and_whole_ones_are_integers() {
+        assert_eq!(millimetres(Length::mm(200.0)), "200");
+        assert_eq!(millimetres(Length::mm(9.5)), "9.5");
+        assert_eq!(millimetres(Length::mm(40.25)), "40.3");
+        assert_eq!(millimetres(Length::mm(40.04)), "40");
+        assert_eq!(millimetres(Length::mm(39.96)), "40");
     }
 
     /// `×` は `x`・`X`・`*` と、全角と半角の数字と英字は同じ字。空白は無視する

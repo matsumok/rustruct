@@ -2,7 +2,8 @@
 //! 梁長さ）、右の列の「ボルト」「ボルト配置の寸法（mm）」、存在応力の検定。
 //!
 //! 値はどれも計算核の解の表示値（`Shown`、ADR bolted-splice-0004 の丸めの表）を `numerus` で書いたもので、
-//! ページで計算し直さない。桁は丸めの表のとおり（有効 3 桁・4 桁、小数 2 桁）。解が無い（読めない欄か
+//! ページで計算し直さない。桁は丸めの表のとおり（有効 3 桁・4 桁、小数 2 桁）。ボルト配置の寸法と dh は丸めない
+//! 長さで、丸めの表の「ボルト配置の寸法」の行のとおり親の `millimetres` で書く。解が無い（読めない欄か
 //! 不正な欄がある）ときは、どの表の値も「—」。入力で値が変わる表なので、どれも `fixed`（数の列は 3 つまで）。
 
 use dioxus::prelude::*;
@@ -13,7 +14,7 @@ use rustruct_types::bolted_splice::{ForceSet, Splice};
 use rustruct_types::quantity::Length;
 use rustruct_types::steel::SteelClass;
 
-use super::{BoltedSpliceOutcome, SpliceField, SpliceInputs};
+use super::{BoltedSpliceOutcome, SpliceField, SpliceInputs, millimetres};
 use crate::table::{
     Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn, VERDICT_NG, VERDICT_OK,
 };
@@ -47,13 +48,7 @@ fn two_places(value: Option<f64>) -> Cell {
     value.map(|v| fixed(v, 2)).into()
 }
 
-/// 長さ（mm）の書き方。整数は整数、端数は小数 1 桁
-fn millimetres(length: Length) -> String {
-    let mm = length.as_mm();
-    at_place(mm, if mm.fract() == 0.0 { 0 } else { -1 })
-}
-
-/// 長さ（mm）のセル。当たらない（`None`）ときは「—」
+/// 長さ（mm）のセル。書き方は親の [`millimetres`]。当たらない（`None`）ときは「—」
 fn mm_cell(length: Option<Length>) -> Cell {
     length.map(millimetres).into()
 }
