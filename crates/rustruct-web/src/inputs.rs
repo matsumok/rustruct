@@ -557,11 +557,13 @@ impl<F: Field> Layout<F> {
 /// うち最初の欄（`Field::ALL` の順）が載る組に 1 回だけ出し、関わる欄の見出しはそれぞれの組で `ng` にする。
 /// 警告も関わる欄の最初の欄が載る組に出す（色は付けない）。
 /// 欄を変えると値の置き場の文字を替える。`onedit` があれば替えずに、欄と打った文字を渡す（ページの関数が
-/// ほかの欄も書き換えるとき。高力ボルト継手の自動入力）
+/// ほかの欄も書き換えるとき。高力ボルト継手の自動入力）。
+/// `note` は注記の箇条の頭に置く 1 つで、中にリンクを持てる（高力ボルト継手の標準の継手の表の状態）
 #[component]
 pub(crate) fn InputGroup<F: Field>(
     inputs: Signal<Inputs<F>>,
     layout: Layout<F>,
+    note: Option<Element>,
     #[props(default)] notes: Vec<String>,
     record: InputRecord<F>,
     switch: Option<Element>,
@@ -641,8 +643,11 @@ pub(crate) fn InputGroup<F: Field>(
                         },
                     }
                 }
-                if !notes.is_empty() {
+                if note.is_some() || !notes.is_empty() {
                     Notes {
+                        if let Some(note) = note {
+                            li { {note} }
+                        }
                         for note in notes {
                             li { {note} }
                         }

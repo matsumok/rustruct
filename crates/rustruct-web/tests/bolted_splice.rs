@@ -14,17 +14,19 @@ use rustruct_calc::bolted_splice::column::{
 use rustruct_calc::bolted_splice::standard::{standard_beam_splice, standard_column_splice};
 use rustruct_types::bolted_splice::SpliceList;
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, Forces, Origin, SectionRef, StandardTable, WebSplice,
+    BoltSpec, FixedOuterMarks, FlangeSplice, Forces, Origin, SectionDims, SectionRef,
+    StandardSpliceRow, StandardSpliceTable, StandardTable, WebSplice,
 };
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
-    BoltedSpliceOutcome, Dimension, FlangeField, STANDARD_TABLE_NAME, SectionKind, SpliceField,
-    SpliceInputs, SpliceListState, SpliceSolution, TableState, WebField, add_to_list, edit,
-    grade_symbol, kind_symbol, member_symbol, origin_label, render_path, render_path_with,
-    size_symbol,
+    BoltedSpliceOutcome, Dimension, Fetched, FlangeField, PRIVATE_TABLES_PATH, STANDARD_TABLE_NAME,
+    SectionKind, SpliceField, SpliceInputs, SpliceListState, SpliceSolution, TableState,
+    TableStatus, WebField, add_to_list, edit, grade_symbol, kind_symbol, member_symbol,
+    member_tables, origin_label, read_response, render_path, render_path_with, size_symbol,
+    table_path, tables_read,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -2066,4 +2068,580 @@ fn the_link_to_the_list_counts_its_splices() {
     assert_eq!(list_link(&four), "継手リスト（4）");
     let empty = render_path_with("/tools/bolted-splice", SpliceList::default());
     assert_eq!(list_link(&empty), "継手リスト（0）");
+}
+
+// ---- 標準の継手の表を読む（Issue #181）。表は架空の行だけで作る（呼称 `TEST-n`、諸元は標準の決め方の継手を
+// 少し変えたもので、標準の継手の表の値ではない）
+
+/// 架空の表の行。断面 `designation`（一覧 `list`）・400 級・S10T M20 の標準の決め方の継手の、外添板を 3 mm 厚くした
+/// もの（標準の決め方と見分けるため）。名は `name`
+fn fake_row(name: Option<&str>, list: HSectionList, designation: &str) -> StandardSpliceRow {
+    let section = listed(list, designation);
+    let (mut flange, web) = rules(
+        section,
+        SteelClass::C400,
+        bolt(BoltKind::S10T, BoltSize::M20),
+    );
+    flange.outer.t = Length::mm(flange.outer.t.as_mm() + 3.0);
+    let d = section.dimensions();
+    StandardSpliceRow {
+        name: name.map(String::from),
+        grade: SteelClass::C400,
+        shape: list,
+        section: SectionDims {
+            h: d.h(),
+            b: d.b(),
+            tw: d.tw(),
+            tf: d.tf(),
+        },
+        bolt: BoltSize::M20,
+        flange,
+        web,
+        marks: None,
+    }
+}
+
+fn fake_table(table: StandardTable, rows: Vec<StandardSpliceRow>) -> StandardSpliceTable {
+    StandardSpliceTable {
+        schema: 1,
+        table,
+        revision: "2000-01-01".into(),
+        rows,
+    }
+}
+
+/// 外法一定 H 形鋼の梁継手の表の行の断面
+const FIXED_OUTER_ROW: &str = "H-400×200×9×12";
+
+/// 架空の梁継手の表（初期の断面 H-400×200×8×13 の TEST-1）と、外法一定 H 形鋼の梁継手の表（H-400×200×9×12、
+/// 名無しで印 2 つ）
+fn fake_beam_tables() -> Vec<StandardSpliceTable> {
+    let mut fixed = fake_row(None, HSectionList::FixedOuter, FIXED_OUTER_ROW);
+    fixed.marks = Some(FixedOuterMarks {
+        web_bolt_near_plate: true,
+        plate_chamfer: true,
+    });
+    vec![
+        fake_table(
+            StandardTable::Beam,
+            vec![fake_row(
+                Some("TEST-1"),
+                HSectionList::Rolled,
+                INITIAL_SECTION,
+            )],
+        ),
+        fake_table(StandardTable::FixedOuterBeam, vec![fixed]),
+    ]
+}
+
+const INITIAL_SECTION: &str = "H-400×200×8×13";
+
+/// 梁の表をどれも読めた状態
+fn ready(tables: Vec<StandardSpliceTable>) -> TableState {
+    let mut state = TableState::default();
+    for table in tables {
+        state.finish(table.table, Ok(table));
+    }
+    state
+}
+
+/// 梁の表がどれも `status` で読めなかった状態
+fn failed(status: TableStatus) -> TableState {
+    let mut state = TableState::default();
+    for table in member_tables(Member::Beam) {
+        state.finish(*table, Err(status));
+    }
+    state
+}
+
+/// 5 つの状態。名前は Issue #181 の表の名
+fn five_states() -> [(&'static str, TableState); 5] {
+    let mut loading = TableState::default();
+    for table in member_tables(Member::Beam) {
+        loading.start(*table);
+    }
+    [
+        ("読んでいる", loading),
+        ("使える", ready(fake_beam_tables())),
+        ("ログインが要る", failed(TableStatus::LoginRequired)),
+        ("置いていない", failed(TableStatus::Missing)),
+        ("読めない", failed(TableStatus::Unreadable)),
+    ]
+}
+
+/// 表の状態 `tables` で値の置き場を変えてから（ページの関数で）表を読み終えたとし、描いた入力の組 `name` の HTML
+fn group_with(
+    name: &str,
+    tables: &TableState,
+    change: impl FnOnce(&mut SpliceInputs, &TableState),
+) -> String {
+    let mut inputs = SpliceInputs::new();
+    change(&mut inputs, tables);
+    tables_read(&mut inputs, tables);
+    let html = render_path_with("/tools/bolted-splice", (inputs, tables.clone()));
+    let groups = input_groups(element(&html, "main"));
+    assert_eq!(groups.len(), GROUPS.len(), "入力の組の数: {html}");
+    let at = GROUPS.iter().position(|g| *g == name).expect("入力の組");
+    groups[at].to_string()
+}
+
+/// 表の状態 `tables` で値の置き場を変えてから表を読み終えたときの Outcome と値の置き場
+fn outcome_with(
+    tables: &TableState,
+    change: impl FnOnce(&mut SpliceInputs, &TableState),
+) -> (BoltedSpliceOutcome, SpliceInputs) {
+    let mut inputs = SpliceInputs::new();
+    change(&mut inputs, tables);
+    tables_read(&mut inputs, tables);
+    (BoltedSpliceOutcome::from_inputs(&inputs, tables), inputs)
+}
+
+/// 条件の組の注記の箇条
+fn condition_notes(
+    tables: &TableState,
+    change: impl FnOnce(&mut SpliceInputs, &TableState),
+) -> Vec<String> {
+    elements(&group_with("条件", tables, change), "li")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}
+
+/// 結果の「継手」の注記の箇条
+fn joint_notes_shown(
+    tables: &TableState,
+    change: impl FnOnce(&mut SpliceInputs, &TableState),
+) -> Vec<String> {
+    let web = group_with("ウェブ", tables, change);
+    elements(block(&web, "継手"), "li")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}
+
+/// 自動入力の注記の 3 つ（Issue #177）。表の状態の注記はその前に置く
+const AUTO_NOTES: [&str; 3] = [
+    "自動入力は、フランジとウェブの欄を標準の継手の表か標準の決め方で埋める",
+    "フランジとウェブの欄を変えると自動入力は外れ、入れた継手を検定する",
+    "c はクリアランス（突き合わせた母材の端と端の隙間）",
+];
+
+/// 部材の読む表。梁は梁継手の表と外法一定 H 形鋼の梁継手の表、柱は柱継手の表。住所は `/private/bolted-splice/`
+#[test]
+fn a_beam_reads_the_two_beam_tables_and_a_column_the_column_table() {
+    assert_eq!(
+        member_tables(Member::Beam),
+        [StandardTable::Beam, StandardTable::FixedOuterBeam]
+    );
+    assert_eq!(member_tables(Member::Column), [StandardTable::Column]);
+    assert_eq!(PRIVATE_TABLES_PATH, "/private/bolted-splice/");
+    assert_eq!(
+        table_path(StandardTable::Beam),
+        "/private/bolted-splice/standard-beam.json"
+    );
+    assert_eq!(
+        table_path(StandardTable::FixedOuterBeam),
+        "/private/bolted-splice/sh-beam.json"
+    );
+    assert_eq!(
+        table_path(StandardTable::Column),
+        "/private/bolted-splice/standard-column.json"
+    );
+}
+
+/// 架空の表の JSON。`schema` と `table` を替えられる
+fn table_json(schema: u32, table: &str) -> String {
+    format!(
+        r#"{{"schema": {schema}, "table": "{table}", "revision": "2000-01-01", "rows": [
+  {{"name": "TEST-9", "grade": "400", "shape": "rolled",
+    "section": {{"h_mm": 200, "b_mm": 200, "tw_mm": 8, "tf_mm": 12}}, "bolt": "M22",
+    "flange": {{"n_f": 4, "m_f": 2, "g1_mm": 121, "g2_mm": null,
+               "outer": {{"t_mm": 14, "length_mm": 411}}, "inner": {{"t_mm": 14, "width_mm": 81}}}},
+    "web": {{"m_w": 1, "n_w": 3, "p_c_mm": null, "shifted": false,
+            "plate": {{"t_mm": 11, "width_mm": 111, "length_mm": 291}}}}}}
+]}}"#
+    )
+}
+
+fn response(status: u16, body: &str) -> Fetched {
+    Fetched::Response {
+        status,
+        body: body.into(),
+    }
+}
+
+/// 応答から表の状態: 200 で読める表は使える、転送・401・403 はログインが要る、404 と JSON でない応答は置いていない、
+/// 通信の失敗・JSON の形の誤り・`schema` 2・ほかの表・ほかの状態コードは読めない（梁と柱の両方）
+#[test]
+fn a_response_decides_the_table_state() {
+    for (table, key) in [
+        (StandardTable::Beam, "standard-beam"),
+        (StandardTable::FixedOuterBeam, "sh-beam"),
+        (StandardTable::Column, "standard-column"),
+    ] {
+        let read = read_response(table, response(200, &table_json(1, key))).expect("読める");
+        assert_eq!(read.table, table);
+        assert_eq!(read.rows.len(), 1);
+        let status = |fetched| read_response(table, fetched).expect_err("読めない");
+        assert_eq!(status(Fetched::Redirected), TableStatus::LoginRequired);
+        assert_eq!(status(response(401, "")), TableStatus::LoginRequired);
+        assert_eq!(
+            status(response(403, "<html></html>")),
+            TableStatus::LoginRequired
+        );
+        assert_eq!(status(response(404, "")), TableStatus::Missing);
+        assert_eq!(
+            status(response(200, "<!DOCTYPE html><html></html>")),
+            TableStatus::Missing
+        );
+        assert_eq!(status(Fetched::Failed), TableStatus::Unreadable);
+        assert_eq!(
+            status(response(200, &table_json(2, key))),
+            TableStatus::Unreadable
+        );
+        assert_eq!(
+            status(response(200, r#"{"schema": 1, "rows": 3}"#)),
+            TableStatus::Unreadable
+        );
+        let other = if table == StandardTable::Column {
+            "standard-beam"
+        } else {
+            "standard-column"
+        };
+        assert_eq!(
+            status(response(200, &table_json(1, other))),
+            TableStatus::Unreadable
+        );
+        assert_eq!(
+            status(response(500, &table_json(1, key))),
+            TableStatus::Unreadable
+        );
+    }
+}
+
+/// 部材の表の状態。部材の表がどれも読めたときだけ使えて、表を渡す（片方だけ読めても渡さない）。1 つでも読めなければ、
+/// ログインが要る・読めない・置いていないの順に先のもの。ほかは読んでいる（まだ取りに行っていない表も）。
+/// 柱は柱継手の表だけを見る
+#[test]
+fn the_state_of_a_member_gathers_the_states_of_its_tables() {
+    let beam = fake_table(StandardTable::Beam, vec![]);
+    let fixed = fake_table(StandardTable::FixedOuterBeam, vec![]);
+    let column = fake_table(StandardTable::Column, vec![]);
+    let nothing = TableState::default();
+    assert_eq!(nothing.status(Member::Beam), TableStatus::Loading);
+    assert_eq!(nothing.status(Member::Column), TableStatus::Loading);
+    assert!(nothing.tables(Member::Beam).is_empty());
+
+    let mut state = TableState::default();
+    state.start(StandardTable::Beam);
+    assert!(state.requested(StandardTable::Beam));
+    assert!(!state.requested(StandardTable::FixedOuterBeam));
+    state.finish(StandardTable::Beam, Ok(beam.clone()));
+    assert_eq!(state.status(Member::Beam), TableStatus::Loading);
+    assert!(state.tables(Member::Beam).is_empty());
+    state.finish(StandardTable::FixedOuterBeam, Ok(fixed.clone()));
+    assert_eq!(state.status(Member::Beam), TableStatus::Ready);
+    assert_eq!(state.tables(Member::Beam), [beam.clone(), fixed.clone()]);
+    assert_eq!(state.status(Member::Column), TableStatus::Loading);
+    assert!(state.tables(Member::Column).is_empty());
+    state.finish(StandardTable::Column, Ok(column.clone()));
+    assert_eq!(state.status(Member::Column), TableStatus::Ready);
+    assert!(state.tables(Member::Column).contains(&column));
+
+    for (first, second, expected) in [
+        (
+            TableStatus::Missing,
+            TableStatus::LoginRequired,
+            TableStatus::LoginRequired,
+        ),
+        (
+            TableStatus::Missing,
+            TableStatus::Unreadable,
+            TableStatus::Unreadable,
+        ),
+        (
+            TableStatus::Missing,
+            TableStatus::Loading,
+            TableStatus::Missing,
+        ),
+    ] {
+        let mut state = TableState::default();
+        state.finish(StandardTable::Beam, Err(first));
+        match second {
+            TableStatus::Loading => state.start(StandardTable::FixedOuterBeam),
+            status => state.finish(StandardTable::FixedOuterBeam, Err(status)),
+        }
+        assert_eq!(state.status(Member::Beam), expected, "{first:?} {second:?}");
+        assert!(state.tables(Member::Beam).is_empty());
+        assert_eq!(state.status(Member::Column), TableStatus::Loading);
+    }
+    let mut state = TableState::default();
+    state.finish(StandardTable::Beam, Ok(beam));
+    state.finish(StandardTable::FixedOuterBeam, Err(TableStatus::Missing));
+    assert_eq!(state.status(Member::Beam), TableStatus::Missing);
+    assert!(state.tables(Member::Beam).is_empty());
+}
+
+/// 5 つの状態の、自動入力の値と出どころと注記（初期の断面は架空の梁継手の表の TEST-1 の断面）。
+/// 使えるときだけ表の値と表の中の名、ほかは標準の決め方の値と出どころ「標準の決め方」。描いた欄も同じ値。
+/// 注記の「ログイン」は `/private/bolted-splice/` へのリンク
+#[test]
+fn each_of_the_five_states_fills_names_and_notes_as_the_issue_says() {
+    let table_row = &fake_beam_tables()[0].rows[0];
+    let (table_texts, _) = joint_text(&table_row.flange, &table_row.web);
+    let (rules_texts, _) = {
+        let (f, w) = initial_rules();
+        joint_text(&f, &w)
+    };
+    assert_ne!(table_texts, rules_texts);
+    let login = "標準の継手の表はログインすると使える";
+    let table_label = format!("標準の継手（{STANDARD_TABLE_NAME}）");
+    for (name, state) in five_states() {
+        let (o, inputs) = outcome_with(&state, |_, _| {});
+        let notes = condition_notes(&state, |_, _| {});
+        let (texts, label, joint, note) = match name {
+            "使える" => (&table_texts, table_label.as_str(), "TEST-1", None),
+            _ => (
+                &rules_texts,
+                "標準の決め方",
+                "H-400×200×8×13　S10T M20",
+                Some(match name {
+                    "読んでいる" => "標準の継手の表を読んでいる",
+                    "ログインが要る" => login,
+                    "置いていない" => "標準の継手の表は無い",
+                    _ => "標準の継手の表を読めなかった",
+                }),
+            ),
+        };
+        assert_eq!(&joint_fields(&inputs).0, texts, "{name}");
+        assert_eq!(o.origin_label().as_deref(), Some(label), "{name}");
+        assert_eq!(o.joint_name(), joint, "{name}");
+        assert_eq!(said(&o.record), Said::default(), "{name}");
+        let expected: Vec<String> = note
+            .into_iter()
+            .chain(AUTO_NOTES)
+            .map(String::from)
+            .collect();
+        assert_eq!(notes, expected, "{name}");
+        let flange_group = group_with("フランジ", &state, |_, _| {});
+        assert_eq!(
+            values_of(&flange_group, &FLANGE_LABELS),
+            texts[..8],
+            "{name}"
+        );
+        let result = text_of(&joint_notes_section(&state));
+        assert_in_order(&result, &["継手", joint, label]);
+    }
+    let conditions = group_with("条件", &failed(TableStatus::LoginRequired), |_, _| {});
+    let links = elements(&conditions, "a");
+    assert_eq!(links.len(), 1, "{conditions}");
+    assert_eq!(text_of(links[0]), "ログイン");
+    assert_eq!(
+        markup::count_tags(links[0], "a", &[("href", "/private/bolted-splice/")]),
+        1,
+        "{conditions}"
+    );
+}
+
+/// 結果の「継手」の 2 行と注記
+fn joint_notes_section(tables: &TableState) -> String {
+    let web = group_with("ウェブ", tables, |_, _| {});
+    let at = web.find("継手</h2>").expect("結果の「継手」が無い");
+    web[at..].to_string()
+}
+
+/// 表を読めたが行の無い断面は、標準の決め方で埋め、出どころは表の外（標準の決め方）。F8T も同じ
+#[test]
+fn a_section_the_read_tables_do_not_list_is_outside_the_table() {
+    let state = ready(fake_beam_tables());
+    let other = "H-600×200×11×17";
+    let (o, inputs) = outcome_with(&state, |i, t| edit(i, SpliceField::RolledSection, other, t));
+    let (f, w) = rules(
+        listed(HSectionList::Rolled, other),
+        SteelClass::C400,
+        bolt(BoltKind::S10T, BoltSize::M20),
+    );
+    assert_eq!(joint_fields(&inputs), joint_text(&f, &w));
+    assert_eq!(
+        o.origin_label(),
+        Some(format!("{STANDARD_TABLE_NAME} 外（標準の決め方）"))
+    );
+    let (o, _) = outcome_with(&state, |i, t| {
+        edit(
+            i,
+            SpliceField::BoltKind,
+            kind_symbol(BoltKind::F8T).to_string(),
+            t,
+        )
+    });
+    assert_eq!(
+        o.origin_label(),
+        Some(format!("{STANDARD_TABLE_NAME} 外（標準の決め方）"))
+    );
+    assert_eq!(o.joint_name(), "H-400×200×8×13　F8T M20");
+}
+
+/// 外法一定 H 形鋼の梁継手の表の継手は、継手名称が断面の名、出どころ「標準の継手（SH 梁継手表）」、印は継手の注記に
+/// 1 行ずつ（片方だけなら 1 行）。自動入力をオフにすると印は出ない
+#[test]
+fn a_fixed_outer_beam_table_joint_is_named_by_its_section_with_its_marks_as_notes() {
+    let state = ready(fake_beam_tables());
+    let choose_row = |i: &mut SpliceInputs, t: &TableState| {
+        edit(i, SpliceField::SectionKind, "S", t);
+        edit(i, SpliceField::FixedOuterSection, FIXED_OUTER_ROW, t);
+    };
+    let (o, inputs) = outcome_with(&state, choose_row);
+    let row = &fake_beam_tables()[1].rows[0];
+    assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
+    assert_eq!(o.joint_name(), FIXED_OUTER_ROW);
+    assert_eq!(
+        o.origin_label().as_deref(),
+        Some("標準の継手（SH 梁継手表）")
+    );
+    let marks = [
+        "ウェブの第 1 ボルトと内添板の間が 60 mm 未満。施工を確かめる",
+        "添板がフィレットに掛かる。面取りが要る",
+    ];
+    assert_eq!(o.joint_notes(), marks);
+    assert_eq!(joint_notes_shown(&state, choose_row), marks);
+    let mut tables = fake_beam_tables();
+    tables[1].rows[0].marks = Some(FixedOuterMarks {
+        web_bolt_near_plate: false,
+        plate_chamfer: true,
+    });
+    let (o, _) = outcome_with(&ready(tables), choose_row);
+    assert_eq!(o.joint_notes(), [marks[1]]);
+    let (o, _) = outcome_with(&state, |i, t| {
+        choose_row(i, t);
+        edit(i, SpliceField::Flange(FlangeField::OuterThickness), "25", t);
+    });
+    assert_eq!(o.joint_notes(), Vec::<String>::new());
+}
+
+/// 表を読み終えたとき、自動入力がオンなら表の値で埋め直し、オフなら欄を変えない。読めなかったときも、オンなら
+/// 標準の決め方で埋め直す
+#[test]
+fn reading_the_tables_refills_only_while_auto_is_on() {
+    let state = ready(fake_beam_tables());
+    let row = &fake_beam_tables()[0].rows[0];
+    let mut inputs = SpliceInputs::new();
+    let rules = joint_fields(&inputs);
+    tables_read(&mut inputs, &state);
+    assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
+
+    let mut inputs = SpliceInputs::new();
+    let off = SpliceField::Flange(FlangeField::OuterLength);
+    edit(&mut inputs, off, "500", &TableState::default());
+    let before = joint_fields(&inputs);
+    assert_ne!(before, rules);
+    tables_read(&mut inputs, &state);
+    assert_eq!(joint_fields(&inputs), before);
+    assert!(!inputs.checked(SpliceField::Auto));
+    let mut inputs = SpliceInputs::new();
+    inputs.set(off, "999");
+    tables_read(&mut inputs, &failed(TableStatus::Missing));
+    assert_eq!(joint_fields(&inputs), rules);
+}
+
+/// 自動入力がオフなら、表の状態の注記は出さない（表を使わない）
+#[test]
+fn the_table_note_is_not_shown_while_auto_is_off() {
+    for (name, state) in five_states() {
+        let notes = condition_notes(&state, |i, t| edit(i, SpliceField::Auto, "false", t));
+        assert_eq!(notes, AUTO_NOTES, "{name}");
+    }
+}
+
+/// 表の行が計算核の検査を通らない（ウェブ添板の長さが最小より短い）ときも、欄は表の値、出どころは表のまま、
+/// 不正な欄に理由を出し、継手名称は「—」。自動入力はオンのままで、ページは描ける
+#[test]
+fn a_table_row_the_check_refuses_fills_the_fields_and_tells_the_reason() {
+    let mut tables = fake_beam_tables();
+    let row = &mut tables[0].rows[0];
+    row.web.plate.length = Length::mm(row.web.plate.length.as_mm() - 30.0);
+    let row = row.clone();
+    let state = ready(tables);
+    let (o, inputs) = outcome_with(&state, |_, _| {});
+    assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
+    assert!(inputs.checked(SpliceField::Auto));
+    let length = SpliceField::Web(WebField::PlateLength);
+    let reasons = said(&o.record).reasons;
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert_eq!(reasons[0].0, length);
+    assert_eq!(
+        o.origin_label(),
+        Some(format!("標準の継手（{STANDARD_TABLE_NAME}）"))
+    );
+    assert_eq!(o.joint_name(), "—");
+    let web = group_with("ウェブ", &state, |_, _| {});
+    assert_eq!(flagged_heads(&web), 1, "{web}");
+    assert!(
+        paragraphs(&web)[0].starts_with("添板 L（mm）: "),
+        "{:?}",
+        paragraphs(&web)
+    );
+}
+
+/// 表の行は c = 10 mm の継手。c = 15 mm と 5 mm では、外添板とウェブ添板の長さを c − 10 mm だけ変えて埋め、
+/// 不正な欄の理由は出ない。出どころと継手名称は表のまま、継手の注記に c に合わせたことを出す（c = 10 mm なら出さない）。
+/// 端数のある c（10.1 mm、9.9 mm）でも、注記の量に 2 進の誤差が出ない
+#[test]
+fn a_table_joint_at_another_clearance_moves_its_plate_lengths() {
+    let state = ready(fake_beam_tables());
+    let row = &fake_beam_tables()[0].rows[0];
+    for (c, note) in [
+        (
+            "15",
+            "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 5 mm 長くした",
+        ),
+        (
+            "5",
+            "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 5 mm 短くした",
+        ),
+        (
+            "12.5",
+            "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 2.5 mm 長くした",
+        ),
+        (
+            "10.1",
+            "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 0.1 mm 長くした",
+        ),
+        (
+            "9.9",
+            "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 0.1 mm 短くした",
+        ),
+    ] {
+        let set_c = |i: &mut SpliceInputs, t: &TableState| edit(i, SpliceField::Clearance, c, t);
+        let (o, inputs) = outcome_with(&state, set_c);
+        let (flange, web) = row.at_clearance(Length::mm(c.parse().unwrap()));
+        assert_eq!(joint_fields(&inputs), joint_text(&flange, &web), "c = {c}");
+        assert_eq!(said(&o.record).reasons, [], "c = {c}");
+        assert!(o.solution.is_some(), "c = {c}");
+        assert_eq!(o.joint_name(), "TEST-1", "c = {c}");
+        assert_eq!(
+            o.origin_label(),
+            Some(format!("標準の継手（{STANDARD_TABLE_NAME}）")),
+            "c = {c}"
+        );
+        assert_eq!(o.joint_notes(), [note], "c = {c}");
+        assert_eq!(joint_notes_shown(&state, set_c), [note], "c = {c}");
+    }
+    let (o, _) = outcome_with(&state, |_, _| {});
+    assert_eq!(o.joint_notes(), Vec::<String>::new());
+}
+
+/// SSG の HTML（表の状態を渡さない）は読んでいる状態で描く
+#[test]
+fn the_static_html_is_drawn_while_the_tables_are_being_read() {
+    let html = render_path("/tools/bolted-splice");
+    let conditions = input_groups(element(&html, "main"))[0];
+    let notes: Vec<String> = elements(conditions, "li")
+        .into_iter()
+        .map(text_of)
+        .collect();
+    assert_eq!(notes[0], "標準の継手の表を読んでいる");
+    assert_in_order(
+        &text_of(element(&html, "main")),
+        &["継手", "H-400×200×8×13　S10T M20", "標準の決め方"],
+    );
 }

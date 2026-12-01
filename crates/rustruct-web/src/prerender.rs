@@ -15,19 +15,59 @@ use dioxus::document::{Document, Eval, NoOpDocument};
 use dioxus::history::MemoryHistory;
 use dioxus::prelude::*;
 
+use rustruct_types::bolted_splice::SpliceList;
+
 use crate::App;
+use crate::TableState;
+use crate::inputs::{Field, Inputs};
 
 /// `path`（`/tools` など）を開いたときのページ全体の HTML。
 pub fn render_path(path: &str) -> String {
     render_path_with(path, ())
 }
 
-/// `path` を、根の context に `context` を置いて開いたときの HTML。計算のページは値の置き場
-/// （`SlabInputs` など）がそこにあれば、初期値の代わりにそれで始める（打った後の状態をテストで描く）
-pub fn render_path_with<T: Clone + 'static>(path: &str, context: T) -> String {
+/// 描く前に根の context に置くもの。値の置き場（`SlabInputs` など）、高力ボルト継手の標準の継手の表の状態と
+/// 継手リスト、その組（`(inputs, tables)`）。`()` は何も置かない
+pub trait RootContexts {
+    fn provide(self, dom: &VirtualDom);
+}
+
+impl RootContexts for () {
+    fn provide(self, _: &VirtualDom) {}
+}
+
+impl<F: Field> RootContexts for Inputs<F> {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
+impl RootContexts for TableState {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
+impl RootContexts for SpliceList {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
+impl<A: RootContexts, B: RootContexts> RootContexts for (A, B) {
+    fn provide(self, dom: &VirtualDom) {
+        self.0.provide(dom);
+        self.1.provide(dom);
+    }
+}
+
+/// `path` を、根の context に `contexts` を置いて開いたときの HTML。計算のページは値の置き場
+/// （`SlabInputs` など）がそこにあれば、初期値の代わりにそれで始める（打った後の状態をテストで描く）。
+/// 高力ボルト継手は標準の継手の表の状態（`TableState`）がそこにあれば、それで描く
+pub fn render_path_with(path: &str, contexts: impl RootContexts) -> String {
     let head = Rc::new(HeadCollector::default());
     let mut dom = VirtualDom::new(App);
-    dom.provide_root_context(context);
+    contexts.provide(&dom);
     dom.provide_root_context(Rc::new(MemoryHistory::with_initial_path(path)) as Rc<dyn History>);
     dom.provide_root_context(head.clone() as Rc<dyn Document>);
     dom.rebuild_in_place();

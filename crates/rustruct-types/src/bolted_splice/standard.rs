@@ -13,6 +13,7 @@ use super::{BoltSpec, FlangeSplice, Origin, SectionRef, StandardTable, WebSplice
 use crate::h_section::{HSectionList, Member};
 use crate::high_strength_bolt::{BoltKind, BoltSize};
 use crate::quantity::Length;
+use crate::rounding::{CLEAN_FIGURES, Mode, Rounding};
 use crate::steel::SteelClass;
 
 /// 読める表の形
@@ -21,6 +22,18 @@ const SCHEMA: u32 = 1;
 const TABLE_BOLT_KIND: BoltKind = BoltKind::S10T;
 /// 表を引く呼び径
 const TABLE_BOLT_SIZES: &[BoltSize] = &[BoltSize::M16, BoltSize::M20, BoltSize::M22];
+
+/// 表の継手のクリアランス c。表の外添板とウェブの添板の長さは、この c のときの長さ
+pub const TABLE_CLEARANCE: Length = Length::mm(10.0);
+
+/// 2 進の誤差を落とす丸め（有効数字 [`CLEAN_FIGURES`] 桁）
+const CLEAN: Rounding = Rounding::significant(CLEAN_FIGURES, Mode::HalfEven);
+
+/// クリアランス `clearance` と表の c（[`TABLE_CLEARANCE`]）の差 c − 10 mm。表の行の添板の長さはこの差だけ変わる
+/// （[`StandardSpliceRow::at_clearance`]）。2 進の誤差は落とす（c = 10.1 mm なら 0.1 mm）
+pub fn clearance_shift(clearance: Length) -> Length {
+    Length::mm(CLEAN.apply(clearance.as_mm() - TABLE_CLEARANCE.as_mm()))
+}
 
 /// 標準の継手の表 1 つ。JSON の `{"schema", "table", "revision", "rows"}` を読む。
 /// `schema` が 1 でない表は理由を添えて読まない。`schema` は `rows` より前に置く（`rows` を読む前に形の版を確かめるため）。
@@ -83,6 +96,27 @@ pub struct SpliceKey {
 }
 
 impl StandardSpliceRow {
+    /// `table` の行の出どころ。継手名称は行の `name`
+    pub fn origin(&self, table: StandardTable) -> Origin {
+        Origin::Standard {
+            table,
+            name: self.name.clone(),
+        }
+    }
+
+    /// クリアランス `clearance` で使う継手の諸元。表の行は c が [`TABLE_CLEARANCE`] のときの継手なので、
+    /// 外添板（内添板は外添板と同じ長さ）とウェブの添板の長さに c − 10 mm（[`clearance_shift`]）を足す。
+    /// 足した長さの 2 進の誤差は落とす。ほか（ボルトの配列、板厚、幅）は表のまま
+    pub fn at_clearance(&self, clearance: Length) -> (FlangeSplice, WebSplice) {
+        let shift = clearance_shift(clearance).as_mm();
+        let longer = |length: Length| Length::mm(CLEAN.apply(length.as_mm() + shift));
+        let mut flange = self.flange;
+        let mut web = self.web;
+        flange.outer.length = longer(flange.outer.length);
+        web.plate.length = longer(web.plate.length);
+        (flange, web)
+    }
+
     pub fn key(&self) -> SpliceKey {
         let d = self.section;
         SpliceKey {
@@ -124,10 +158,8 @@ fn listed_kind(section: SectionRef) -> Option<HSectionList> {
 }
 
 /// 自動入力が標準の継手の表から埋める継手の諸元と出どころ。表から埋めないときは `None` で、
-/// 呼び手は標準の決め方で埋め、出どころを [`rules_origin`] で決める。
-/// 表から埋めないのは、ボルトが S10T でないか呼び径が M16・M20・M22 の外のとき、断面が溶接組立 H 形鋼のとき、
-/// 引く表（梁は梁継手の表、外法一定 H 形鋼の梁は続けて外法一定 H 形鋼の梁継手の表、柱は柱継手の表）に
-/// 行が無いか、表が `tables` に無いとき。両方の梁の表に行があれば梁継手の表の行を採る
+/// 呼び手は標準の決め方で埋め、出どころを [`rules_origin`] で決める。行の諸元は c = 10 mm のときの継手で、
+/// ほかの c で使うときは [`standard_row`] と [`StandardSpliceRow::at_clearance`] で引く
 pub fn standard_splice(
     member: Member,
     section: SectionRef,
@@ -135,6 +167,21 @@ pub fn standard_splice(
     bolt: BoltSpec,
     tables: &[StandardSpliceTable],
 ) -> Option<(Origin, FlangeSplice, WebSplice)> {
+    standard_row(member, section, grade, bolt, tables)
+        .map(|(table, row)| (row.origin(table), row.flange, row.web))
+}
+
+/// 自動入力が引く標準の継手の表の行と、その表。表から引かないときは `None`。
+/// 表から引かないのは、ボルトが S10T でないか呼び径が M16・M20・M22 の外のとき、断面が溶接組立 H 形鋼のとき、
+/// 引く表（梁は梁継手の表、外法一定 H 形鋼の梁は続けて外法一定 H 形鋼の梁継手の表、柱は柱継手の表）に
+/// 行が無いか、表が `tables` に無いとき。両方の梁の表に行があれば梁継手の表の行を採る
+pub fn standard_row(
+    member: Member,
+    section: SectionRef,
+    grade: SteelClass,
+    bolt: BoltSpec,
+    tables: &[StandardSpliceTable],
+) -> Option<(StandardTable, &StandardSpliceRow)> {
     if bolt.kind != TABLE_BOLT_KIND || !TABLE_BOLT_SIZES.contains(&bolt.size) {
         return None;
     }
@@ -155,11 +202,7 @@ pub fn standard_splice(
         .iter()
         .find_map(|&kind| {
             let row = tables.iter().find(|t| t.table == kind)?.find(&key)?;
-            let origin = Origin::Standard {
-                table: kind,
-                name: row.name.clone(),
-            };
-            Some((origin, row.flange, row.web))
+            Some((kind, row))
         })
 }
 
