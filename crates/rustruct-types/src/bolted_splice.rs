@@ -234,6 +234,66 @@ impl SpliceList {
         id
     }
 
+    /// id の継手を並びから除き、除いた位置（0 から）と継手を返す。無い id なら何もせず `None`
+    pub fn remove(&mut self, id: u32) -> Option<(usize, Splice)> {
+        let position = self.position(id)?;
+        Some((position, self.splices.remove(position)))
+    }
+
+    /// 除いた継手を並びの `position` に戻し、戻した継手の id を返す。`position` が並びの長さを超えれば末尾に。
+    /// id が今の継手と重なれば、[`Self::add`] と同じく今の最大 + 1 に振り直す（重ならなければ変えない）
+    pub fn restore(&mut self, position: usize, mut splice: Splice) -> u32 {
+        if self.position(splice.id).is_some() {
+            splice.id = self.next_id();
+        }
+        let id = splice.id;
+        self.splices
+            .insert(position.min(self.splices.len()), splice);
+        id
+    }
+
+    /// id の継手を 1 つ前の継手と入れ替える。先頭か無い id なら動かさず `false`
+    pub fn move_up(&mut self, id: u32) -> bool {
+        match self.position(id) {
+            Some(position) if position > 0 => {
+                self.splices.swap(position - 1, position);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// id の継手を 1 つ後ろの継手と入れ替える。末尾か無い id なら動かさず `false`
+    pub fn move_down(&mut self, id: u32) -> bool {
+        match self.position(id) {
+            Some(position) if position + 1 < self.splices.len() => {
+                self.splices.swap(position, position + 1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// id の継手の備考を替える。無い id なら `false`
+    pub fn set_remark(&mut self, id: u32, remark: String) -> bool {
+        self.splice_mut(id).map(|s| s.remark = remark).is_some()
+    }
+
+    /// id の継手の詳細の計算書の印を替える。無い id なら `false`
+    pub fn set_detailed(&mut self, id: u32, detailed: bool) -> bool {
+        self.splice_mut(id).map(|s| s.detailed = detailed).is_some()
+    }
+
+    /// id の継手の並びの位置
+    fn position(&self, id: u32) -> Option<usize> {
+        self.splices.iter().position(|s| s.id == id)
+    }
+
+    /// id の継手。id を書き換えさせないので外には出さない
+    fn splice_mut(&mut self, id: u32) -> Option<&mut Splice> {
+        self.splices.iter_mut().find(|s| s.id == id)
+    }
+
     /// 次に振る id。今の最大 + 1（空なら 1）。最大が u32 の上限なら、空いている最小の id
     fn next_id(&self) -> u32 {
         let max = self.splices.iter().map(|s| s.id).max().unwrap_or(0);

@@ -3,7 +3,7 @@
 
 use dioxus::prelude::*;
 
-use crate::bolted_splice::BoltedSplicePage;
+use crate::bolted_splice::{BoltedSpliceListPage, BoltedSplicePage};
 use crate::data::{ConcretePage, DataIndex, HSectionsPage, RebarPage};
 use crate::kirchhoff_plate::KirchhoffPlatePage;
 use crate::page::{Home, NotFound, RootPage, SectionPage};
@@ -46,6 +46,8 @@ mod routes {
             ToolsBoltedSplice {},
             #[route("/tools/bolted-splice/manual", ProsePage)]
             ToolsBoltedSpliceManual {},
+            #[route("/tools/bolted-splice/list", BoltedSpliceListPage)]
+            ToolsBoltedSpliceList {},
             #[route("/tools/kirchhoff-plate", KirchhoffPlatePage)]
             ToolsKirchhoffPlate {},
             #[route("/tools/kirchhoff-plate/manual", ProsePage)]
@@ -111,6 +113,7 @@ impl Route {
                 "高力ボルト継手の説明書",
                 "高力ボルト継手の決め方と式、結果に出る量。",
             ),
+            Route::ToolsBoltedSpliceList {} => ("継手リスト", "1 つの建物で使う継手の一覧。"),
             Route::ToolsKirchhoffPlate {} => (
                 "Kirchhoff 板の曲げ",
                 "長方形の板の、たわみ・曲げモーメント・反力。",
@@ -159,9 +162,11 @@ impl Route {
             Route::ToolsKirchhoffPlate {} => Listing::Tools(Domain::Mechanics),
             Route::ToolsSlabThickness {} => Listing::Tools(Domain::Rc),
             Route::DataConcrete {} | Route::DataRebar {} | Route::DataHSections {} => Listing::Data,
-            // 説明書は一覧に載せず、Tool のページの見出しの下とメニューの木から行く
+            // 説明書は一覧に載せず、Tool のページの見出しの下とメニューの木から行く。継手リストは継手の画面の
+            // 「継手」の組のリンクとメニューの木から行く
             Route::Home {}
             | Route::ToolsBoltedSpliceManual {}
+            | Route::ToolsBoltedSpliceList {}
             | Route::ToolsKirchhoffPlateManual {}
             | Route::ToolsSlabThicknessManual {}
             | Route::Root {}
@@ -273,7 +278,10 @@ mod tests {
                 Route::ToolsSlabThicknessManual {},
             ),
         ] {
-            assert_eq!(tool.children(), std::slice::from_ref(&manual));
+            assert!(
+                tool.children().contains(&manual),
+                "{tool} の枝に {manual} が無い"
+            );
             assert_eq!(tool.manual(), Some(manual.clone()));
             assert!(!Route::Tools {}.children().contains(&manual));
             for domain in [Domain::Rc, Domain::Steel, Domain::Mechanics] {
@@ -284,5 +292,20 @@ mod tests {
             }
             assert_eq!(manual.manual(), None);
         }
+    }
+
+    /// 継手リストは高力ボルト継手の一段下で、メニューの木では説明書と並んでその枝に出て、どの一覧にも載らず、
+    /// 説明書のバッジも持たない
+    #[test]
+    fn the_splice_list_is_a_child_of_the_bolted_splice_tool_listed_nowhere() {
+        let tool = Route::ToolsBoltedSplice {};
+        let list = Route::ToolsBoltedSpliceList {};
+        assert_eq!(
+            tool.children(),
+            [Route::ToolsBoltedSpliceManual {}, list.clone()]
+        );
+        assert_eq!(list.to_string(), "/tools/bolted-splice/list");
+        assert!(list.listing() == Listing::Nowhere);
+        assert_eq!(list.manual(), None);
     }
 }
