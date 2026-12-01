@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # dx serve の画面を幅ごとにライト・ダークで撮る。エージェントが見た目を自分で確かめるための道具。
 #   sh scripts/screenshot.sh [--print] [URL] [出力ディレクトリ] [幅…]
-#   既定: http://localhost:8080  回ごとに作る一時ディレクトリ（$TMPDIR、無ければ /tmp の下）  375 820 1280（スマホ・iPad・PC。ADR site-0007）
+#   既定: http://localhost:8080  回ごとに作るディレクトリ（このリポジトリの target/tmp の下。共有の /tmp は埋めない）  375 820 1280（スマホ・iPad・PC。ADR site-0007）
 #   --print: 印刷の見え方で撮る（CSS の media を print にする。ADR site-0021）。幅の既定は A4 縦の本文の幅 703
 #   （186mm）。ライトで開いた状態と、ダークで開いた状態（OS の設定と、ページで選んだ data-theme="dark"）から撮り、
 #   同じ 2 つを A4 縦の PDF にも書き出して、頁の割れ方を見られるようにする
@@ -19,13 +19,18 @@ set -eu
 print=false
 if [ "${1:-}" = --print ]; then print=true; shift; fi
 url=${1:-http://localhost:8080}
-dir=${2:-$(mktemp -d "${TMPDIR:-/tmp}/screenshot.XXXXXX")}
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -n "${2:-}" ]; then
+  dir=$2
+else
+  mkdir -p "$here/../target/tmp"
+  dir=$(mktemp -d "$here/../target/tmp/screenshot.XXXXXX")
+fi
 if [ "$#" -gt 2 ]; then shift 2; elif $print; then set -- 703; else set -- 375 820 1280; fi
 height=${SCREENSHOT_HEIGHT:-800}
 wait=${SCREENSHOT_WAIT:-500}
 mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)
-here=$(cd "$(dirname "$0")" && pwd)
 
 # dev server が無いと何も撮れないので、先に確かめる（このスクリプトはサンドボックスの外で動く）
 curl -sf -m 5 -o /dev/null "$url" || { echo "$url に届かない。dx serve が動いているか見る" >&2; exit 1; }

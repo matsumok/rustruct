@@ -2,7 +2,8 @@
 # SSG の出力を headless Chrome で開き、hydration が成功したかを DOM とコンソールから見る。
 #   sh scripts/hydrate-check.sh [URL か出力ディレクトリ] [住所...]
 #   既定: target/dx/rustruct-web/release/web/public を 127.0.0.1 の空いているポートで配る。住所は / /tools/ /404/
-# DOM と log は回ごとに別の一時ディレクトリに置く（同時に回しても混ざらない）。ブラウザのプロファイルは終わりに消す
+# DOM と log は回ごとに別のディレクトリ（このリポジトリの target/tmp の下。共有の /tmp は埋めない）に置く。
+# 同時に回しても混ざらない。ブラウザのプロファイルは終わりに消す
 #   例: sh scripts/hydrate-check.sh https://rustruct.matsumok.com / /studies/
 # 見るもの（住所ごと）:
 #   - 起動後の DOM に data-dioxus-id（hydration がリスナーを付けた印）があり、data-node-hydration（プリレンダー時の
@@ -16,7 +17,8 @@ cd "$(dirname "$0")/.."
 target=${1:-target/dx/rustruct-web/release/web/public}
 [ "$#" -gt 0 ] && shift
 [ "$#" -gt 0 ] || set -- / /tools/ /404/
-dir=$(mktemp -d "${TMPDIR:-/tmp}/hydrate-check.XXXXXX")
+mkdir -p target/tmp
+dir=$(mktemp -d "$PWD/target/tmp/hydrate-check.XXXXXX")
 fail=0
 
 browser=
