@@ -1,6 +1,7 @@
 //! Tool「高力ボルト継手」（`/tools/bolted-splice`）。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、
 //! Model は ADR bolted-splice-0001、自動入力は ADR bolted-splice-0003。今は梁継手の入力の組（条件・断面・
-//! フランジ・ウェブ・存在応力）と結果の「継手」（継手名称と出どころ）だけで、性能の表・姿図・柱は後の Issue で足す。
+//! フランジ・ウェブ・存在応力）と、結果の「継手」（継手名称と出どころ）、継手の性能の表、右の列のボルトの表、
+//! 存在応力の検定（[`tables`]）。姿図・柱は後の Issue で足す。
 //!
 //! 断面は入力の組のいちばん上の切り替えで種類（JIS・SH・BH）を選ぶ。JIS（圧延 H 形鋼）と SH（外法一定 H 形鋼）は
 //! 一覧から選ぶ欄で、寸法・系列・印は選んだ断面から読むだけの欄に出す。BH（溶接組立 H 形鋼）は寸法を入れる。
@@ -26,6 +27,8 @@ use rustruct_types::h_section::{
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
+
+mod tables;
 
 use crate::Route;
 use crate::inputs::{
@@ -561,6 +564,15 @@ impl SectionKind {
 
 /// 入力の Sheet の中身
 pub type SpliceInputs = Inputs<SpliceField>;
+
+/// 選んでいる母材の級
+fn grade(inputs: &SpliceInputs) -> SteelClass {
+    from_symbol(
+        &GRADES.map(|(grade, _)| grade),
+        grade_symbol,
+        inputs.choice(SpliceField::Grade),
+    )
+}
 
 /// 選んでいる断面の種類
 pub fn section_kind(inputs: &SpliceInputs) -> SectionKind {
@@ -1258,8 +1270,9 @@ fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>
 }
 
 /// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（条件、断面、見出し
-/// 「フランジ」と組、見出し「ウェブ」と組と結果の「継手」、存在応力）、右の列は後の Issue が埋める。
-/// 欄を変えるのはどれもページの関数 [`edit`]
+/// 「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の検定比、検定の
+/// 表。右の列に表「ボルト」「ボルト配置の寸法（mm）」（姿図は後の Issue がこの上に置く）。スマホでは右の列が
+/// 検定の後に来る。欄を変えるのはどれもページの関数 [`edit`]
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
     let mut inputs = use_inputs::<SpliceField>();
@@ -1273,6 +1286,9 @@ pub(crate) fn BoltedSplicePage() -> Element {
     let name = outcome.read().joint_name();
     let origin = outcome.read().origin_label();
     let out_of_range = outcome.read().out_of_range.map(|reason| reason.to_string());
+    let result = outcome.read().clone();
+    let grade = grade(&inputs.read());
+    let entered = tables::forces_entered(&inputs.read());
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
@@ -1330,6 +1346,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             JointBlock { name, origin, out_of_range }
                         }
                     }
+                    tables::PerformanceTables { outcome: result.clone(), grade }
                     InputGroup {
                         inputs,
                         layout: Layout::RowHeads(force_rows()),
@@ -1339,9 +1356,13 @@ pub(crate) fn BoltedSplicePage() -> Element {
                         ],
                         record,
                         onedit,
+                        tables::DemandSummary { outcome: result.clone(), entered }
                     }
+                    tables::DemandTables { outcome: result.clone(), entered }
                 }
-                Column {}
+                Column {
+                    tables::BoltTables { outcome: result }
+                }
             }
         }
     }
