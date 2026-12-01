@@ -3459,3 +3459,79 @@ fn a_column_splice_fills_from_a_column_table_and_opens_on_column() {
         ],
     );
 }
+
+// 説明書（Issue #186）
+
+const MANUAL_PATH: &str = "/tools/bolted-splice/manual";
+
+/// 説明書の本文（`article`）から MathML の注釈（TeX の書き方を残す `annotation`）を外した HTML
+fn manual_article() -> String {
+    let html = render_path(MANUAL_PATH);
+    let article = element(element(&html, "main"), "article");
+    elements(article, "annotation")
+        .into_iter()
+        .fold(article.to_string(), |article, a| article.replace(a, ""))
+}
+
+/// 説明書は Issue の 10 の節の順で、式は MathML に組まれ、組んでいない TeX と表の通称が残らない
+#[test]
+fn the_manual_has_its_ten_sections_and_typeset_formulas() {
+    let article = manual_article();
+    let sections: Vec<String> = elements(&article, "h2").into_iter().map(text_of).collect();
+    assert_eq!(
+        sections,
+        [
+            "1 この Tool で決めるもの",
+            "2 入力",
+            "3 自動入力と出どころ",
+            "4 材料の値",
+            "5 有効断面と継手の許容耐力",
+            "6 保有耐力接合",
+            "7 柱",
+            "8 標準の決め方",
+            "9 丸め",
+            "10 継手リストと計算書",
+        ]
+    );
+    let display = markup::count_tags(&article, "math", &[("display", "block")]);
+    assert!(display > 0, "別行の式が無い");
+    assert!(
+        markup::count_tags(&article, "math", &[]) > display,
+        "文中の式が無い"
+    );
+    let shown = text_of(&article);
+    for raw in ["$", "\\mathrm", "\\frac", STANDARD_TABLE_NAME] {
+        assert!(!shown.contains(raw), "本文に {raw} が残っている: {shown}");
+    }
+}
+
+/// 説明書は、継手の画面の欄の名と、結果の表の名を画面と同じ字で書く
+#[test]
+fn the_manual_names_the_fields_and_tables_as_the_screen_does() {
+    let shown = text_of(&manual_article());
+    let fields = FLANGE_LABELS.iter().chain(&WEB_LABELS).chain(&[
+        "母材の級",
+        "呼び径",
+        "c（mm）",
+        "自動入力",
+        "半ピッチずらし",
+        "長期 M（kN·m）",
+        "短期 Q（kN）",
+        "長期 N（kN）",
+    ]);
+    for field in fields {
+        assert!(shown.contains(field), "欄 {field} が無い");
+    }
+    let tables = RESULT_CAPTIONS.iter().chain(&COLUMN_CAPTIONS).chain(&[
+        "継手の姿図（mm）",
+        "最大の検定比",
+        "継手の諸元",
+        "継手の性能",
+    ]);
+    for table in tables {
+        assert!(
+            shown.contains(&format!("「{table}」")),
+            "表「{table}」が無い"
+        );
+    }
+}
