@@ -74,8 +74,8 @@ mod page;
 
 pub use bolted_splice::{
     BoltedSpliceOutcome, Dimension, FlangeField, STANDARD_TABLE_NAME, SectionKind, SpliceField,
-    SpliceInputs, TableState, WebField, edit, grade_symbol, kind_symbol, origin_label,
-    section_kind, size_symbol,
+    SpliceInputs, SpliceSolution, TableState, WebField, edit, grade_symbol, kind_symbol, member,
+    member_symbol, origin_label, section_kind, size_symbol,
 };
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};

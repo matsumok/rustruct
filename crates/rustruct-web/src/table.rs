@@ -111,6 +111,8 @@ pub(crate) enum Cell {
     Formula(Formula),
     /// 判定。可（`true`）は「OK」を `ink` で、否は「NG」を `ng` で、判定できない（`None`）ときは「—」。名前の列に置く
     Verdict(Option<bool>),
+    /// 否の判定を「NG」でなく理由の文言で（柱継手の「軸力で超過」）。`ng` で、名前の列に置く。`\n` は名前と同じく改行
+    Fails(&'static str),
 }
 
 /// 1単位に収まる列の数。鉄筋の呼び名の表（名前と値 4 つ）が収まり、これを超える表は横にスクロールする
@@ -544,11 +546,11 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
                 }
             }
         },
-        (Kind::Name, Cell::Verdict(verdict)) => rsx! {
+        (Kind::Name, Cell::Verdict(_) | Cell::Fails(_)) => rsx! {
             td {
                 class: "py-2 pl-3 first:pl-0 first:pr-3 text-body error:text-ng",
-                "data-state": (*verdict == Some(false)).then_some("error"),
-                {cell.text()}
+                "data-state": cell.fails().then_some("error"),
+                {lines(cell.text())}
             }
         },
         (Kind::Name, cell) => rsx! {
@@ -649,8 +651,14 @@ impl Cell {
             Self::Value(None) | Self::Verdict(None) => NO_VALUE,
             Self::Verdict(Some(true)) => VERDICT_OK,
             Self::Verdict(Some(false)) => VERDICT_NG,
+            Self::Fails(reason) => reason,
             Self::Formula(_) => "",
         }
+    }
+
+    /// 否の判定か（`ng` の印を付ける）
+    fn fails(&self) -> bool {
+        matches!(self, Self::Verdict(Some(false)) | Self::Fails(_))
     }
 }
 
@@ -775,6 +783,26 @@ mod tests {
             .map(text_of)
             .collect::<Vec<_>>();
         assert_eq!(flagged, ["NG"], "{html}");
+    }
+
+    /// 文言の否の判定は、その文言を `ng` の印つきで
+    #[test]
+    fn a_failing_verdict_with_words_is_marked_as_an_error() {
+        let html = render(
+            vec![TableColumn::name(""), TableColumn::name("判定")],
+            vec![
+                vec!["長期".into(), Cell::Verdict(Some(true))],
+                vec!["短期".into(), Cell::Fails("軸力で超過")],
+            ],
+            true,
+        );
+        assert_eq!(text_of(&html), "判定長期OK短期軸力で超過");
+        let flagged = crate::markup::elements(&html, "td")
+            .into_iter()
+            .filter(|cell| crate::markup::count_tags(cell, "td", &[("data-state", "error")]) == 1)
+            .map(text_of)
+            .collect::<Vec<_>>();
+        assert_eq!(flagged, ["軸力で超過"], "{html}");
     }
 
     #[test]
