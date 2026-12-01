@@ -677,9 +677,6 @@
   .text-paper {
     color: var(--color-paper);
   }
-  .underline {
-    text-decoration-line: underline;
-  }
   .outline-hidden {
     --tw-outline-style: none;
     outline-style: none;

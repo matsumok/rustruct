@@ -17,7 +17,9 @@ use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
-use rustruct_web::{ListChange, SpliceListState, render_path, render_path_with};
+use rustruct_web::{
+    ListChange, STANDARD_TABLE_NAME, SpliceListState, render_path, render_path_with,
+};
 
 const PATH: &str = "/tools/bolted-splice/list";
 
@@ -427,7 +429,7 @@ fn an_exceeding_ratio_is_ng_and_origins_are_short() {
     let rows = table_rows(&html, "継手の性能");
     assert_eq!(rows[0][13], "NG");
     assert_eq!(rows[0][14], "SH");
-    assert_eq!(rows[1][14], "SCSS");
+    assert_eq!(rows[1][14], STANDARD_TABLE_NAME);
 }
 
 /// 計算核が不正とする継手は、行の Sheet に理由を出し、性能は「—」

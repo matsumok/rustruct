@@ -1,5 +1,5 @@
 //! 継手リスト（`/tools/bolted-splice/list`、Issue #180）。1 つの建物で使う継手を、継手の画面の「リストに足す」で
-//! 並べたもの。言葉は `docs/tools/bolted-splice/GLOSSARY.md`「継手リストと計算書」、行の Sheet は ADR site-0024。
+//! 並べたもの。言葉は `docs/tools/bolted-splice/GLOSSARY.md`「継手リストと計算書」、行の Sheet は ADR site-0025。
 //!
 //! リストの状態（[`SpliceListState`]）はアプリの 1 か所（context）に持ち、継手の画面とこのページが共有する。
 //! 変えるのはどれも 1 つの入口 [`SpliceListState::change`] を通す。今はページを開いている間だけ覚え、
@@ -146,8 +146,8 @@ fn member_name(member: Member) -> &'static str {
     }
 }
 
-/// 継手の性能の表の出どころの短い言い方。標準の継手の表（梁・柱）は「SCSS」、外法一定 H 形鋼の梁継手の表は
-/// 「SH」、標準の決め方は「標準」、手で入れた継手は「入力」
+/// 継手の性能の表の出どころの短い言い方。標準の継手の表（梁・柱）は [`super::STANDARD_TABLE_NAME`]、外法一定
+/// H 形鋼の梁継手の表は「SH」、標準の決め方は「標準」、手で入れた継手は「入力」
 fn origin_short(origin: &Origin) -> &'static str {
     match origin {
         Origin::Standard {
@@ -420,7 +420,7 @@ fn Empty() -> Element {
             "継手はまだ無い。"
             Link {
                 to: Route::ToolsBoltedSplice {},
-                class: "text-ink underline",
+                class: "text-ink",
                 "継手の画面"
             }
             "の「リストに足す」で足す"
@@ -557,7 +557,7 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                         Notes {
                             li { "性能は開くたびに計算する。計算できない継手は「—」" }
                             li { "検定比は長期と短期の存在応力の検定比の最大。存在応力を入れていない継手は「—」" }
-                            li { "出どころの SCSS と SH は標準の継手の表、標準は標準の決め方、入力は入れた継手" }
+                            li { "出どころの {super::STANDARD_TABLE_NAME} と SH は標準の継手の表、標準は標準の決め方、入力は入れた継手" }
                         }
                     }
                 }

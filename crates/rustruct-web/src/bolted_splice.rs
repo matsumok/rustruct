@@ -1315,7 +1315,7 @@ fn AddToList(
             }
             Link {
                 to: Route::ToolsBoltedSpliceList {},
-                class: "text-body text-ink underline",
+                class: "text-body text-ink",
                 match count {
                     Some(count) => rsx! { "継手リスト（{count}）" },
                     None => rsx! { "継手リスト" },

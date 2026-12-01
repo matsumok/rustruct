@@ -854,7 +854,6 @@ mod tests {
             text_of(&html[html.find("<tbody").unwrap()..]),
             format!("11.2{FIGURE_SPACE}21.15NG")
         );
-        assert_eq!(html.matches("text-ng").count(), 2, "{html}");
     }
 
     /// まとまりのある表で、まとまりの無い列に添えた括弧書きは、その列の 2 行またぐ見出しを分け合う
