@@ -1,17 +1,21 @@
 //! Tool「高力ボルト継手」（`/tools/bolted-splice`）。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、
 //! Model は ADR bolted-splice-0001、自動入力は ADR bolted-splice-0003。今は梁継手の入力の組（条件・断面・
 //! フランジ・ウェブ・存在応力）と、結果の「継手」（継手名称と出どころ）、継手の性能の表、右の列のボルトの表、
-//! 存在応力の検定（[`tables`]）。姿図・柱は後の Issue で足す。
+//! 存在応力の検定（[`tables`]）、右の列の頭の継手の姿図（[`figure`]）。柱は後の Issue で足す。
 //!
 //! 断面は入力の組のいちばん上の切り替えで種類（JIS・SH・BH）を選ぶ。JIS（圧延 H 形鋼）と SH（外法一定 H 形鋼）は
 //! 一覧から選ぶ欄で、寸法・系列・印は選んだ断面から読むだけの欄に出す。BH（溶接組立 H 形鋼）は寸法を入れる。
 //!
 //! 欄を変えるのはページの関数 [`edit`]。自動入力がオンの間は、条件と断面の欄が変わるたびにフランジとウェブの
 //! 欄を標準の継手の表か標準の決め方で埋め直し、フランジかウェブの欄を変えると自動入力をオフにする。
+//!
+//! 結果の「継手」の「リストに足す」は、その時の継手を継手リスト（[`list`]、`/tools/bolted-splice/list`）の末尾に
+//! 足す（ページの関数 [`add_to_list`]）。
 
 use std::sync::LazyLock;
 
 mod figure;
+mod tables;
 
 pub use figure::SpliceFigure;
 
@@ -32,8 +36,7 @@ use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 
-mod tables;
-
+use self::list::use_splice_list;
 use crate::Route;
 use crate::chart;
 use crate::inputs::{
@@ -43,6 +46,11 @@ use crate::inputs::{
 use crate::page::Page;
 use crate::sheet::Switch;
 use crate::table::{Block, Caption, Column, Columns, NO_VALUE, Notes};
+
+mod list;
+
+pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
+pub use list::{ListChange, SpliceListState};
 
 /// 断面の寸法の名。欄の名前の記号と単位
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1217,23 +1225,11 @@ impl BoltedSpliceOutcome {
         }
     }
 
-    /// 継手名称（GLOSSARY）。標準の継手の表の継手は表の中の名、外法一定 H 形鋼の梁継手の表の継手は断面の名、
-    /// ほかは断面の名と高力ボルトの種類・呼び径（「H-600×200×9×19　F8T M20」）。理由があれば「—」
+    /// 継手名称（[`joint_name`]）。理由があれば「—」
     pub fn joint_name(&self) -> String {
-        let Some(splice) = self.splice.as_ref().filter(|_| self.solution.is_some()) else {
-            return NO_VALUE.into();
-        };
-        match &splice.origin {
-            Origin::Standard {
-                name: Some(name), ..
-            } => name.clone(),
-            Origin::Standard { name: None, .. } => designation(splice.section),
-            Origin::Rules { .. } | Origin::Manual => format!(
-                "{}　{} {}",
-                designation(splice.section),
-                splice.bolt.kind.symbol(),
-                splice.bolt.size.symbol()
-            ),
+        match self.splice.as_ref().filter(|_| self.solution.is_some()) {
+            Some(splice) => joint_name(splice),
+            None => NO_VALUE.into(),
         }
     }
 
@@ -1252,6 +1248,31 @@ impl BoltedSpliceOutcome {
     }
 }
 
+/// 継手名称（GLOSSARY）。標準の継手の表の継手は表の中の名、外法一定 H 形鋼の梁継手の表の継手は断面の名、
+/// ほかは断面の名と高力ボルトの種類・呼び径（「H-600×200×9×19　F8T M20」）。継手の画面と継手リストが使う
+fn joint_name(splice: &Splice) -> String {
+    match &splice.origin {
+        Origin::Standard {
+            name: Some(name), ..
+        } => name.clone(),
+        Origin::Standard { name: None, .. } => designation(splice.section),
+        Origin::Rules { .. } | Origin::Manual => format!(
+            "{}　{} {}",
+            designation(splice.section),
+            splice.bolt.kind.symbol(),
+            splice.bolt.size.symbol()
+        ),
+    }
+}
+
+/// 「リストに足す」（ページの関数）。読めた継手（`outcome.splice`）を継手リストの末尾に足し、足した継手の番号
+/// （1 から）を返す。読めない欄があって継手が無ければ足さずに `None`
+pub fn add_to_list(list: &mut SpliceListState, outcome: &BoltedSpliceOutcome) -> Option<usize> {
+    let splice = outcome.splice.clone()?;
+    let id = list.change(ListChange::Add(Box::new(splice)))?;
+    list.number(id)
+}
+
 /// 断面の欄に理由が無いか（選んだ種類の欄だけを見る）
 fn section_is_read(reading: &Reading<'_, SpliceField>, kind: SectionKind) -> bool {
     match kind.listed() {
@@ -1264,9 +1285,14 @@ fn section_is_read(reading: &Reading<'_, SpliceField>, kind: SectionKind) -> boo
 }
 
 /// 結果の「継手」。表でなく 2 行の文で、1 行目に継手名称（`num`）、2 行目に出どころ（`label` の `muted`）。
-/// 標準の決め方の範囲外なら出どころの下に注記
+/// 標準の決め方の範囲外なら出どころの下に注記。その下に継手リストに足すボタンと継手リストへのリンク（`children`）
 #[component]
-fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>) -> Element {
+fn JointBlock(
+    name: String,
+    origin: Option<String>,
+    out_of_range: Option<String>,
+    children: Element,
+) -> Element {
     rsx! {
         Block {
             Caption { "継手" }
@@ -1279,6 +1305,47 @@ fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>
             if let Some(reason) = out_of_range {
                 Notes {
                     li { "標準の決め方の範囲外: {reason}" }
+                }
+            }
+            {children}
+        }
+    }
+}
+
+/// 「リストに足す」の主ボタン（`ink` の塗りに `on-ink` の文字、`radius-8`）と、その下の一言、継手リストへのリンク。
+/// 足せない（読めない欄がある）ときは塗りを変えずに線と文字を薄くし、「読めない欄があるので足せない」。
+/// 足した後は、次に入力を変えるまで「継手リストの 4 番に足した」（`added`）。リンクの数は今の件数で、
+/// WASM が起きる前（`count` が無い）は数を出さない
+#[component]
+fn AddToList(
+    can_add: bool,
+    added: Option<usize>,
+    count: Option<usize>,
+    onadd: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div { class: "flex flex-col items-start gap-2",
+            div { class: "flex flex-col items-start gap-1",
+                button {
+                    r#type: "button",
+                    class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                    disabled: !can_add,
+                    onclick: move |_| onadd.call(()),
+                    "リストに足す"
+                }
+                if !can_add {
+                    p { class: "text-label text-muted", "読めない欄があるので足せない" }
+                }
+                if let Some(number) = added {
+                    p { class: "text-label text-muted", "継手リストの {number} 番に足した" }
+                }
+            }
+            Link {
+                to: Route::ToolsBoltedSpliceList {},
+                class: "text-body text-ink",
+                match count {
+                    Some(count) => rsx! { "継手リスト（{count}）" },
+                    None => rsx! { "継手リスト" },
                 }
             }
         }
@@ -1319,11 +1386,21 @@ fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
     let mut inputs = use_inputs::<SpliceField>();
+    let mut list = use_splice_list();
+    let mut added = use_signal(|| None::<usize>);
     let outcome =
         use_memo(move || BoltedSpliceOutcome::from_inputs(&inputs.read(), &TableState::default()));
     let kind = section_kind(&inputs.read());
     let mut onedit = move |(field, value): (SpliceField, String)| {
         edit(&mut inputs.write(), field, value, &TableState::default());
+        added.set(None);
+    };
+    let can_add = outcome.read().splice.is_some();
+    let count = list.read().as_ref().map(SpliceListState::len);
+    let onadd = move |_| {
+        if let Some(state) = list.write().as_mut() {
+            added.set(add_to_list(state, &outcome.read()));
+        }
     };
     let record = outcome.read().record.clone();
     let name = outcome.read().joint_name();
@@ -1387,7 +1464,9 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             ],
                             record: record.clone(),
                             onedit,
-                            JointBlock { name, origin, out_of_range }
+                            JointBlock { name, origin, out_of_range,
+                                AddToList { can_add, added: added(), count, onadd }
+                            }
                         }
                     }
                     tables::PerformanceTables { outcome: result.clone(), grade }

@@ -447,7 +447,9 @@ mod tests {
             .into_iter()
             .map(|r| match &rows[r].cells[at] {
                 Cell::Value(text) => text.clone().unwrap_or_default(),
-                Cell::Formula(_) | Cell::Verdict(_) => unreachable!("一覧の表に式と判定は無い"),
+                Cell::Formula(_) | Cell::Ng(_) | Cell::Verdict(_) => {
+                    unreachable!("一覧の表に式と判定と判定の印は無い")
+                }
             })
             .collect()
     }
