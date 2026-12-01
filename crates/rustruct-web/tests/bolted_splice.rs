@@ -535,16 +535,7 @@ fn the_groups_are_conditions_section_flange_web_and_forces_with_heads_on_the_par
         ],
     );
     let heads: Vec<String> = elements(main, "h2").into_iter().map(text_of).collect();
-    assert_eq!(
-        heads,
-        ["フランジ", "ウェブ", "継手"]
-            .map(String::from)
-            .into_iter()
-            .chain(RESULT_CAPTIONS[..5].iter().map(|s| s.to_string()))
-            .chain(["継手の姿図（mm）".to_string()])
-            .chain(RESULT_CAPTIONS[5..].iter().map(|s| s.to_string()))
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(heads, page_captions(&RESULT_CAPTIONS));
 }
 
 /// 初期値はフランジとウェブの欄を標準の決め方の値で埋め、継手名称と出どころ「標準の決め方」を出す
@@ -930,6 +921,19 @@ const RESULT_CAPTIONS: [&str; 7] = [
     "ボルト",
     "ボルト配置の寸法（mm）",
 ];
+
+/// ページの見出しの順: 左の列の「フランジ」「ウェブ」「継手」と性能の表 `tables`（最後の 2 つは右の列のボルトの表）、
+/// 右の列はボルトの表の上に姿図
+fn page_captions(tables: &[&str]) -> Vec<String> {
+    let (left, right) = tables.split_at(tables.len() - 2);
+    ["フランジ", "ウェブ", "継手"]
+        .iter()
+        .chain(left)
+        .chain(&["継手の姿図（mm）"])
+        .chain(right)
+        .map(|s| s.to_string())
+        .collect()
+}
 
 /// 表の列見出しの文字
 fn heads(block: &str) -> Vec<String> {
@@ -1593,14 +1597,7 @@ fn the_rank_is_the_column_rank() {
 fn a_column_shows_its_performance_tables() {
     let main = page(to_column);
     let captions: Vec<String> = elements(&main, "h2").into_iter().map(text_of).collect();
-    assert_eq!(
-        captions,
-        ["フランジ", "ウェブ", "継手"]
-            .map(String::from)
-            .into_iter()
-            .chain(COLUMN_CAPTIONS.map(String::from))
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(captions, page_captions(&COLUMN_CAPTIONS));
     assert!(!main.contains("梁長さ"), "{main}");
     let s = column_solution(outcome(to_column)).shown;
     let design = block(&main, "設計用断面");
