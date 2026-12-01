@@ -992,6 +992,8 @@ pub enum Differs {
     Table,
     /// 今の標準の決め方と違う
     Rules,
+    /// 今の埋める元が無い。表の行が無く、標準の決め方の範囲外（保存した出どころは表か標準の決め方）
+    OutOfRange,
 }
 
 impl Differs {
@@ -1008,6 +1010,7 @@ impl Differs {
         match self {
             Self::Table => "標準の継手の表と違う",
             Self::Rules => "標準の決め方と違う",
+            Self::OutOfRange => "標準の決め方の範囲外",
         }
     }
 }
@@ -1025,7 +1028,8 @@ fn differs(
 }
 
 /// リストの継手が、今の埋める元の諸元と違うか（継手リストの行の注記）。自動入力がオフの継手、部材の表を読んでいる
-/// 最中、計算核が条件か断面を不正とする継手、標準の決め方の範囲外の継手は比べない（`None`）
+/// 最中、計算核が条件か断面を不正とする継手は比べない（`None`）。今の埋める元が無い（表の行が無く標準の決め方の
+/// 範囲外）ときは、保存した出どころが表か標準の決め方なら [`Differs::OutOfRange`]、手で入れた継手なら `None`
 pub fn standard_differs(splice: &Splice, tables: &TableState) -> Option<Differs> {
     if !splice.auto {
         return None;
@@ -1040,20 +1044,61 @@ pub fn standard_differs(splice: &Splice, tables: &TableState) -> Option<Differs>
     if refuses_basis(&basis, splice.flange, splice.web) {
         return None;
     }
-    let filled = standard(&basis, tables).ok()?;
-    differs(
-        &filled,
-        splice.flange,
-        splice.web,
-        tables.status(splice.member),
-    )
+    let status = tables.status(splice.member);
+    match standard(&basis, tables) {
+        Ok(filled) => differs(&filled, splice.flange, splice.web, status),
+        Err(_) => no_source(&splice.origin, status),
+    }
 }
 
-/// 継手の画面で開いた継手（Issue #184）。リストの id と、保存した出どころ
+/// 今の埋める元が無い（表の行が無く標準の決め方の範囲外）継手の印。保存した出どころが表か標準の決め方なら
+/// [`Differs::OutOfRange`]。手で入れた継手と、部材の表を読んでいる最中は `None`
+fn no_source(saved: &Origin, status: TableStatus) -> Option<Differs> {
+    (!matches!(saved, Origin::Manual) && status != TableStatus::Loading)
+        .then_some(Differs::OutOfRange)
+}
+
+/// 継手の画面で開いた継手（Issue #184）。リストの id と、保存した出どころ。条件・断面とフランジ・ウェブの欄が
+/// 保存した値のままのあいだ、出どころ（と継手名称）は保存した方を使う
 #[derive(Debug, Clone, PartialEq)]
 pub struct Opened {
     pub id: u32,
     pub origin: Origin,
+    /// 保存した継手
+    saved: Box<Splice>,
+}
+
+impl Opened {
+    /// リストの id `id` の、保存した継手 `saved` を開いた
+    fn new(id: u32, saved: &Splice) -> Self {
+        Self {
+            id,
+            origin: saved.origin.clone(),
+            saved: Box::new(saved.clone()),
+        }
+    }
+
+    /// 前提とフランジ・ウェブが保存した継手のままか
+    fn holds(&self, basis: &Basis, flange: FlangeSplice, web: WebSplice) -> bool {
+        let saved = &*self.saved;
+        (
+            saved.member,
+            &saved.section,
+            saved.grade,
+            saved.bolt,
+            saved.clearance,
+            saved.flange,
+            saved.web,
+        ) == (
+            basis.member,
+            &basis.section,
+            basis.grade,
+            basis.bolt,
+            basis.clearance,
+            flange,
+            web,
+        )
+    }
 }
 
 /// 量の欄に入れる文字。単位の換算の 2 進の誤差を落とし（有効 [`CLEAN_FIGURES`] 桁）、f64 の最短の書き方で
@@ -1111,11 +1156,7 @@ pub fn open(splice: &Splice) -> (SpliceInputs, Opened) {
     for (field, text) in texts {
         inputs.set(field, text);
     }
-    let opened = Opened {
-        id: splice.id,
-        origin: splice.origin.clone(),
-    };
-    (inputs, opened)
+    (inputs, Opened::new(splice.id, splice))
 }
 
 /// 欄を変える（ページの関数。ADR bolted-splice-0003）。打った文字を入れ、自動入力がオンなら、条件と断面の欄が
@@ -1385,7 +1426,8 @@ pub struct BoltedSpliceOutcome {
     pub out_of_range: Option<OutOfRange>,
     /// 自動入力が外法一定 H 形鋼の梁継手の表から埋めた継手の、表の行の印
     pub table_marks: Option<FixedOuterMarks>,
-    /// 自動入力がオンで、欄のフランジとウェブが今の埋める元の諸元と違う（開いた継手。Issue #184）
+    /// 自動入力がオンで、欄のフランジとウェブが今の埋める元の諸元と違う。または開いた継手の埋める元が今は無い
+    /// （[`Differs::OutOfRange`]。Issue #184）
     pub differs: Option<Differs>,
 }
 
@@ -1398,8 +1440,10 @@ impl BoltedSpliceOutcome {
     /// 入力を 1 回読み、部材の計算核を呼ぶ。出どころは、自動入力がオフなら手で入れた継手、オンなら自動入力が
     /// 埋める元（標準の決め方の範囲外なら手で入れた継手と範囲外の理由。条件か断面の欄が読めないか、計算核が
     /// それを不正とすれば、出どころも範囲外の理由も無い）。自動入力がオンで、欄のフランジとウェブが埋める元の
-    /// 諸元と違えば（開いた継手 `opened` の保存した諸元）、出どころは開いた継手の保存した出どころのまま（開いて
-    /// いなければ埋める元）で、部材の表を読んでいる最中でなければ違うことの印（[`Self::differs`]）を立てる
+    /// 諸元と違えば（開いた継手 `opened` の保存した諸元）、部材の表を読んでいる最中でなければ違うことの印
+    /// （[`Self::differs`]）を立てる。開いた継手の条件・断面とフランジ・ウェブの欄が保存した値のままなら
+    /// （[`Opened::holds`]）、出どころは埋める元でなく保存した出どころ。埋める元が無い（標準の決め方の範囲外）とき
+    /// も同じで、保存した出どころが表か標準の決め方なら範囲外の理由と一緒に [`Differs::OutOfRange`] の印を立てる
     pub fn from_opened(
         inputs: &SpliceInputs,
         tables: &TableState,
@@ -1429,14 +1473,25 @@ impl BoltedSpliceOutcome {
         } else if !basis_read || refuses_basis(&basis, flange, web) {
             (None, None, None, None)
         } else {
+            let saved = opened
+                .filter(|opened| opened.holds(&basis, flange, web))
+                .map(|opened| opened.origin.clone());
+            let status = tables.status(member);
             match standard(&basis, tables) {
                 Ok(filled) if (filled.flange, filled.web) != (flange, web) => {
-                    let mark = differs(&filled, flange, web, tables.status(member));
-                    let origin = opened.map_or(filled.origin, |opened| opened.origin.clone());
+                    let mark = differs(&filled, flange, web, status);
+                    let origin = saved.unwrap_or(filled.origin);
                     (Some(origin), None, None, mark.filter(|_| read))
                 }
                 Ok(filled) => (Some(filled.origin), None, filled.marks, None),
-                Err(reason) => (Some(Origin::Manual), Some(reason), None, None),
+                Err(reason) => {
+                    let mark = saved
+                        .as_ref()
+                        .and_then(|saved| no_source(saved, status))
+                        .filter(|_| read);
+                    let origin = saved.unwrap_or(Origin::Manual);
+                    (Some(origin), Some(reason), None, mark)
+                }
             }
         };
         let input = BeamSpliceInput {
@@ -1500,10 +1555,13 @@ impl BoltedSpliceOutcome {
         }
     }
 
-    /// 結果の「継手」の注記。今の埋める元と違うこと（[`Differs::note`]）、標準の決め方の範囲外の理由、表の行の印
-    /// （1 つ 1 行）、表から埋めた継手の c が 10 mm でないこと
+    /// 結果の「継手」の注記。今の埋める元と違うこと（[`Differs::note`]。範囲外の理由を出すときは、それが言うので
+    /// 出さない）、標準の決め方の範囲外の理由、表の行の印（1 つ 1 行）、表から埋めた継手の c が 10 mm でないこと
     pub fn joint_notes(&self) -> Vec<String> {
-        let differs = self.differs.map(|differs| differs.note().to_string());
+        let differs = self
+            .differs
+            .filter(|_| self.out_of_range.is_none())
+            .map(|differs| differs.note().to_string());
         let range = self
             .out_of_range
             .map(|reason| format!("標準の決め方の範囲外: {reason}"));
@@ -1861,12 +1919,9 @@ pub(crate) fn BoltedSplicePage() -> Element {
             .as_mut()
             .and_then(|state| rewrite_in_list(state, &current, &outcome.read()));
         if let Some(number) = rewritten {
-            let origin = outcome.read().splice.as_ref().map(|s| s.origin.clone());
-            if let Some(origin) = origin {
-                opened.set(Some(Opened {
-                    id: current.id,
-                    origin,
-                }));
+            let splice = outcome.read().splice.clone();
+            if let Some(splice) = splice {
+                opened.set(Some(Opened::new(current.id, &splice)));
             }
             done.set(Some(Done::Rewritten(number)));
         }

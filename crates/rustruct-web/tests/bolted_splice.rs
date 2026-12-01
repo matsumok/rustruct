@@ -22,11 +22,12 @@ use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
-    BoltedSpliceOutcome, Dimension, Fetched, FlangeField, ListChange, Opening, PRIVATE_TABLES_PATH,
-    STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceInputs, SpliceListState, SpliceSolution,
-    TableState, TableStatus, WebField, add_to_list, edit, grade_symbol, kind_symbol, member_symbol,
-    member_tables, open, origin_label, read_response, render_path, render_path_with,
-    rewrite_in_list, size_symbol, table_path, tables_read,
+    BoltedSpliceOutcome, Differs, Dimension, Fetched, FlangeField, ListChange, Opening,
+    PRIVATE_TABLES_PATH, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceInputs,
+    SpliceListState, SpliceSolution, TableState, TableStatus, WebField, add_to_list, edit,
+    grade_symbol, kind_symbol, member_symbol, member_tables, open, origin_label, read_response,
+    render_path, render_path_with, rewrite_in_list, size_symbol, standard_differs, table_path,
+    tables_read,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -2797,6 +2798,78 @@ fn a_table_splice_opened_without_the_table_keeps_its_name_and_origin() {
     let refilled = BoltedSpliceOutcome::from_opened(&inputs, &missing, Some(&opened));
     assert_eq!(refilled.origin_label().as_deref(), Some("標準の決め方"));
     assert_eq!(refilled.differs, None);
+}
+
+/// 標準の決め方の範囲外の断面（母材の板厚 50 mm）
+const OUT_OF_RANGE_SECTION: &str = "H-458×417×30×50";
+
+/// 架空の梁継手の表。標準の決め方の範囲外の断面 [`OUT_OF_RANGE_SECTION`] の行 `TEST-9`（諸元は断面
+/// H-428×407×20×35 の架空の行のもの）と、空の外法一定 H 形鋼の梁継手の表
+fn fake_out_of_range_tables() -> Vec<StandardSpliceTable> {
+    let mut row = fake_row(Some("TEST-9"), HSectionList::Rolled, "H-428×407×20×35");
+    let d = listed(HSectionList::Rolled, OUT_OF_RANGE_SECTION).dimensions();
+    row.section = SectionDims {
+        h: d.h(),
+        b: d.b(),
+        tw: d.tw(),
+        tf: d.tf(),
+    };
+    vec![
+        fake_table(StandardTable::Beam, vec![row]),
+        fake_table(StandardTable::FixedOuterBeam, vec![]),
+    ]
+}
+
+/// 架空の表から埋めて保存した、標準の決め方の範囲外の断面の継手を、表なしで開くと、欄・継手名称・出どころは保存した
+/// 値のままで、範囲外の理由を注記する。そのまま書き換えても出どころは変わらない。リストの行は「標準の決め方の範囲外」
+/// と注記する。開いた後に断面を範囲外の別の断面に変えると、出どころは手で入れた継手（保存した継手でなくなる）
+#[test]
+fn an_out_of_range_table_splice_opened_without_the_table_keeps_its_name_and_origin() {
+    let tables = ready(fake_out_of_range_tables());
+    let (saved, _) = outcome_with(&tables, |i, t| {
+        edit(i, SpliceField::RolledSection, OUT_OF_RANGE_SECTION, t);
+    });
+    assert_eq!(saved.joint_name(), "TEST-9");
+    let mut list = SpliceListState::default();
+    add_to_list(&mut list, &saved);
+    let splice = list.list().splices()[0].clone();
+    let row = &fake_out_of_range_tables()[0].rows[0];
+    assert_eq!((splice.flange, splice.web), (row.flange, row.web));
+    let missing = failed(TableStatus::Missing);
+    let (mut inputs, opened) = open(&splice);
+    assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
+    let o = BoltedSpliceOutcome::from_opened(&inputs, &missing, Some(&opened));
+    assert_eq!(o.joint_name(), "TEST-9");
+    assert_eq!(
+        o.origin_label(),
+        Some(format!("標準の継手（{STANDARD_TABLE_NAME}）"))
+    );
+    assert_eq!(o.differs, Some(Differs::OutOfRange));
+    assert_eq!(
+        o.joint_notes(),
+        ["標準の決め方の範囲外: 母材の板厚 50 mm が 40 mm を超える"]
+    );
+    assert_eq!(
+        standard_differs(&splice, &missing),
+        Some(Differs::OutOfRange)
+    );
+    assert_eq!(standard_differs(&splice, &tables), None);
+    assert_eq!(standard_differs(&splice, &TableState::default()), None);
+    let loading = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+    assert_eq!(loading.joint_name(), "TEST-9");
+    assert_eq!(loading.differs, None);
+    assert_eq!(rewrite_in_list(&mut list, &opened, &o), Some(1));
+    assert_eq!(list.list().splices()[0].origin, splice.origin);
+    edit(
+        &mut inputs,
+        SpliceField::RolledSection,
+        "H-498×432×45×70",
+        &missing,
+    );
+    let other = BoltedSpliceOutcome::from_opened(&inputs, &missing, Some(&opened));
+    assert!(other.out_of_range.is_some());
+    assert_eq!(other.origin_label().as_deref(), Some("入れた継手（検定）"));
+    assert_eq!(other.differs, None);
 }
 
 /// 標準の決め方で保存した継手を、表が読めて表の行がある状態で開くと「標準の継手の表と違う」。諸元と出どころは
