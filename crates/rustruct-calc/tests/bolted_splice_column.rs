@@ -378,6 +378,69 @@ fn hand_calculation_demand() {
     assert_relative(step_value(&stages, "mS"), 300.0 / 783.0, REL, "計算書の m");
 }
 
+/// 手計算の存在応力の検定の内訳。短期 N 1000 kN、M 300 kN·m、Q 200 kN で、n = 1000/4190 = 0.238663、
+/// m = 300/783 = 0.383142、軸力で下げたせん断の許容耐力 Qy·√(1 − n²) = 756·0.9711023 = 734.153 kN。
+/// 表示値は n 0.24・m 0.39（小数 2 桁に切り上げ）、Qy·√(1 − n²) 734 kN（有効 3 桁に切り捨て）
+#[test]
+fn hand_calculation_demand_terms() {
+    let s = solve(&with_short(Some(1000.0), Some(300.0), Some(200.0)));
+    let short = s.demand.unwrap().short_term.unwrap();
+    let n: f64 = 1000.0 / 4190.0;
+    assert_relative(short.axial, n, REL, "n");
+    assert_relative(short.moment, 300.0 / 783.0, REL, "m");
+    let reduced = short.reduced_shear.expect("n < 1");
+    assert_relative(
+        reduced.as_kn(),
+        756.0 * (1.0 - n * n).sqrt(),
+        REL,
+        "Qy·√(1 − n²)",
+    );
+    assert_relative(
+        reduced.as_kn(),
+        734.153,
+        1e-6,
+        "Qy·√(1 − n²)（手計算は 6 桁）",
+    );
+
+    let shown = s.shown.demand.unwrap().ratios.short_term.unwrap();
+    assert_eq!(shown.axial, 0.24);
+    assert_eq!(shown.moment, 0.39);
+    assert_eq!(shown.reduced_shear, Some(Force::kn(734.0)));
+}
+
+/// 長期は表示した短期の許容耐力を 1.5 で割った値で割るので、同じ存在応力の n・m は短期の 1.5 倍、
+/// Qy·√(1 − n²) は短期の Qy / 1.5 と長期の n から。N 1000 kN、M 300 kN·m で n = 1.5·1000/4190 = 0.357995
+#[test]
+fn long_term_demand_terms_divide_by_the_short_capacity_over_one_and_a_half() {
+    let input = ColumnSpliceInput {
+        forces: Forces {
+            long: force_set(Some(1000.0), Some(300.0), None),
+            short: ForceSet::default(),
+        },
+        ..case()
+    };
+    let long = solve(&input).demand.unwrap().long_term.unwrap();
+    let n = 1.5 * 1000.0 / 4190.0;
+    assert_relative(long.axial, n, REL, "n");
+    assert_relative(long.moment, 1.5 * 300.0 / 783.0, REL, "m");
+    assert_relative(
+        long.reduced_shear.expect("n < 1").as_kn(),
+        756.0 / 1.5 * (1.0 - n * n).sqrt(),
+        REL,
+        "Qy·√(1 − n²)",
+    );
+}
+
+/// n ≥ 1 では軸力で下げたせん断の許容耐力は無い
+#[test]
+fn axial_beyond_capacity_has_no_reduced_shear() {
+    let s = solve(&with_short(Some(5000.0), None, Some(10.0)));
+    assert_eq!(s.demand.unwrap().short_term.unwrap().reduced_shear, None);
+    let shown = s.shown.demand.unwrap().ratios.short_term.unwrap();
+    assert_eq!(shown.reduced_shear, None);
+    assert_eq!(shown.axial, 1.2, "5000/4190 = 1.193 → 1.20");
+}
+
 /// 釣り合い: MF + MW = MyB。軸力の分担の和 2·NF1 + NW は Ae·F から 4 隅のフィレット 4·(1 − π/4)·r²·F を除いた値。
 /// r = 0 の手計算の継手では 2·1,444,300 + 1,310,400 = 4,199,000 = NyB。r = 13 にすると 4 隅のフィレットの面積は
 /// 4·(1 − π/4)·169 = 145.07 で、その分だけ Ae が大きい
