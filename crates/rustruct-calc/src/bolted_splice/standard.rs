@@ -204,15 +204,7 @@ pub fn standard_beam_splice(
     bolt: BoltSpec,
     clearance: Length,
 ) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
-    let rules = Rules::new(Member::Beam, *section, grade, bolt, clearance)?;
-    let mut bounds = Bounds::FIRST;
-    for (grade, bolt) in stronger_sides(grade, bolt) {
-        if let Ok((flange, web, _)) = standard_beam_splice(section, grade, bolt, clearance) {
-            bounds.n_f = bounds.n_f.max(flange.n_f);
-            bounds.web_bolts = bounds.web_bolts.max(web.m_w * web.n_w);
-        }
-    }
-    rules.settle(bounds, |flange, web| {
+    let judge = |grade, bolt, flange, web| {
         let input = BeamSpliceInput {
             section: *section,
             grade,
@@ -231,7 +223,8 @@ pub fn standard_beam_splice(
             transfers: shown.transfers,
             plates_break_first: plates_break_first(&solution.ultimate),
         })
-    })
+    };
+    standard_splice(Member::Beam, section, grade, bolt, clearance, &judge)
 }
 
 /// 柱継手の諸元を標準の決め方で決める。決めた継手は [`column::check`] を通り、[`column::evaluate`] の
@@ -240,16 +233,15 @@ pub fn standard_beam_splice(
 ///
 /// 梁継手と違うのは、フランジの設計用の力 NF = max(NF1, NF2) でフランジのボルトと添板を決めること、
 /// ウェブのボルトを総数 n で増やして軸力と、せん断と曲げの両方で決めること、ウェブの孔のやり直しを控除の
-/// 有無が変わらなくなるまで続けること（ADR bolted-splice-0005 の「柱継手」）。αJ と伝達の比の見直しは
-/// 梁継手と同じ。弱い側の下限は付けない
+/// 有無が変わらなくなるまで続けること（ADR bolted-splice-0005 の「柱継手」）。αJ と伝達の比の見直しと、
+/// 弱い側の下限は梁継手と同じ。ウェブのボルトの本数の下限は、mW·nW が下限より少ない配列を飛ばして付ける
 pub fn standard_column_splice(
     section: &SectionInput,
     grade: SteelClass,
     bolt: BoltSpec,
     clearance: Length,
 ) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
-    let rules = Rules::new(Member::Column, *section, grade, bolt, clearance)?;
-    rules.settle(Bounds::FIRST, |flange, web| {
+    let judge = |grade, bolt, flange, web| {
         let input = ColumnSpliceInput {
             section: *section,
             grade,
@@ -268,7 +260,32 @@ pub fn standard_column_splice(
             transfers: shown.transfers,
             plates_break_first: plates_break_first(&solution.ultimate),
         })
-    })
+    };
+    standard_splice(Member::Column, section, grade, bolt, clearance, &judge)
+}
+
+/// 梁継手と柱継手の標準の決め方の共通の筋。弱い側（F8T、490 級）は、同じ部位・断面・呼び径の強い側の継手を
+/// 先に決め、その nF とウェブのボルトの本数 mW·nW（2 つあれば大きい方）を下限にして決める。強い側が範囲外なら
+/// 下限は付けない。`judge` は級・ボルトと決めた継手を、その部位の検査と性能の計算にかける
+fn standard_splice(
+    member: Member,
+    section: &SectionInput,
+    grade: SteelClass,
+    bolt: BoltSpec,
+    clearance: Length,
+    judge: &impl Fn(SteelClass, BoltSpec, FlangeSplice, WebSplice) -> Result<Verdict, OutOfRange>,
+) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
+    let rules = Rules::new(member, *section, grade, bolt, clearance)?;
+    let bounds = stronger_sides(grade, bolt)
+        .filter_map(|(grade, bolt)| {
+            standard_splice(member, section, grade, bolt, clearance, judge).ok()
+        })
+        .fold(Bounds::FIRST, |bounds, (flange, web, _)| Bounds {
+            n_f: bounds.n_f.max(flange.n_f),
+            web_bolts: bounds.web_bolts.max(web.m_w * web.n_w),
+            ..bounds
+        });
+    rules.settle(bounds, |flange, web| judge(grade, bolt, flange, web))
 }
 
 /// フランジ添板の破断で決まる（A3 ≤ min(A1, A2)）
@@ -335,7 +352,7 @@ struct Bounds {
 }
 
 impl Bounds {
-    /// 下限を付けない初め。柱継手と強い側の梁継手
+    /// 下限を付けない初め。強い側（S10T・400 級）の継手と、強い側が範囲外の弱い側の継手
     const FIRST: Self = Self {
         plates: 0,
         n_f: MIN_FLANGE_COLUMNS,
@@ -612,7 +629,7 @@ impl Rules {
             Some(previous) if previous.t2 == t2 => previous.web,
             _ => match self.member {
                 Member::Beam => self.web_bolts(h2, ze_w, bounds.web_bolts)?,
-                Member::Column => self.column_web_bolts(h2, ze_w)?,
+                Member::Column => self.column_web_bolts(h2, ze_w, bounds.web_bolts)?,
             },
         };
         let t3 = self.web_plate(web, ze_w)?;
@@ -689,8 +706,9 @@ impl Rules {
     ///
     /// 1 列の本数 m = ⌊(h2 − 120)/60⌋ + 1（一番外のボルトと内添板の間を 60 以上あける）。呼称のせいが 200 以下で
     /// n > m なら、m = ⌊(h2 − 80)/60⌋ + 1（ウェブ添板が h2 に収まる本数。半ピッチずらしになる）。m は 1 以上。
-    /// n ≤ m なら 1 列（mW = n）、超えれば nW = ⌈n/m⌉、mW = ⌈n/nW⌉。nW が 6 を超えれば範囲外
-    fn column_web_bolts(&self, h2: f64, ze_w: f64) -> Result<WebBolts, OutOfRange> {
+    /// n ≤ m なら 1 列（mW = n）、超えれば nW = ⌈n/m⌉、mW = ⌈n/nW⌉。nW が 6 を超えれば範囲外。本数 mW·nW が
+    /// `min_bolts` より少ない配列は飛ばす
+    fn column_web_bolts(&self, h2: f64, ze_w: f64, min_bolts: u32) -> Result<WebBolts, OutOfRange> {
         let rows_within = |room: f64| (room / ROW_PITCHES[0]).floor() + 1.0;
         let usual = rows_within(h2 - 2.0 * COLUMN_WEB_BOLT_CLEARANCE.as_mm());
         let widened = rows_within(h2 - 2.0 * WEB_PLATE_EDGE);
@@ -707,6 +725,9 @@ impl Rules {
                 return Err(OutOfRange::WebBolts);
             }
             let m_w = n.div_ceil(n_w);
+            if m_w * n_w < min_bolts {
+                continue;
+            }
             let web = WebBolts {
                 m_w,
                 n_w,
