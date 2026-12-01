@@ -1,7 +1,10 @@
 //! Tool「高力ボルト継手」（`/tools/bolted-splice`）。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、
-//! Model は ADR bolted-splice-0001、自動入力は ADR bolted-splice-0003。今は梁継手の入力の組（条件・断面・
-//! フランジ・ウェブ・存在応力）と、結果の「継手」（継手名称と出どころ）、継手の性能の表、右の列のボルトの表、
-//! 存在応力の検定（[`tables`]）。姿図・柱は後の Issue で足す。
+//! Model は ADR bolted-splice-0001、自動入力は ADR bolted-splice-0003。入力の組（条件・断面・フランジ・ウェブ・
+//! 存在応力）と、結果の「継手」（継手名称と出どころ）、継手の性能の表、右の列のボルトの表、存在応力の検定
+//! （[`tables`]）。姿図は後の Issue で足す。
+//!
+//! 部材（梁・柱）は条件の組のいちばん上の切り替えで選ぶ。柱は存在応力の組に N の行を足し、自動入力・幅厚比種別・
+//! 計算核・結果の表を柱のものにする。梁に戻すと N の欄は消えるが、入れた文字は残る。
 //!
 //! 断面は入力の組のいちばん上の切り替えで種類（JIS・SH・BH）を選ぶ。JIS（圧延 H 形鋼）と SH（外法一定 H 形鋼）は
 //! 一覧から選ぶ欄で、寸法・系列・印は選んだ断面から読むだけの欄に出す。BH（溶接組立 H 形鋼）は寸法を入れる。
@@ -14,8 +17,13 @@ use std::sync::LazyLock;
 use dioxus::prelude::*;
 use numerus::at_place;
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput, BeamSpliceSolution};
-use rustruct_calc::bolted_splice::standard::{OutOfRange, standard_beam_splice};
-use rustruct_calc::bolted_splice::{Field as CalcField, InvalidInput, SectionInput, Warning};
+use rustruct_calc::bolted_splice::column::{self, ColumnSpliceInput, ColumnSpliceSolution};
+use rustruct_calc::bolted_splice::standard::{
+    OutOfRange, standard_beam_splice, standard_column_splice,
+};
+use rustruct_calc::bolted_splice::{
+    BoltLayout, Field as CalcField, InvalidInput, SectionInput, Warning,
+};
 use rustruct_types::bolted_splice::{
     BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate, SectionRef, Splice,
     StandardSpliceTable, StandardTable, WebPlate, WebSplice, rules_origin, standard_splice,
@@ -178,6 +186,8 @@ pub enum SpliceField {
     Clearance,
     /// 自動入力。チェック
     Auto,
+    /// 部材（梁・柱）。条件の組の上の切り替えで選び、Sheet には載らない
+    Member,
     /// 圧延 H 形鋼（JIS）の断面。一覧から選ぶ欄
     RolledSection,
     /// 外法一定 H 形鋼（SH）の断面。一覧から選ぶ欄
@@ -194,7 +204,7 @@ pub enum SpliceField {
     Marks,
     /// 断面の基準強度 F（選んだ級、tF と tw の厚い方）。読むだけ
     StandardStrength,
-    /// 梁の幅厚比種別（選んだ級）。読むだけ
+    /// 幅厚比種別（選んだ部材と級）。読むだけ
     Rank,
     /// 断面の種類。入力の組の上の切り替えで選び、Sheet には載らない
     SectionKind,
@@ -208,6 +218,10 @@ pub enum SpliceField {
     LongShear,
     /// 短期の存在応力 Q。空欄を受ける
     ShortShear,
+    /// 長期の存在応力 N（圧縮が正）。柱だけ Sheet に載る。空欄を受ける
+    LongAxial,
+    /// 短期の存在応力 N（圧縮が正）。柱だけ Sheet に載る。空欄を受ける
+    ShortAxial,
 }
 
 /// 欄が自動入力にどう関わるか
@@ -233,7 +247,8 @@ impl SpliceField {
             | Self::RolledSection
             | Self::FixedOuterSection
             | Self::BuiltUp(_)
-            | Self::SectionKind => Part::Basis,
+            | Self::SectionKind
+            | Self::Member => Part::Basis,
             Self::Auto => Part::Auto,
             Self::Flange(_) | Self::Web(_) => Part::Joint,
             Self::BuiltUpSection
@@ -245,20 +260,23 @@ impl SpliceField {
             | Self::LongMoment
             | Self::ShortMoment
             | Self::LongShear
-            | Self::ShortShear => Part::Other,
+            | Self::ShortShear
+            | Self::LongAxial
+            | Self::ShortAxial => Part::Other,
         }
     }
 }
 
 impl Field for SpliceField {
     /// 値の置き場の順。入力の組の順（条件・断面・フランジ・ウェブ・存在応力）で、組の中は Sheet の順。
-    /// 断面の種類は断面の組の最後
+    /// 部材は条件の組の最後、断面の種類は断面の組の最後
     const ALL: &'static [Self] = &[
         Self::Grade,
         Self::BoltKind,
         Self::BoltSize,
         Self::Clearance,
         Self::Auto,
+        Self::Member,
         Self::RolledSection,
         Self::FixedOuterSection,
         Self::BuiltUpSection,
@@ -296,11 +314,13 @@ impl Field for SpliceField {
         Self::ShortMoment,
         Self::LongShear,
         Self::ShortShear,
+        Self::LongAxial,
+        Self::ShortAxial,
     ];
 
-    /// 名前と種類と初期値（Issue #168・#177）。断面は JIS `H-400×200×8×13`、SH は一覧の先頭、BH は
-    /// 600・200・9・19・0。条件は 400 級・S10T・M20・10 mm・自動入力オン。フランジとウェブは初期の条件と断面の
-    /// 標準の決め方の値（[`initial_joint_text`]）。存在応力は空欄
+    /// 名前と種類と初期値（Issue #168・#177・#182）。断面は JIS `H-400×200×8×13`、SH は一覧の先頭、BH は
+    /// 600・200・9・19・0。条件は 400 級・S10T・M20・10 mm・自動入力オン・梁。フランジとウェブは初期の条件と
+    /// 断面の標準の決め方の値（[`initial_joint_text`]）。存在応力は空欄
     fn definition(self) -> Definition {
         let (name, kind) = match self {
             Self::Grade => (
@@ -335,6 +355,16 @@ impl Field for SpliceField {
             ),
             Self::Clearance => ("c（mm）", Kind::number(false, INITIAL_CLEARANCE)),
             Self::Auto => ("自動入力", Kind::Check { initial: true }),
+            Self::Member => (
+                "部材",
+                Kind::Choice {
+                    options: MEMBERS
+                        .iter()
+                        .map(|&(_, symbol, name)| (symbol, name))
+                        .collect(),
+                    initial: member_symbol(Member::Beam),
+                },
+            ),
             Self::RolledSection => (
                 "断面",
                 Kind::Candidates {
@@ -398,12 +428,35 @@ impl Field for SpliceField {
             Self::ShortMoment => ("短期 M（kN·m）", Kind::number(true, "")),
             Self::LongShear => ("長期 Q（kN）", Kind::number(true, "")),
             Self::ShortShear => ("短期 Q（kN）", Kind::number(true, "")),
+            Self::LongAxial => ("長期 N（kN）", Kind::number(true, "")),
+            Self::ShortAxial => ("短期 N（kN）", Kind::number(true, "")),
         };
         Definition {
             name: name.into(),
             kind,
         }
     }
+}
+
+/// 部材の選択肢と記号（`G`・`C`）と切り替えの名前。並びは切り替えの順
+const MEMBERS: [(Member, char, &str); 2] = [(Member::Beam, 'G', "梁"), (Member::Column, 'C', "柱")];
+
+/// 部材の欄の記号
+pub fn member_symbol(member: Member) -> char {
+    MEMBERS
+        .iter()
+        .find(|(m, _, _)| *m == member)
+        .map(|(_, symbol, _)| *symbol)
+        .expect("部材は選択肢に載る")
+}
+
+/// 選んでいる部材
+pub fn member(inputs: &SpliceInputs) -> Member {
+    from_symbol(
+        &MEMBERS.map(|(member, _, _)| member),
+        member_symbol,
+        inputs.choice(SpliceField::Member),
+    )
 }
 
 /// 母材の級の選択肢と記号（`4`・`5`）
@@ -630,13 +683,18 @@ fn web_rows() -> Vec<Row<SpliceField>> {
     ]
 }
 
-/// 入力の組「存在応力」の行。長期と短期の M、長期と短期の Q
-fn force_rows() -> Vec<Row<SpliceField>> {
-    use SpliceField::*;
-    vec![
-        vec![LongMoment, ShortMoment].into(),
-        vec![LongShear, ShortShear].into(),
-    ]
+/// 入力の組「存在応力」の行。長期と短期の M、長期と短期の Q、柱は 3 行目に長期と短期の N（ほかの欄の場所は
+/// 部材で動かない）
+fn force_rows(member: Member) -> Vec<Row<SpliceField>> {
+    use SpliceField as S;
+    let mut rows = vec![
+        vec![S::LongMoment, S::ShortMoment].into(),
+        vec![S::LongShear, S::ShortShear].into(),
+    ];
+    if member == Member::Column {
+        rows.push(vec![S::LongAxial, S::ShortAxial].into());
+    }
+    rows
 }
 
 /// 圧延 H 形鋼の一覧の候補。呼称（`400×200`）でも当たるので、呼称で打つと裏サイズも残る
@@ -836,8 +894,9 @@ impl TableState {
     }
 }
 
-/// 継手の諸元を決める前提。断面・母材の級・高力ボルト・クリアランス
+/// 継手の諸元を決める前提。部材・断面・母材の級・高力ボルト・クリアランス
 struct Basis {
+    member: Member,
     section: SectionRef,
     grade: SteelClass,
     bolt: BoltSpec,
@@ -848,6 +907,11 @@ struct Basis {
 fn basis(reading: &mut Reading<'_, SpliceField>) -> Basis {
     let section = section(reading);
     Basis {
+        member: from_symbol(
+            &MEMBERS.map(|(member, _, _)| member),
+            member_symbol,
+            reading.choice(SpliceField::Member),
+        ),
         section,
         grade: from_symbol(
             &GRADES.map(|(grade, _)| grade),
@@ -870,14 +934,14 @@ fn basis(reading: &mut Reading<'_, SpliceField>) -> Basis {
     }
 }
 
-/// 自動入力が埋める継手の諸元と出どころ。標準の継手の表に行があれば表の値、無ければ標準の決め方の値。
-/// 標準の決め方の範囲外なら理由
+/// 自動入力が埋める継手の諸元と出どころ。部材の標準の継手の表に行があれば表の値、無ければ部材の標準の決め方の
+/// 値。標準の決め方の範囲外なら理由
 fn standard(
     basis: &Basis,
     tables: &TableState,
 ) -> Result<(Origin, FlangeSplice, WebSplice), OutOfRange> {
     if let Some(found) = standard_splice(
-        Member::Beam,
+        basis.member,
         basis.section,
         basis.grade,
         basis.bolt,
@@ -885,14 +949,15 @@ fn standard(
     ) {
         return Ok(found);
     }
-    let (flange, web, _) = standard_beam_splice(
-        &SectionInput::from(basis.section),
-        basis.grade,
-        basis.bolt,
-        basis.clearance,
-    )?;
+    let section = SectionInput::from(basis.section);
+    let (flange, web, _) = match basis.member {
+        Member::Beam => standard_beam_splice(&section, basis.grade, basis.bolt, basis.clearance),
+        Member::Column => {
+            standard_column_splice(&section, basis.grade, basis.bolt, basis.clearance)
+        }
+    }?;
     Ok((
-        rules_origin(Member::Beam, basis.section, tables.tables()),
+        rules_origin(basis.member, basis.section, tables.tables()),
         flange,
         web,
     ))
@@ -921,7 +986,8 @@ pub fn edit(
 }
 
 /// 計算核が条件か断面の欄（断面・呼び径・クリアランス）を不正とするか。その検査は継手の欄に依らないので、
-/// 継手は読んだ値のままでよい。不正なら欄の理由が出るので、標準の決め方の範囲外とは言い直さない
+/// 継手は読んだ値のままでよい。不正なら欄の理由が出るので、標準の決め方の範囲外とは言い直さない。柱継手の検査は
+/// 同じ欄の梁継手の検査なので、部材に依らず梁継手で確かめる
 fn refuses_basis(basis: &Basis, flange: FlangeSplice, web: WebSplice) -> bool {
     let input = BeamSpliceInput {
         section: SectionInput::from(basis.section),
@@ -1026,16 +1092,28 @@ fn joint(reading: &mut Reading<'_, SpliceField>) -> (FlangeSplice, WebSplice, bo
     (flange, web, paired)
 }
 
-/// 存在応力の欄を読む。空欄は無し、負も受ける（検定は大きさ）。梁継手は N を持たない
-fn forces(reading: &mut Reading<'_, SpliceField>) -> Forces {
-    let mut set = |m, q| ForceSet {
+/// 存在応力の欄を読む。空欄は無し、負も受ける（検定は大きさ）。N は柱だけ読み、梁は N の欄に文字があっても
+/// 読まない（欄は Sheet に無く、理由も出さない）
+fn forces(reading: &mut Reading<'_, SpliceField>, member: Member) -> Forces {
+    let column = member == Member::Column;
+    let mut set = |m, q, n| ForceSet {
         m: reading.optional_number(m).map(Moment::knm),
         q: reading.optional_number(q).map(Force::kn),
-        n: None,
+        n: column
+            .then(|| reading.optional_number(n).map(Force::kn))
+            .flatten(),
     };
     Forces {
-        long: set(SpliceField::LongMoment, SpliceField::LongShear),
-        short: set(SpliceField::ShortMoment, SpliceField::ShortShear),
+        long: set(
+            SpliceField::LongMoment,
+            SpliceField::LongShear,
+            SpliceField::LongAxial,
+        ),
+        short: set(
+            SpliceField::ShortMoment,
+            SpliceField::ShortShear,
+            SpliceField::ShortAxial,
+        ),
     }
 }
 
@@ -1067,9 +1145,8 @@ fn screen_field(kind: SectionKind, field: CalcField) -> Option<SpliceField> {
         CalcField::LongShear => S::LongShear,
         CalcField::ShortMoment => S::ShortMoment,
         CalcField::ShortShear => S::ShortShear,
-        CalcField::LongAxial | CalcField::ShortAxial => {
-            unreachable!("梁継手は N を入れない")
-        }
+        CalcField::LongAxial => S::LongAxial,
+        CalcField::ShortAxial => S::ShortAxial,
     })
 }
 
@@ -1102,6 +1179,31 @@ fn designation(section: SectionRef) -> String {
     }
 }
 
+/// 計算核の解。部材で梁継手か柱継手の解（どちらも大きいので箱に入れる）
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpliceSolution {
+    Beam(Box<BeamSpliceSolution>),
+    Column(Box<ColumnSpliceSolution>),
+}
+
+impl SpliceSolution {
+    /// ボルト配置の寸法
+    pub fn layout(&self) -> &BoltLayout {
+        match self {
+            Self::Beam(solution) => &solution.layout,
+            Self::Column(solution) => &solution.layout,
+        }
+    }
+
+    /// 警告。[`Warning`] の宣言の順
+    pub fn warnings(&self) -> &[Warning] {
+        match self {
+            Self::Beam(solution) => &solution.warnings,
+            Self::Column(solution) => &solution.warnings,
+        }
+    }
+}
+
 /// 入力から読んだもの。入力の組の記録、部材、読んだ継手と計算核の解。性能の表・姿図・継手リスト・表の読み方の
 /// 画面は、部材と継手と解をここから読む
 #[derive(Debug, Clone, PartialEq)]
@@ -1110,24 +1212,25 @@ pub struct BoltedSpliceOutcome {
     pub record: InputRecord<SpliceField>,
     /// 断面。断面の欄に理由があれば無い
     pub section: Option<HSection>,
-    /// 部材。今はいつも梁（柱は Issue #182）
+    /// 部材。部材の欄の値で、読めない欄があっても決まる
     pub member: Member,
     /// 読んだ継手。読めない欄があれば無い（計算核の入口が不正とした欄があっても読める）。id は 0、備考は空
     pub splice: Option<Splice>,
-    /// 計算核の解。理由が 1 つでもあれば無い
-    pub solution: Option<BeamSpliceSolution>,
+    /// 計算核の解。部材の解で、理由が 1 つでもあれば無い
+    pub solution: Option<SpliceSolution>,
     /// 自動入力がオンで、標準の決め方の範囲外のときの理由。フランジとウェブの欄は前の値のまま
     pub out_of_range: Option<OutOfRange>,
 }
 
 impl BoltedSpliceOutcome {
-    /// 入力を 1 回読み、計算核を呼ぶ。出どころは、自動入力がオフなら手で入れた継手、オンなら自動入力が埋める元
-    /// （標準の決め方の範囲外なら手で入れた継手と範囲外の理由。条件か断面の欄が読めないか、計算核がそれを
-    /// 不正とすれば、出どころも範囲外の理由も無い）
+    /// 入力を 1 回読み、部材の計算核を呼ぶ。出どころは、自動入力がオフなら手で入れた継手、オンなら自動入力が
+    /// 埋める元（標準の決め方の範囲外なら手で入れた継手と範囲外の理由。条件か断面の欄が読めないか、計算核が
+    /// それを不正とすれば、出どころも範囲外の理由も無い）
     pub fn from_inputs(inputs: &SpliceInputs, tables: &TableState) -> Self {
         let mut reading = inputs.reading();
         let kind = SectionKind::from_symbol(reading.choice(SpliceField::SectionKind));
         let basis = basis(&mut reading);
+        let member = basis.member;
         let section_read = section_is_read(&reading, kind);
         let basis_read = !reading.has_reasons();
         if section_read {
@@ -1135,12 +1238,12 @@ impl BoltedSpliceOutcome {
             if let Some(f) = dimensions.standard_strength(basis.grade) {
                 reading.show(SpliceField::StandardStrength, at_place(f.as_n_per_mm2(), 0));
             }
-            if let Some(rank) = dimensions.width_thickness_rank(Member::Beam, basis.grade) {
+            if let Some(rank) = dimensions.width_thickness_rank(member, basis.grade) {
                 reading.show(SpliceField::Rank, rank.symbol());
             }
         }
         let (flange, web, paired) = joint(&mut reading);
-        let forces = forces(&mut reading);
+        let forces = forces(&mut reading, member);
         let read = !reading.has_reasons();
         let auto = reading.checked(SpliceField::Auto);
         let (origin, out_of_range) = if !auto {
@@ -1163,8 +1266,8 @@ impl BoltedSpliceOutcome {
             forces,
         };
         let solution = if section_read && paired {
-            match beam::check(&input) {
-                Ok(checked) => Some(beam::evaluate(&checked)),
+            match solve(member, input) {
+                Ok(solution) => Some(solution),
                 Err(invalid) => {
                     let across = [
                         SpliceField::BuiltUp(Dimension::Tw),
@@ -1183,13 +1286,13 @@ impl BoltedSpliceOutcome {
         };
         let solution = solution.filter(|_| !reading.has_reasons());
         if let Some(solution) = &solution {
-            for warning in &solution.warnings {
+            for warning in solution.warnings() {
                 reading.warn(warning_fields(warning), warning.to_string());
             }
         }
         let splice = origin.filter(|_| read).map(|origin| Splice {
             id: 0,
-            member: Member::Beam,
+            member,
             section: basis.section,
             grade: basis.grade,
             bolt: basis.bolt,
@@ -1205,7 +1308,7 @@ impl BoltedSpliceOutcome {
         Self {
             record: reading.finish(),
             section: section_read.then(|| basis.section.dimensions()),
-            member: Member::Beam,
+            member,
             splice,
             solution,
             out_of_range,
@@ -1237,6 +1340,27 @@ impl BoltedSpliceOutcome {
         self.splice
             .as_ref()
             .map(|splice| origin_label(&splice.origin))
+    }
+}
+
+/// 部材の計算核で、検査を通れば解、通らなければ不正な欄
+fn solve(member: Member, input: BeamSpliceInput) -> Result<SpliceSolution, Vec<InvalidInput>> {
+    match member {
+        Member::Beam => beam::check(&input)
+            .map(|checked| SpliceSolution::Beam(Box::new(beam::evaluate(&checked)))),
+        Member::Column => {
+            let input = ColumnSpliceInput {
+                section: input.section,
+                grade: input.grade,
+                bolt: input.bolt,
+                clearance: input.clearance,
+                flange: input.flange,
+                web: input.web,
+                forces: input.forces,
+            };
+            column::check(&input)
+                .map(|checked| SpliceSolution::Column(Box::new(column::evaluate(&checked))))
+        }
     }
 }
 
@@ -1273,16 +1397,17 @@ fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>
     }
 }
 
-/// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（条件、断面、見出し
-/// 「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の検定比、検定の
-/// 表。右の列に表「ボルト」「ボルト配置の寸法（mm）」（姿図は後の Issue がこの上に置く）。スマホでは右の列が
-/// 検定の後に来る。欄を変えるのはどれもページの関数 [`edit`]
+/// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（部材の切り替えと条件、
+/// 断面、見出し「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の
+/// 検定比、検定の表。右の列に表「ボルト」「ボルト配置の寸法（mm）」（姿図は後の Issue がこの上に置く）。スマホでは
+/// 右の列が検定の後に来る。欄を変えるのはどれもページの関数 [`edit`]
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
     let mut inputs = use_inputs::<SpliceField>();
     let outcome =
         use_memo(move || BoltedSpliceOutcome::from_inputs(&inputs.read(), &TableState::default()));
     let kind = section_kind(&inputs.read());
+    let member = member(&inputs.read());
     let mut onedit = move |(field, value): (SpliceField, String)| {
         edit(&mut inputs.write(), field, value, &TableState::default());
     };
@@ -1292,13 +1417,30 @@ pub(crate) fn BoltedSplicePage() -> Element {
     let out_of_range = outcome.read().out_of_range.map(|reason| reason.to_string());
     let result = outcome.read().clone();
     let grade = grade(&inputs.read());
-    let entered = tables::forces_entered(&inputs.read());
+    let entered = tables::forces_entered(&inputs.read(), member);
+    let mut force_notes = vec!["空欄の量は検定しない".to_string()];
+    match member {
+        Member::Beam => force_notes.push("継手の位置の応力を入れる。符号は問わない".into()),
+        Member::Column => force_notes.extend([
+            "継手の位置の応力を入れる。M と Q の符号は問わない".into(),
+            "N は圧縮を正で入れる".into(),
+        ]),
+    }
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
                 Column {
                     InputGroup {
                         inputs,
+                        switch: rsx! {
+                            Switch {
+                                label: "部材",
+                                names: MEMBERS.map(|(_, _, name)| name).to_vec(),
+                                pressed: MEMBERS.iter().position(|(m, _, _)| *m == member).expect("部材は MEMBERS に載る"),
+                                symbols: false,
+                                onpress: move |index: usize| onedit((SpliceField::Member, MEMBERS[index].1.to_string())),
+                            }
+                        },
                         layout: Layout::RowHeads(condition_rows()),
                         notes: vec![
                             "自動入力は、フランジとウェブの欄を標準の継手の表か標準の決め方で埋める".into(),
@@ -1353,11 +1495,8 @@ pub(crate) fn BoltedSplicePage() -> Element {
                     tables::PerformanceTables { outcome: result.clone(), grade }
                     InputGroup {
                         inputs,
-                        layout: Layout::RowHeads(force_rows()),
-                        notes: vec![
-                            "空欄の量は検定しない".into(),
-                            "継手の位置の応力を入れる。符号は問わない".into(),
-                        ],
+                        layout: Layout::RowHeads(force_rows(member)),
+                        notes: force_notes,
                         record,
                         onedit,
                         tables::DemandSummary { outcome: result.clone(), entered }
