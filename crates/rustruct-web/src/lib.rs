@@ -76,10 +76,11 @@ pub use bolted_splice::table_state::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };
 pub use bolted_splice::{
-    BoltedSpliceOutcome, Dimension, FlangeField, ListChange, STANDARD_TABLE_NAME, SectionKind,
-    SpliceField, SpliceInputs, SpliceListState, SpliceSolution, TableState, WebField, add_to_list,
-    edit, grade_symbol, kind_symbol, member, member_symbol, origin_label, section_kind,
-    size_symbol, tables_read,
+    BoltedSpliceOutcome, Differs, Dimension, FlangeField, ImportStep, ListChange, Opened, Opening,
+    STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceInputs, SpliceListState, SpliceSolution,
+    TableState, WebField, add_to_list, edit, export_file_name, export_json, grade_symbol, import,
+    kind_symbol, member, member_symbol, open, origin_label, read_list, replace_question,
+    rewrite_in_list, section_kind, size_symbol, standard_differs, tables_read,
 };
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};

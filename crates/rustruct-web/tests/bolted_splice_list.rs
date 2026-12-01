@@ -1,6 +1,9 @@
 //! 継手リストのページ（Issue #180）: `/tools/bolted-splice/list` の行の Sheet と 2 つの表、リストを変える
 //! 1 つの入口（`SpliceListState::change`）。リストは `render_path_with` で渡して描く。継手の諸元は標準の決め方の
 //! 値で、性能の期待値は計算核の表示値から作る（数を書き写さない）。
+//!
+//! 書き出し・読み込み・表と違う継手の注記（Issue #184）は、ファイルの入出力の手前の、文字 ↔ リストの関数と
+//! リストの操作の関数で見る。
 
 mod common;
 use common::markup::{self, elements};
@@ -13,12 +16,18 @@ use rustruct_calc::bolted_splice::standard::standard_beam_splice;
 use rustruct_types::bolted_splice::{
     BoltSpec, ForceSet, Forces, Origin, SectionRef, Splice, SpliceList, StandardTable,
 };
+use rustruct_types::bolted_splice::{
+    FlangeSplice, Rejected, SectionDims, SpliceError, StandardSpliceRow, StandardSpliceTable,
+    WebSplice,
+};
 use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
-    ListChange, STANDARD_TABLE_NAME, SpliceListState, render_path, render_path_with,
+    Differs, ImportStep, ListChange, STANDARD_TABLE_NAME, SpliceListState, TableState,
+    export_file_name, export_json, import, read_list, render_path, render_path_with,
+    replace_question, standard_differs,
 };
 
 const PATH: &str = "/tools/bolted-splice/list";
@@ -260,11 +269,11 @@ fn the_row_sheet_has_number_joint_remark_and_detail() {
     // 行を選ぶまで、行の操作は使えない
     assert_in_order(
         &text_of(main),
-        &["上へ", "下へ", "消す", "行を選ぶと使える", "番号"],
+        &["上へ", "下へ", "消す", "開く", "行を選ぶと使える", "番号"],
     );
     assert_eq!(
         markup::count_tags(main, "button", &[("disabled", "true")]),
-        3,
+        4,
         "{main}"
     );
     assert!(!text_of(main).contains("元に戻す"));
@@ -482,4 +491,315 @@ fn the_ssg_html_has_the_heading_and_the_row_actions_only() {
     {
         assert!(!text.contains(absent), "{absent}: {text}");
     }
+}
+
+// ---- 書き出し・読み込み（Issue #184）
+
+/// 備考と詳細の印を付けた 3 件
+fn noted() -> SpliceList {
+    let mut state = state();
+    state.change(ListChange::Remark(1, "2 階 大梁".to_owned()));
+    state.change(ListChange::Detailed(3, true));
+    state.list().clone()
+}
+
+/// 書き出した JSON は保存形式の 2 字下げの整形で、読み込むと同じリストになる（読めない継手は無い）
+#[test]
+fn an_exported_list_reads_back_as_the_same_list() {
+    let list = noted();
+    let text = export_json(&list);
+    assert!(
+        text.starts_with(
+            "{\n  \"version\": 1,\n  \"tool\": \"bolted-splice\",\n  \"splices\": [\n    {"
+        ),
+        "{text}"
+    );
+    let loaded = read_list(&text).expect("読める");
+    assert_eq!(loaded.list, list);
+    assert_eq!(loaded.rejected, []);
+    let mut empty = SpliceListState::default();
+    assert_eq!(import(&mut empty, &text), Ok(ImportStep::Replaced));
+    assert_eq!(empty.list(), &list);
+    assert_eq!(export_json(empty.list()), text);
+}
+
+/// ファイル名は書き出した日の YYYYMMDD
+#[test]
+fn the_file_is_named_by_the_day_it_is_exported() {
+    assert_eq!(
+        export_file_name(2026, 12, 1),
+        "bolted-splice-list-20261201.json"
+    );
+    assert_eq!(
+        export_file_name(2027, 3, 31),
+        "bolted-splice-list-20270331.json"
+    );
+}
+
+/// 読み込めない 3 つの場合（JSON でない、`tool` が違う、`version` が新しい）は理由を返し、リストは変えない
+#[test]
+fn an_unreadable_file_leaves_the_list_and_says_why() {
+    for (text, reason) in [
+        ("継手", "ファイルの形が読めない（"),
+        (
+            r#"{"version": 1, "tool": "slab-thickness", "splices": []}"#,
+            "継手リストのファイルではない",
+        ),
+        (
+            r#"{"version": 2, "tool": "bolted-splice", "splices": []}"#,
+            "新しい版（2）のファイルで読めない",
+        ),
+    ] {
+        for mut list in [SpliceListState::default(), state()] {
+            let before = list.clone();
+            let error = import(&mut list, text).expect_err(text);
+            assert!(error.to_string().starts_with(reason), "{text}: {error}");
+            assert_eq!(list, before, "{text}");
+        }
+    }
+}
+
+/// `text` の 2 番目の継手の断面の名を一覧に無い名にした JSON
+fn with_unknown_second_section(text: &str) -> String {
+    let second = text
+        .match_indices("\"designation\": \"H-600×200×11×17\"")
+        .next()
+        .expect("2 番目の継手の断面")
+        .0;
+    format!(
+        "{}\"designation\": \"H-999×999×9×9\"{}",
+        &text[..second],
+        &text[second + "\"designation\": \"H-600×200×11×17\"".len()..]
+    )
+}
+
+/// 一部の継手だけ読めないときは、読めた継手で置き換え、読めない継手は表「読めなかった継手」の行に位置・id・理由を
+/// 出して残す。次に読み込むと消える
+#[test]
+fn a_file_with_an_unreadable_splice_replaces_with_the_rest_and_lists_why() {
+    let text = with_unknown_second_section(&export_json(&three()));
+    let mut list = SpliceListState::default();
+    assert_eq!(import(&mut list, &text), Ok(ImportStep::Replaced));
+    assert_eq!(ids(&list), [1, 3]);
+    assert_eq!(
+        list.rejected(),
+        [Rejected {
+            position: 1,
+            id: Some(2),
+            reason: SpliceError::UnknownSection {
+                list: HSectionList::Rolled,
+                designation: "H-999×999×9×9".into(),
+            },
+        }]
+    );
+    let html = render_path_with(PATH, list.clone());
+    assert_eq!(
+        table_rows(&html, "読めなかった継手"),
+        [["2", "2", "断面「H-999×999×9×9」が一覧に無い"]]
+    );
+    assert_eq!(sheet_rows(&html).len(), 2);
+    list.change(ListChange::Replace(Box::new(
+        read_list(&export_json(&three())).expect("読める"),
+    )));
+    assert_eq!(list.rejected(), []);
+    let html = render_path_with(PATH, list);
+    assert!(!html.contains("読めなかった継手"), "{html}");
+}
+
+/// 空でないリストへの読み込みは、置き換える前に確かめる（今の件数と読み込んだ件数）。「やめる」ならリストは変わらず、
+/// 「置き換える」なら読み込んだリストになる。足し合わせはしない
+#[test]
+fn importing_into_a_list_asks_first_and_cancelling_keeps_it() {
+    let incoming = SpliceList::from_splices(three().splices()[..2].to_vec());
+    let text = export_json(&incoming);
+    let mut list = state();
+    let Ok(ImportStep::Confirm(loaded)) = import(&mut list, &text) else {
+        panic!("確かめる");
+    };
+    assert_eq!(list, state());
+    assert_eq!(
+        replace_question(list.len(), loaded.list.splices().len()),
+        "今の継手リスト（3 件）を、読み込んだ 2 件に置き換える"
+    );
+    // やめる: 読み込んだものを捨てる
+    drop(loaded);
+    assert_eq!(list, state());
+    let Ok(ImportStep::Confirm(loaded)) = import(&mut list, &text) else {
+        panic!("確かめる");
+    };
+    assert_eq!(list.change(ListChange::Replace(loaded)), None);
+    assert_eq!(list.list(), &incoming);
+}
+
+/// 書き出しと読み込みの操作は見出しの下の操作の並びにあり、SSG（リストがまだ無い）では使えない。リストが空なら
+/// 書き出せない
+#[test]
+fn the_file_actions_come_first_and_wait_for_the_list() {
+    let buttons = |html: &str| -> Vec<(String, bool)> {
+        let main = element(html, "main");
+        elements(main, "button")
+            .into_iter()
+            .map(|b| (text_of(b), markup::tags(b)[0].get("disabled").is_some()))
+            .filter(|(name, _)| name == "書き出す" || name == "読み込む")
+            .collect()
+    };
+    let ssg = render_path(PATH);
+    assert_eq!(
+        buttons(&ssg),
+        [
+            ("書き出す".to_string(), true),
+            ("読み込む".to_string(), true)
+        ]
+    );
+    assert_in_order(
+        &text_of(element(&ssg, "main")),
+        &["書き出す", "読み込む", "上へ"],
+    );
+    assert_eq!(
+        buttons(&render_path_with(PATH, SpliceList::default())),
+        [
+            ("書き出す".to_string(), true),
+            ("読み込む".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        buttons(&render_path_with(PATH, three())),
+        [
+            ("書き出す".to_string(), false),
+            ("読み込む".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        markup::count_tags(
+            &ssg,
+            "input",
+            &[("type", "file"), ("accept", "application/json,.json")]
+        ),
+        1,
+        "{ssg}"
+    );
+}
+
+/// 行の操作に「開く」があり、行を選ぶまで使えない
+#[test]
+fn the_row_actions_have_open() {
+    let html = render_path_with(PATH, three());
+    let main = element(&html, "main");
+    assert_in_order(&text_of(main), &["上へ", "下へ", "消す", "開く"]);
+    let open = elements(main, "button")
+        .into_iter()
+        .find(|b| text_of(b) == "開く")
+        .expect("「開く」がある");
+    assert!(markup::tags(open)[0].get("disabled").is_some(), "{open}");
+}
+
+// ---- 表と違う継手（Issue #184）。表は架空の行だけで作る（呼称 `TEST-n`）
+
+/// 架空の梁継手の表。断面 H-400×200×8×13 の行 `TEST-1` は、標準の決め方の継手の外添板を 3 mm 厚くしたもの
+fn fake_beam_table() -> StandardSpliceTable {
+    let s = splice(
+        Member::Beam,
+        "H-400×200×8×13",
+        true,
+        RULES,
+        Forces::default(),
+    );
+    let mut flange: FlangeSplice = s.flange;
+    flange.outer.t = Length::mm(flange.outer.t.as_mm() + 3.0);
+    let web: WebSplice = s.web;
+    let d = s.section.dimensions();
+    StandardSpliceTable {
+        schema: 1,
+        table: StandardTable::Beam,
+        revision: "2000-01-01".into(),
+        rows: vec![StandardSpliceRow {
+            name: Some("TEST-1".into()),
+            grade: SteelClass::C400,
+            shape: HSectionList::Rolled,
+            section: SectionDims {
+                h: d.h(),
+                b: d.b(),
+                tw: d.tw(),
+                tf: d.tf(),
+            },
+            bolt: BoltSize::M20,
+            flange,
+            web,
+            marks: None,
+        }],
+    }
+}
+
+/// 梁の表がどれも読めた状態（外法一定 H 形鋼の梁継手の表は行が無い）
+fn beam_tables_ready() -> TableState {
+    let mut state = TableState::default();
+    state.finish(StandardTable::Beam, Ok(fake_beam_table()));
+    state.finish(
+        StandardTable::FixedOuterBeam,
+        Ok(StandardSpliceTable {
+            schema: 1,
+            table: StandardTable::FixedOuterBeam,
+            revision: "2000-01-01".into(),
+            rows: vec![],
+        }),
+    );
+    state
+}
+
+/// 自動入力で標準の決め方の諸元を保存した継手は、表が読めてその行が違えば「標準の継手の表と違う」。表の諸元を
+/// 保存した継手は、表が読めなければ（今の埋める元は標準の決め方）「標準の決め方と違う」。手で入れた継手と、表を
+/// 読んでいる最中は比べない。諸元は保存した方のまま
+#[test]
+fn a_splice_unlike_the_current_table_is_noted_on_its_row() {
+    let rules = splice(
+        Member::Beam,
+        "H-400×200×8×13",
+        true,
+        RULES,
+        Forces::default(),
+    );
+    let row = &fake_beam_table().rows[0];
+    let from_table = Splice {
+        origin: row.origin(StandardTable::Beam),
+        flange: row.flange,
+        web: row.web,
+        ..rules.clone()
+    };
+    let manual = Splice {
+        auto: false,
+        origin: Origin::Manual,
+        ..rules.clone()
+    };
+    let ready = beam_tables_ready();
+    let mut missing = TableState::default();
+    for table in [StandardTable::Beam, StandardTable::FixedOuterBeam] {
+        missing.finish(table, Err(rustruct_web::TableStatus::Missing));
+    }
+    assert_eq!(standard_differs(&rules, &ready), Some(Differs::Table));
+    assert_eq!(standard_differs(&from_table, &ready), None);
+    assert_eq!(
+        standard_differs(&from_table, &missing),
+        Some(Differs::Rules)
+    );
+    assert_eq!(standard_differs(&rules, &missing), None);
+    assert_eq!(standard_differs(&manual, &ready), None);
+    assert_eq!(standard_differs(&rules, &TableState::default()), None);
+    let list = SpliceList::from_splices(vec![rules, from_table, manual]);
+    let html = render_path_with(PATH, (list.clone(), ready));
+    let joints: Vec<String> = sheet_rows(&html).into_iter().map(|(_, j)| j).collect();
+    assert!(
+        joints[0].ends_with("標準の決め方標準の継手の表と違う"),
+        "{joints:?}"
+    );
+    assert!(!joints[1].contains("違う"), "{joints:?}");
+    assert!(!joints[2].contains("違う"), "{joints:?}");
+    let html = render_path_with(PATH, (list, missing));
+    let joints: Vec<String> = sheet_rows(&html).into_iter().map(|(_, j)| j).collect();
+    assert!(
+        joints[1].ends_with(&format!(
+            "標準の継手（{STANDARD_TABLE_NAME}）標準の決め方と違う"
+        )),
+        "{joints:?}"
+    );
+    assert!(!joints[0].contains("違う"), "{joints:?}");
 }

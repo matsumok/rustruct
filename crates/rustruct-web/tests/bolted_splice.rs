@@ -12,21 +12,21 @@ use rustruct_calc::bolted_splice::column::{
     self, ColumnSpliceInput, ColumnSpliceSolution, ShearRatio,
 };
 use rustruct_calc::bolted_splice::standard::{standard_beam_splice, standard_column_splice};
-use rustruct_types::bolted_splice::SpliceList;
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, Forces, Origin, SectionDims, SectionRef,
     StandardSpliceRow, StandardSpliceTable, StandardTable, WebSplice,
 };
+use rustruct_types::bolted_splice::{Splice, SpliceList};
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
-    BoltedSpliceOutcome, Dimension, Fetched, FlangeField, PRIVATE_TABLES_PATH, STANDARD_TABLE_NAME,
-    SectionKind, SpliceField, SpliceInputs, SpliceListState, SpliceSolution, TableState,
-    TableStatus, WebField, add_to_list, edit, grade_symbol, kind_symbol, member_symbol,
-    member_tables, origin_label, read_response, render_path, render_path_with, size_symbol,
-    table_path, tables_read,
+    BoltedSpliceOutcome, Dimension, Fetched, FlangeField, ListChange, Opening, PRIVATE_TABLES_PATH,
+    STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceInputs, SpliceListState, SpliceSolution,
+    TableState, TableStatus, WebField, add_to_list, edit, grade_symbol, kind_symbol, member_symbol,
+    member_tables, open, origin_label, read_response, render_path, render_path_with,
+    rewrite_in_list, size_symbol, table_path, tables_read,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -2643,5 +2643,232 @@ fn the_static_html_is_drawn_while_the_tables_are_being_read() {
     assert_in_order(
         &text_of(element(&html, "main")),
         &["継手", "H-400×200×8×13　S10T M20", "標準の決め方"],
+    );
+}
+
+// ---- 継手を開いて書き換える（Issue #184）
+
+const SPLICE_PATH: &str = "/tools/bolted-splice";
+
+/// 結果の「継手」のボタンの文字と、主ボタン（`bg-ink`）か
+fn joint_buttons(html: &str) -> Vec<(String, bool)> {
+    let web = input_groups(element(html, "main"))[3];
+    elements(block(web, "継手"), "button")
+        .into_iter()
+        .map(|b| {
+            let primary = markup::tags(b)[0]
+                .get("class")
+                .is_some_and(|c| c.split(' ').any(|c| c == "bg-ink"));
+            (text_of(b), primary)
+        })
+        .collect()
+}
+
+/// 梁 2・柱 1 を継手の画面から足したリスト。2 番は短期の M を入れた梁で、備考と詳細の印を付ける
+fn screen_list() -> SpliceListState {
+    let mut list = SpliceListState::default();
+    add_to_list(&mut list, &outcome(|_| {}));
+    add_to_list(
+        &mut list,
+        &outcome(|i| type_in(i, SpliceField::ShortMoment, "100")),
+    );
+    add_to_list(&mut list, &outcome(to_column));
+    list.change(ListChange::Remark(2, "2 階 大梁".into()));
+    list.change(ListChange::Detailed(2, true));
+    list
+}
+
+/// 開くと継手のとおりの欄になり（埋め直さない）、読めば同じ継手。値を変えて書き換えると、その行だけが変わり、
+/// id・備考・詳細の印は残る。消した継手は書き換えない
+#[test]
+fn an_opened_splice_reads_back_and_rewriting_changes_only_its_row() {
+    let mut list = screen_list();
+    for splice in list.list().splices().to_vec() {
+        let (inputs, opened) = open(&splice);
+        assert_eq!(opened.id, splice.id);
+        let o = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+        let read = o.splice.expect("継手を読む");
+        assert_eq!(
+            Splice {
+                id: splice.id,
+                remark: splice.remark.clone(),
+                detailed: splice.detailed,
+                ..read
+            },
+            splice
+        );
+        assert_eq!(o.differs, None);
+    }
+    let second = list.list().splices()[1].clone();
+    let (mut inputs, opened) = open(&second);
+    type_in(&mut inputs, SpliceField::ShortMoment, "150");
+    let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+    let before = list.list().splices().to_vec();
+    assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(2));
+    let after = list.list().splices();
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[2], before[2]);
+    assert_eq!(after[1].id, 2);
+    assert_eq!(after[1].remark, "2 階 大梁");
+    assert!(after[1].detailed);
+    assert_eq!(after[1].forces.short.m, Some(Moment::knm(150.0)));
+    list.change(ListChange::Remove(2));
+    let removed = list.clone();
+    assert_eq!(rewrite_in_list(&mut list, &opened, &edited), None);
+    assert_eq!(list, removed);
+}
+
+/// 開いた継手の画面は、「リストの N 番を書き換える」（N は今の並び）を「リストに足す」の前に主ボタンで出し、
+/// 「リストに足す」は枠のボタンになる。開いていないか、開いた継手が消されていれば書き換えるボタンは無い
+#[test]
+fn an_opened_splice_offers_rewriting_its_row_first() {
+    let list = screen_list();
+    let second = list.list().splices()[1].clone();
+    let html = render_path_with(SPLICE_PATH, (list.clone(), Opening(second.clone())));
+    assert_eq!(
+        joint_buttons(&html),
+        [
+            ("リストの 2 番を書き換える".to_string(), true),
+            ("リストに足す".to_string(), false),
+        ]
+    );
+    assert_eq!(
+        values_of(input_groups(element(&html, "main"))[4], &["短期 M（kN·m）"]),
+        ["100"]
+    );
+    let mut moved = list.clone();
+    moved.change(ListChange::MoveUp(2));
+    let html = render_path_with(SPLICE_PATH, (moved, Opening(second.clone())));
+    assert_eq!(joint_buttons(&html)[0].0, "リストの 1 番を書き換える");
+    let mut removed = list.clone();
+    removed.change(ListChange::Remove(2));
+    let html = render_path_with(SPLICE_PATH, (removed, Opening(second)));
+    assert_eq!(joint_buttons(&html), [("リストに足す".to_string(), true)]);
+    let html = render_path_with(SPLICE_PATH, list);
+    assert_eq!(joint_buttons(&html), [("リストに足す".to_string(), true)]);
+}
+
+/// 架空の表から埋めて保存した継手を、表なしで開くと、欄・継手名称・出どころは保存した値のままで、今の埋める元
+/// （標準の決め方）と違うと注記する。そのまま書き換えても出どころは変わらない。表を読んでいる最中は注記しない。
+/// 自動入力をいったんオフにしてオンに戻すと、標準の値に揃う
+#[test]
+fn a_table_splice_opened_without_the_table_keeps_its_name_and_origin() {
+    let (saved, _) = outcome_with(&ready(fake_beam_tables()), |_, _| {});
+    let mut list = SpliceListState::default();
+    add_to_list(&mut list, &saved);
+    let splice = list.list().splices()[0].clone();
+    let row = &fake_beam_tables()[0].rows[0];
+    assert_eq!((splice.flange, splice.web), (row.flange, row.web));
+    let missing = failed(TableStatus::Missing);
+    let (mut inputs, opened) = open(&splice);
+    assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
+    let o = BoltedSpliceOutcome::from_opened(&inputs, &missing, Some(&opened));
+    assert_eq!(o.joint_name(), "TEST-1");
+    assert_eq!(
+        o.origin_label(),
+        Some(format!("標準の継手（{STANDARD_TABLE_NAME}）"))
+    );
+    assert_eq!(o.joint_notes(), ["標準の決め方と違う"]);
+    let html = render_path_with(
+        SPLICE_PATH,
+        (list.clone(), (Opening(splice.clone()), missing.clone())),
+    );
+    let web = input_groups(element(&html, "main"))[3];
+    assert_in_order(
+        &text_of(block(web, "継手")),
+        &[
+            "TEST-1",
+            &format!("標準の継手（{STANDARD_TABLE_NAME}）"),
+            "標準の決め方と違う",
+            "リストの 1 番を書き換える",
+        ],
+    );
+    assert_eq!(rewrite_in_list(&mut list, &opened, &o), Some(1));
+    assert_eq!(list.list().splices()[0].origin, splice.origin);
+    let loading = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+    assert_eq!(loading.joint_name(), "TEST-1");
+    assert_eq!(loading.differs, None);
+    edit(&mut inputs, SpliceField::Auto, "false", &missing);
+    edit(&mut inputs, SpliceField::Auto, "true", &missing);
+    assert_eq!(
+        joint_fields(&inputs),
+        joint_text(&initial_rules().0, &initial_rules().1)
+    );
+    let refilled = BoltedSpliceOutcome::from_opened(&inputs, &missing, Some(&opened));
+    assert_eq!(refilled.origin_label().as_deref(), Some("標準の決め方"));
+    assert_eq!(refilled.differs, None);
+}
+
+/// 標準の決め方で保存した継手を、表が読めて表の行がある状態で開くと「標準の継手の表と違う」。諸元と出どころは
+/// 保存した方のまま
+#[test]
+fn a_rules_splice_opened_with_the_table_is_noted_as_unlike_the_table() {
+    let mut list = SpliceListState::default();
+    add_to_list(&mut list, &outcome(|_| {}));
+    let splice = list.list().splices()[0].clone();
+    let (inputs, opened) = open(&splice);
+    let o = BoltedSpliceOutcome::from_opened(&inputs, &ready(fake_beam_tables()), Some(&opened));
+    assert_eq!(o.joint_notes(), ["標準の継手の表と違う"]);
+    assert_eq!(o.origin_label().as_deref(), Some("標準の決め方"));
+    let read = o.splice.expect("継手を読む");
+    assert_eq!((read.flange, read.web), (splice.flange, splice.web));
+}
+
+/// 架空の柱継手の表。初期の断面 H-400×200×8×13 の柱の行 `TEST-2`（柱の標準の決め方の継手の外添板を 3 mm 厚くしたもの）
+fn fake_column_table() -> StandardSpliceTable {
+    let section = listed(HSectionList::Rolled, INITIAL_SECTION);
+    let (mut flange, web) = column_rules(
+        section,
+        SteelClass::C400,
+        bolt(BoltKind::S10T, BoltSize::M20),
+    );
+    flange.outer.t = Length::mm(flange.outer.t.as_mm() + 3.0);
+    let mut row = fake_row(Some("TEST-2"), HSectionList::Rolled, INITIAL_SECTION);
+    row.flange = flange;
+    row.web = web;
+    fake_table(StandardTable::Column, vec![row])
+}
+
+/// 架空の柱の表を渡すと、柱の自動入力が表から埋まり、出どころが表の継手になる。その柱の継手を開くと、部材が柱に
+/// なり、柱の欄（N）と柱の結果が出る（#182 と #181 のつなぎ）
+#[test]
+fn a_column_splice_fills_from_a_column_table_and_opens_on_column() {
+    let table = fake_column_table();
+    let row = table.rows[0].clone();
+    let state = ready(vec![table]);
+    assert_eq!(state.status(Member::Column), TableStatus::Ready);
+    let (o, inputs) = outcome_with(&state, |i, t| {
+        edit(
+            i,
+            SpliceField::Member,
+            member_symbol(Member::Column).to_string(),
+            t,
+        )
+    });
+    assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
+    assert_eq!(o.member, Member::Column);
+    assert_eq!(o.joint_name(), "TEST-2");
+    assert_eq!(
+        o.origin_label(),
+        Some(format!("標準の継手（{STANDARD_TABLE_NAME}）"))
+    );
+    let html = render_path_with(SPLICE_PATH, (inputs, state.clone()));
+    let main = element(&html, "main");
+    assert_eq!(pressed(main), ["柱", "JIS"]);
+    assert_in_order(&text_of(main), &["TEST-2", "弱軸まわり", "長期 N（kN）"]);
+    let mut list = SpliceListState::default();
+    add_to_list(&mut list, &o);
+    let splice = list.list().splices()[0].clone();
+    let html = render_path_with(SPLICE_PATH, (list, (Opening(splice), state)));
+    let main = element(&html, "main");
+    assert_eq!(pressed(main), ["柱", "JIS"]);
+    assert_in_order(
+        &text_of(main),
+        &[
+            "TEST-2",
+            "リストの 1 番を書き換える",
+            "弱軸まわり",
+            "長期 N（kN）",
+        ],
     );
 }
