@@ -9,9 +9,10 @@
 ```
 main に push ──→ GitHub Actions ──→ 検査（fmt … test）──→ dx build --ssg ──→ スモークテスト（check-ssg.sh）
                                      ──→ stage-deploy.sh（404/index.html → 404.html）
+                                     ──→ 限定データを /private/ に足す（Access を確かめてから。配置の job の中で）
                                      ──→ wrangler deploy ──→ Worker「rustruct」の静的アセット ──→ rustruct.matsumok.com
                                      ──→ check-live.sh（本番 URL のスモークテスト）
-PR を開く／更新 ──→ 同じ検査・ビルド・スモークテスト・stage-deploy.sh ──→ wrangler preview --name pr-<番号>
+PR を開く／更新 ──→ 同じ検査・ビルド・スモークテスト・stage-deploy.sh ──→ 限定データを足す ──→ wrangler preview --name pr-<番号>
                                      ──→ https://pr-<番号>-rustruct.<サブドメイン>.workers.dev ──→ check-live.sh
                                      ──→ PR にコメント（1 つを書き換える）と deployment「preview」
 PR を閉じる ──→ wrangler preview delete
@@ -19,7 +20,7 @@ PR を閉じる ──→ wrangler preview delete
 
 - 設定は `wrangler.toml` 1 枚。Worker のスクリプト（JS）は無く、`assets` だけ。wrangler は CI が npm から落として使う道具で、リポジトリに Node の物は置かない
 - 配信物は `sh scripts/check.sh stage`（`scripts/stage-deploy.sh`）が作る `target/deploy`。SSG の出力との違いは not-found の置き場だけ（下の「not-found」）
-- CI の job は 検査→ビルド→スモークテスト（`check`）、本番配置（`deploy`）、プレビュー配置（`preview`）、掃除（`cleanup`）に分かれ、どこで落ちたかが job と step の名前で分かる。`deploy`・`preview`・`cleanup` は composite action `.github/actions/publish`（artifact を落とす → wrangler → `check-live.sh`。`cleanup` は wrangler だけ）を呼び、wrangler の版と認証はそこ 1 か所に書く。job が持つのは environment と PR のコメントだけ
+- CI の job は 検査→ビルド→スモークテスト（`check`）、本番配置（`deploy`）、プレビュー配置（`preview`）、掃除（`cleanup`）に分かれ、どこで落ちたかが job と step の名前で分かる。`deploy`・`preview`・`cleanup` は composite action `.github/actions/publish`（artifact を落とす → 限定データを足す → wrangler → `check-live.sh`。`cleanup` は wrangler だけ）を呼び、wrangler の版と認証はそこ 1 か所に書く。job が持つのは environment と PR のコメントだけ
 
 ## 一度だけ人がやること（Cloudflare 側）
 
@@ -74,9 +75,35 @@ CI の live（`scripts/check-live.sh`）は Access のサービストークン�
 
 1. **サービストークンを作る**。Access controls → Service credentials → Service Tokens → Create。名前は `rustruct-ci`、期限は無期限か長め。Client ID と Client Secret は一度しか表示されないので、その場で GitHub の Secrets（`CF_ACCESS_CLIENT_ID`、`CF_ACCESS_CLIENT_SECRET`）に Web UI から入れる
 2. **本番の Access アプリケーションを作る**。Access controls → Applications → Add → Self-hosted。ドメインは `rustruct.matsumok.com`（パスは空＝全体）。ポリシーは2つ: Allow（Include = Emails = root のメールアドレス）と Service Auth（Include = Service Token = `rustruct-ci`）
-3. **プレビューにも掛ける**。Workers & Pages → rustruct → Settings → Domains & Routes → workers.dev と Preview URLs の Cloudflare Access を有効にする。Access アプリケーションが自動で作られるので、2 と同じ2つのポリシーにそろえる
+3. **プレビューにも掛ける**。Workers & Pages → rustruct → 上のタブ「ドメイン」。「Worker URL」に、プロダクションの workers.dev のスイッチ（本番は workers.dev に出さないので切ったまま）とプレビューがある。プレビューの Cloudflare Access を有効にすると、「この URL には Access ポリシーが適用されています」と出る（2026-12-01 の画面）。Access アプリケーションが自動で作られるので、2 と同じ2つのポリシーにそろえる
 
-公開するとき: 2 のアプリケーションを消すか、パスを `/private/` に絞る。3 を無効にする（プレビューは閉じたままでもよい）。この節を消す。
+公開するとき: 下の「限定データ（/private/）」の「公開するとき」の順で、全体の Access を `/private/` だけに替える。この節を消す。
+
+## 限定データ（/private/）
+
+標準の継手の表などの限定データ（ADR site-0002）は、非公開のリポジトリ `matsumok/rustruct-data` に置き、配置の job（`deploy`・`preview`）の中で配信物の `/private/` に足す（ADR site-0024、Issue #172）。`check` job とその artifact には入れない（公開リポジトリの Actions の artifact は誰でも落とせる）。足すのは `.github/actions/publish` の step で、中身は `scripts/private-data.sh`。
+
+- **鍵**: rustruct-data に読むだけの deploy key `rustruct-ci` を登録し、秘密鍵を Secret `RUSTRUCT_DATA_DEPLOY_KEY` に入れてある（手順は Issue #165）。鍵が無い（fork の PR、Secret が無い）と、限定データを置かずに今までどおり配置し、Actions に注記「鍵が無いので限定データを置かない」を出す
+- **置く条件**: 置く前に `<配置先>/private/` を資格なしで取る（`sh scripts/private-data.sh probe <URL>`。手元でも回せる）。Cloudflare Access のログインへの転送（302・303 で、転送先が `*.cloudflareaccess.com`）か 401・403 のときだけ、rustruct-data の main を取り、`bolted-splice/` の `*.json` と `index.html` を配信用ディレクトリの `private/bolted-splice/` に写す（`sh scripts/private-data.sh add`）。それ以外（200 など）なら置かずに配置を続け、注記「Access が /private/ に無いので限定データを置かない」を出す
+- **確かめる住所**: 本番は `https://rustruct.matsumok.com/private/`、プレビューは `https://pr-<番号>-rustruct.matsumok-digital.workers.dev/private/`。`ci.yml` の job が action の入力 `private-probe-url` で渡す
+- **ログ**: JSON の中身は出さない。出すのはファイルの数と大きさだけで、置いたら注記「限定データを置いた（4 ファイル、計 … KB）」（3 つの表と `index.html`）
+- **落ちるとき**: 鍵が誤っていると「rustruct-data を取る」の step で、JSON のどれかの `schema` が 1 でない（または JSON として読めない）と「配信用ディレクトリに足す」の step で job が落ち、何も写さない。どちらも wrangler の前なので、本番は前の配置のまま
+- **プレビューの最初の配置**: 住所がまだ無い（名前解決できないか 404）なら、限定データを置かずに先に配置し、もう一度確かめる（10 秒おきに最大 1 分）。Access の応答なら限定データを足して、同じ job でもう一度配置する。2026-12-01 に確かめたときは、まだ無いプレビューの住所も Access のログインへ 302 を返したので、ふつうは最初の配置から置く
+- **live**: `check-live.sh` は、配信用ディレクトリの全ファイル（`private/` を含む）をサービストークンで取る今の検査に続けて、`private/` のファイルを 1 つ資格なしで取り、200 なら落とす。`index.html` は `<title>` を持つので今の検査に通る
+- **rustruct-data を直したとき**: 次の rustruct の配置で入る。本番とプレビューは同じ rustruct-data の main を置く。rustruct-data の push で配置し直す仕組みは作らない。急ぐなら、main の最後の run の「配置 (本番)」を Actions の「Re-run」でやり直す（artifact の残る 7 日の間）
+
+### 公開するとき
+
+公開前は全体の Access（上の「公開前の非公開」）が `/private/` も守っている。公開するときは、全体のアプリケーションを消す**前に**、パス `/private/` のアプリケーションを作る。順を逆にすると、その間は置いてある限定データが誰にでも見え、その間の配置は限定データを置かない。
+
+1. Zero Trust のダッシュボード → Access controls → Applications → Add → Self-hosted。ドメインは `rustruct.matsumok.com`、パスは `/private/`。ポリシーは 2 つ: Allow（Include = Everyone、ログインの方法はメールのワンタイム PIN）と Service Auth（Include = Service Token = `rustruct-ci`）
+2. `sh scripts/private-data.sh probe https://rustruct.matsumok.com/private/` が `access` を返すことを確かめる
+3. 全体（パスが空）のアプリケーションを消す。`https://rustruct.matsumok.com/` が資格なしで 200 になり、2 がまだ `access` を返すことを確かめる
+4. プレビューの Access（上の「公開前の非公開」の 3）は掛けたままにする。外すとプレビューの `/private/` を守るものが無くなる（そのときの配置は限定データを置かない）
+
+### 手元の dx serve
+
+手元の `dx serve` は既定では表を持たない。表で確かめる手順はチケット #181 がここに書く。
 
 ## 人の目で見ること
 
@@ -96,13 +123,14 @@ SSG は not-found を `404/index.html` に書く（dioxus-server は住所の下
 
 ## 手元から
 
-wrangler は手元に入れていない。配置は CI からだけ行う。どうしても手元から出すなら `npx wrangler@<版> deploy`（版は `.github/actions/publish/action.yml` の `wranglerVersion`。Node が要る。`CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を環境変数で）。恒常の道具にはしない（`docs/philosophy.md`: JS は自分で書かない）。
+wrangler は手元に入れていない。配置は CI からだけ行う。どうしても手元から出すなら `npx wrangler@<版> deploy`（版は `.github/actions/publish/action.yml` の step `wrangler-version`。Node が要る。`CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を環境変数で）。恒常の道具にはしない（`docs/philosophy.md`: JS は自分で書かない）。
 
 ## 困ったとき
 
 - **`deploy` が custom domain で落ちる**: トークンの Zone Resources に `matsumok.com` が無い、または `rustruct.matsumok.com` に既存の CNAME がある
-- **`preview` が URL を返さない**: workers.dev のサブドメインが未設定か、Worker の workers.dev 側のプレビュー URL が無効。ダッシュボードの Worker → Settings → Domains & Routes で workers.dev の Preview URLs を有効にする。`wrangler.toml` の `preview_urls = true` はこの設定を配置のたびに書き込む（省略すると既存の設定のまま）
+- **`preview` が URL を返さない**: workers.dev のサブドメインが未設定か、Worker の workers.dev 側のプレビュー URL が無効。ダッシュボードの Workers & Pages → rustruct → 上のタブ「ドメイン」の「Worker URL」で、プレビューを有効にする。`wrangler.toml` の `preview_urls = true` はこの設定を配置のたびに書き込む（省略すると既存の設定のまま）
 - **本番の未知の住所が 200 で `/` の中身になる**: `not_found_handling` が `single-page-application` になっているか、`404.html` が無い（`stage-deploy.sh` が走っていない）
 - **「live」が全住所 403**: ゾーン `matsumok.com` の WAF カスタムルールが GitHub の runner（米国の IP）を弾いている。2026-10-14 にルール「Japan」（国が JP でなければマネージドチャレンジ）がこれを起こし、`http.host ne "rustruct.matsumok.com"` を足して除外した。`check-live.sh` は 200 以外のとき `cf-mitigated` ヘッダと本文の先頭を出すので、そこに `challenge` や Cloudflare の文面があれば防御側。セキュリティ → WAF → カスタムルール と セキュリティ → イベント で突き止める。同じゾーンにあった「AI Audit - Block」（Nextcloud や Immich を置いていたころの名残。bingbot などを UA でブロック）は同日に削除した。検索エンジンに載せる準備は別の Issue（robots.txt、sitemap、ボット設定）
+- **限定データを置かない（注記が出る）**: 注記が「鍵が無い」なら Secret `RUSTRUCT_DATA_DEPLOY_KEY`、「Access が /private/ に無い」なら「限定データ（/private/）」の置く条件。手元から `sh scripts/private-data.sh probe <配置先>/private/` で同じ確かめを回せる
 - **WASM が読めない**: `check-live.sh` の Content-Type の行を見る。`application/wasm` でなければ拡張子か配信側の設定
-- **wrangler の版を上げる**: `.github/actions/publish/action.yml` の `wranglerVersion` 1 箇所。`preview` コマンドと `preview-url` 出力は 4.136.3 以上、wrangler-action は v4.1.3 以上（wrangler-action の action.yml に書かれている）
+- **wrangler の版を上げる**: `.github/actions/publish/action.yml` の step `wrangler-version` 1 箇所（2 つの wrangler の step が読む）。`preview` コマンドと `preview-url` 出力は 4.136.3 以上、wrangler-action は v4.1.3 以上（wrangler-action の action.yml に書かれている）

@@ -11,6 +11,8 @@
 # hydration の成否はブラウザが要るので見ない（scripts/hydrate-check.sh に URL を渡す）。
 # 公開前はサイト全体に Cloudflare Access が掛かっている（docs/deploy.md の「公開前の非公開」）。環境変数
 # CF_ACCESS_CLIENT_ID と CF_ACCESS_CLIENT_SECRET（Access のサービストークン）があれば、そのヘッダを付けて通る。
+# 限定データ（配信用ディレクトリの private/。配置の job が足す。ADR site-0024）があれば、そのうち 1 つを資格なしでも取り、
+# 200 なら落とす（Access が /private/ を守っていない。限定データが誰にでも見える）。
 # set -e は付けない。curl が失敗しても status 000 の NG として続け、落ちている点を全部並べる。
 set -u
 url=${1:?URL を渡す（例: https://rustruct.matsumok.com）}
@@ -49,9 +51,13 @@ token_shape() {
   echo "$shape"
 }
 
-# fetch 住所 保存先 → 標準出力に status、Location は $dir/location に
+# 資格なしで取るときの設定（空）
+bare=$dir/bare.curlrc
+: >"$bare"
+
+# fetch 住所 保存先 [curl の設定] → 標準出力に status、Location は $dir/location に。設定の既定はサービストークン
 fetch() {
-  curl -sS -K "$auth" -o "$2" -D "$dir/headers" -w '%{http_code}' "$url$1" </dev/null
+  curl -q -sS -K "${3:-$auth}" -o "$2" -D "$dir/headers" -w '%{http_code}' "$url$1" </dev/null
   sed -n 's/^[Ll]ocation: *//p' "$dir/headers" | tr -d '\r' >"$dir/location"
 }
 # 直前の fetch が弾かれた理由の手がかり。Cloudflare の防御（Bot Fight Mode、WAF）は cf-mitigated を付ける。
@@ -96,6 +102,16 @@ done
 # HTML の <title> の行（無ければ空）。配信用ディレクトリのものと届いたものを突き合わせる
 title() { grep -o '<title>[^<]*</title>' "$1" | head -n 1; }
 
+# 配信用ディレクトリのファイル（./ を外したもの）の住所
+address_of() {
+  case "$1" in
+    index.html) echo / ;;
+    */index.html) echo "/${1%index.html}" ;;
+    *.html) echo "/${1%.html}" ;; # auto-trailing-slash は x.html を /x で配る
+    *) echo "/$1" ;;
+  esac
+}
+
 # 配信用ディレクトリのファイルを名前順に 1 つずつ。404.html は住所を持たないので下の未知の住所で見る。
 # /root/ に Cloudflare Access を掛けたら（docs/stack.md）、サービストークンをそのポリシーにも入れない限り
 # root/index.html の住所は 200 でなくなる
@@ -103,12 +119,10 @@ title() { grep -o '<title>[^<]*</title>' "$1" | head -n 1; }
 redirect=
 while read -r file; do
   file=${file#./}
+  [ "$file" = 404.html ] && continue
+  address=$(address_of "$file")
   case "$file" in
-    404.html) continue ;;
-    index.html) address=/ ;;
-    */index.html) address=/${file%index.html}; [ -n "$redirect" ] || redirect=${address%/} ;;
-    *.html) address=/${file%.html} ;; # auto-trailing-slash は x.html を /x で配る
-    *) address=/$file ;;
+    */index.html) [ -n "$redirect" ] || redirect=${address%/} ;;
   esac
   fetch_fresh "$address" "$dir/got"
   [ "$status" = 200 ] || { ng "$address が 200 でない: $status$(why)"; continue; }
@@ -129,6 +143,20 @@ if [ -n "$redirect" ]; then
     307|308) grep -qF "$redirect/" "$dir/location" || ng "$redirect の転送先が $redirect/ でない: $(cat "$dir/location")" ;;
     *) ng "$redirect が転送されない: $status" ;;
   esac
+fi
+
+# 限定データは Access の後ろにある。上でサービストークンで届いたものの 1 つ（名前順の最初）を資格なしで取り、200 なら NG。
+# 本文は見ない・出さない（限定データの中身をログに出さない）
+private=$(sed -n 's|^\./||; /^private\//p' "$dir/files" | head -n 1)
+if [ -n "$private" ]; then
+  address=$(address_of "$private")
+  status=$(fetch "$address" "$dir/private.got" "$bare")
+  rm -f "$dir/private.got"
+  if [ "$status" = 200 ]; then
+    ng "$address が資格なしで 200（Access が /private/ を守っていない。限定データが誰にでも見える）"
+  else
+    echo "限定データ: $address は資格なしで $status"
+  fi
 fi
 
 # 未知の住所は 404 で not-found の本文（not_found_handling = "404-page"）。本文は配信用ディレクトリの 404.html と <title> で見る。
