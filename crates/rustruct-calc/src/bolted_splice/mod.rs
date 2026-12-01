@@ -3,7 +3,8 @@
 //! 丸めの判断は ADR bolted-splice-0004。
 //!
 //! 梁継手の入口は [`beam::check`] と [`beam::evaluate`]、柱継手の入口は [`column::check`] と
-//! [`column::evaluate`]、標準の決め方の入口は [`standard::standard_beam_splice`]（ADR bolted-splice-0005）。
+//! [`column::evaluate`]、標準の決め方の入口は [`standard::standard_beam_splice`] と
+//! [`standard::standard_column_splice`]（ADR bolted-splice-0005）。
 //! 継手の諸元は、手で入れたものでも標準の継手の表や標準の決め方のものでも同じ型
 //! （`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。
 //! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。表示値は [`display`] の規則で
