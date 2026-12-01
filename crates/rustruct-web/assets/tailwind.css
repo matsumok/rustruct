@@ -78,6 +78,7 @@
     --text-wordmark--font-weight: 500;
     --text-figure: 56px;
     --text-figure--line-height: 56px;
+    --text-figure--font-weight: 300;
     --spacing-0: 0px;
     --spacing-1: 4px;
     --spacing-2: 8px;
@@ -415,6 +416,9 @@
   .flex-col {
     flex-direction: column;
   }
+  .items-baseline {
+    align-items: baseline;
+  }
   .items-center {
     align-items: center;
   }
@@ -594,6 +598,11 @@
     font-size: var(--text-body);
     line-height: var(--tw-leading, var(--text-body--line-height));
     font-weight: var(--tw-font-weight, var(--text-body--font-weight));
+  }
+  .text-figure {
+    font-size: var(--text-figure);
+    line-height: var(--tw-leading, var(--text-figure--line-height));
+    font-weight: var(--tw-font-weight, var(--text-figure--font-weight));
   }
   .text-heading {
     font-size: var(--text-heading);

@@ -5,9 +5,11 @@
 mod common;
 
 use common::assert_relative;
-use rustruct_calc::bolted_splice::beam::{BeamSpliceInput, BeamSpliceSolution, check, evaluate};
+use rustruct_calc::bolted_splice::beam::{
+    BeamSpliceInput, BeamSpliceSolution, FlangePattern, check, evaluate,
+};
 use rustruct_calc::bolted_splice::{
-    BoltLayout, Field, InvalidInput, Reason, SectionInput, Warning,
+    BoltLayout, Field, InvalidInput, Reason, SectionInput, Warning, required_alpha,
 };
 use rustruct_types::bolted_splice::{
     BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, OuterPlate, SectionRef, WebPlate,
@@ -1577,4 +1579,42 @@ fn ultimate_values_are_the_stage_values() {
             None => assert!(demand_checks.is_empty()),
         }
     }
+}
+
+/// 級の α は、その級の継手の解が判定に使う α と同じ（400 級の手計算 1、490 級の手計算 2）
+#[test]
+fn required_alpha_is_the_alpha_of_the_solution() {
+    for input in [case_1(), case_2()] {
+        assert_eq!(
+            required_alpha(input.grade),
+            solve(&input).ultimate.alpha,
+            "{:?}",
+            input.grade
+        );
+    }
+}
+
+/// フランジのボルトの並びは mF と g2 の有無で決まる。mF = 2 で g2 無しは 2 列、有りは千鳥、mF = 4 で g2 有りは
+/// 4 列。ほかは無い
+#[test]
+fn flange_pattern_follows_rows_and_g2() {
+    let flange = |m_f, g2: Option<f64>| FlangeSplice {
+        m_f,
+        g2: g2.map(mm),
+        ..case_1().flange
+    };
+    assert_eq!(
+        FlangePattern::of(&flange(2, None)),
+        Some(FlangePattern::TwoLines)
+    );
+    assert_eq!(
+        FlangePattern::of(&flange(2, Some(40.0))),
+        Some(FlangePattern::Staggered)
+    );
+    assert_eq!(
+        FlangePattern::of(&flange(4, Some(40.0))),
+        Some(FlangePattern::FourLines)
+    );
+    assert_eq!(FlangePattern::of(&flange(4, None)), None);
+    assert_eq!(FlangePattern::of(&flange(3, Some(40.0))), None);
 }
