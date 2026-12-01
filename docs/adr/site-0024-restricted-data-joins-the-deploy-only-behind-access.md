@@ -6,7 +6,7 @@
 
 - **配置の job の中で足す。** 配置の action（`.github/actions/publish`）が、check job の artifact を落とした後に rustruct-data の main を deploy key で取り、`bolted-splice/` の `*.json` と `index.html` だけを配信用ディレクトリの `private/bolted-splice/` に写して、そのまま wrangler に渡す。本番とプレビューは同じ main を置く。rustruct-data を直したものは次の配置で入り、rustruct-data の push で配置し直す仕組みは作らない
 - **artifact に入れない。** check job（ビルドと artifact）と `scripts/stage-deploy.sh` は限定データを知らない
-- **Access が `/private/` を守っているのを確かめてから置く。** 置く前に `<配置先>/private/` を資格なしで取り、Cloudflare Access のログインへの転送（302・303 で転送先が `*.cloudflareaccess.com`）か 401・403 のときだけ置く。それ以外は置かずに配置を続け、Actions に注記を出す。鍵が無い（fork の PR、Secret が無い）ときも置かずに配置を続ける
+- **Access が `/private/` を守っているのを確かめてから置く。** 置く前に `<配置先>/private/` を資格なしで取り、Cloudflare Access のログインへの転送（302・303 で転送先が `*.cloudflareaccess.com`）か 401・403 のときだけ置く。WAF や Bot Fight Mode のチャレンジ（`cf-mitigated` の付いた 403）は Access と見ない（runner を弾いても、弾かれない人には見える）。それ以外は置かずに配置を続け、Actions に注記を出す。鍵が無い（fork の PR、Secret が無い）ときも置かずに配置を続ける
 - **プレビューの最初の配置。** 住所がまだ無い（名前解決できないか 404）なら、限定データを置かずに先に配置し、もう一度確かめ、Access の応答なら限定データを足して同じ job で置き直す
 - **配置の後にも確かめる。** live の検査（`scripts/check-live.sh`）は、配信用ディレクトリに `private/` があれば 1 つを資格なしで取り、200 なら落とす
 - **ログに中身を出さない。** 出すのはファイルの数と大きさだけ。各 JSON の `schema` が 1 であることは確かめるが、中身は出さない

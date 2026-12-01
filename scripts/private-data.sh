@@ -4,7 +4,9 @@
 #
 #   sh scripts/private-data.sh probe URL
 #     URL（<配置先>/private/）を資格なしで 1 回取り、標準出力に 1 語で答える。理由は標準エラーに。
-#       access  Cloudflare Access が守っている（302・303 で転送先が *.cloudflareaccess.com、または 401・403）
+#       access  Cloudflare Access が守っている（302・303 で転送先が *.cloudflareaccess.com、または 401・403）。
+#               ただし cf-mitigated の付いた応答は Cloudflare の防御（WAF・Bot Fight Mode のチャレンジ）で、
+#               Access ではない（runner を弾いても、弾かれない人には限定データが見える）ので open
 #       absent  配置先がまだ無い（名前解決できない・接続できない、または 404）。プレビューの最初の配置
 #       open    それ以外（200 など）。置かない
 #     資格なしで取る: サービストークンのヘッダを付けず、~/.curlrc も読まない（-q）。
@@ -22,12 +24,15 @@ usage() {
 
 probe() {
   url=$1
-  # -q は最初の引数でなければ効かない。-w は curl が失敗しても書く（status 000）
+  # -q は最初の引数でなければ効かない。-w は curl が失敗しても書く（status 000）。1 行目に status と
+  # cf-mitigated（%header は curl 7.84 から）、2 行目に転送先
   out=$(curl -q -sS -o /dev/null --connect-timeout 10 --max-time 20 \
-    -w '%{http_code} %{redirect_url}' "$url" 2>/dev/null) || true
-  status=${out%% *}
-  location=${out#"$status"}
-  location=${location# }
+    -w '%{http_code} %header{cf-mitigated}\n%{redirect_url}' "$url" 2>/dev/null) || true
+  first=$(printf '%s\n' "$out" | sed -n 1p | tr -d '\r')
+  location=$(printf '%s\n' "$out" | sed -n 2p)
+  status=${first%% *}
+  mitigated=${first#"$status"}
+  mitigated=${mitigated# }
   [ -n "$status" ] || status=000
   # 転送先の host だけを見る（パスや問い合わせに cloudflareaccess.com が混じっても Access とは見ない）
   host=${location#*://}
@@ -36,7 +41,8 @@ probe() {
   host=${host%%:*}
   host=$(printf '%s' "$host" | tr 'A-Z' 'a-z')
   case "$status" in
-    401 | 403) state=access ;;
+    401 | 403)
+      if [ -n "$mitigated" ]; then state=open; else state=access; fi ;;
     302 | 303)
       case "$host" in
         *.cloudflareaccess.com) state=access ;;
@@ -45,7 +51,9 @@ probe() {
     000 | 404) state=absent ;;
     *) state=open ;;
   esac
-  if [ -n "$host" ]; then
+  if [ -n "$mitigated" ]; then
+    echo "資格なしで $url → $status（cf-mitigated: $mitigated。Cloudflare の防御で、Access ではない）: $state" >&2
+  elif [ -n "$host" ]; then
     echo "資格なしで $url → $status（転送先の host: $host）: $state" >&2
   else
     echo "資格なしで $url → $status: $state" >&2

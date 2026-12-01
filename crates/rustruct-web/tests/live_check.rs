@@ -41,7 +41,8 @@ fn serve(dir: PathBuf, first_404s: usize) -> String {
 }
 
 /// [`serve`] に、`/private/` の下を Cloudflare Access で守る形を足したもの。`guard_private` なら、
-/// サービストークンのヘッダ（`CF-Access-Client-Id`）の無い要求に Access のログインへの 302 を返す
+/// サービストークンのヘッダ（`CF-Access-Client-Id`）の無い要求に Access のログインへの 302 を返す。
+/// 名前が `.hangup` で終わる住所には何も返さずに切る（curl は status 000）
 fn serve_with(dir: PathBuf, first_404s: usize, guard_private: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("偽サーバーの port が取れない");
     let addr = listener.local_addr().unwrap();
@@ -62,6 +63,9 @@ fn serve_with(dir: PathBuf, first_404s: usize, guard_private: bool) -> String {
                 header.clear();
             }
             let path = line.split(' ').nth(1).unwrap_or("/").to_string();
+            if path.ends_with(".hangup") {
+                continue;
+            }
             let times_asked = hits.entry(path.clone()).or_default();
             *times_asked += 1;
             let relative = path.trim_start_matches('/');
@@ -252,6 +256,29 @@ fn private_data_served_without_credentials_is_named() {
         "{stdout}"
     );
     assert_eq!(stdout.matches("NG:").count(), 1, "{stdout}");
+}
+
+/// 接続が切れた（status 000）住所の NG に、前に取った限定データの本文を出さない。curl は 000 のとき保存先を書かない
+#[test]
+fn a_failed_fetch_after_private_data_does_not_show_it() {
+    let deploy = deploy_fixture(&temp_dir("live-private-hangup"));
+    with_private_data(&deploy);
+    write(
+        deploy.join("private/bolted-splice/standard-column.json"),
+        r#"{"schema":1,"rows":["SECRET-ROW"]}"#,
+    );
+    // 名前順で private/ のすぐ後（tools/ の前）
+    write(deploy.join("q.hangup"), "x");
+    let (output, stdout) = check_live_with(&serve_with(deploy.clone(), 0, true), &deploy, true);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("NG: /q.hangup が 200 でない: 000"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("SECRET"),
+        "限定データの中身を出した: {stdout}"
+    );
 }
 
 #[test]

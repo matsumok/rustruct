@@ -15,6 +15,8 @@
 # 200 なら落とす（Access が /private/ を守っていない。限定データが誰にでも見える）。
 # set -e は付けない。curl が失敗しても status 000 の NG として続け、落ちている点を全部並べる。
 set -u
+# 取得物（限定データを含む）とサービストークンの設定ファイルを、ほかの利用者に読ませない
+umask 077
 url=${1:?URL を渡す（例: https://rustruct.matsumok.com）}
 url=${url%/}
 deploy=${2:?配信用ディレクトリを渡す（例: target/deploy）}
@@ -55,8 +57,12 @@ token_shape() {
 bare=$dir/bare.curlrc
 : >"$bare"
 
-# fetch 住所 保存先 [curl の設定] → 標準出力に status、Location は $dir/location に。設定の既定はサービストークン
+# fetch 住所 保存先 [curl の設定] → 標準出力に status、Location は $dir/location に。設定の既定はサービストークン。
+# 保存先とヘッダは先に消す。curl は接続できない（status 000）と書かないので、前の取得（限定データのこともある）が
+# 残り、why が前の本文を出してしまう
 fetch() {
+  rm -f "$2"
+  : >"$dir/headers"
   curl -q -sS -K "${3:-$auth}" -o "$2" -D "$dir/headers" -w '%{http_code}' "$url$1" </dev/null
   sed -n 's/^[Ll]ocation: *//p' "$dir/headers" | tr -d '\r' >"$dir/location"
 }
@@ -66,7 +72,11 @@ why() {
   m=$(sed -n 's/^[Cc][Ff]-[Mm]itigated: *//p' "$dir/headers" | tr -d '\r')
   [ -n "$m" ] && printf ' (cf-mitigated: %s)' "$m"
   grep -q 'cloudflareaccess\.com' "$dir/location" && printf ' (Cloudflare Access のログインへ転送された。%s)' "$(token_shape)"
-  [ -s "$dir/got" ] && printf ' 本文: %s' "$(tr -d '\n' <"$dir/got" | head -c 120)"
+  # 限定データの住所では本文を出さない
+  case "${address:-}" in
+    /private/*) ;;
+    *) [ -s "$dir/got" ] && printf ' 本文: %s' "$(tr -d '\n' <"$dir/got" | head -c 120)" ;;
+  esac
   return 0
 }
 
@@ -134,6 +144,8 @@ while read -r file; do
       grep -qi '^content-type: *application/wasm' "$dir/headers" || ng "WASM $address の Content-Type が application/wasm でない: $(grep -i '^content-type' "$dir/headers")" ;;
   esac
 done <"$dir/files"
+# 最後に取ったものが限定データでも、取得物の置き場に残さない
+rm -f "$dir/got"
 
 # 末尾スラッシュ無しは揃えられる（html_handling = "auto-trailing-slash"。文書では 307。308 も転送として受ける）。
 # 見るのは index.html のある最初の下層の住所

@@ -11,12 +11,12 @@ use std::sync::mpsc;
 
 use common::{temp_dir, workspace_root, write};
 
-/// どの住所にも `status` と（あれば）`Location: location` を返す偽サーバー。
+/// どの住所にも `status` とヘッダの行 `extra`（`Location: …` など）を返す偽サーバー。
 /// 受けた要求のヘッダの行（小文字）を、要求ごとに 1 つの組で `seen` に送る。
-fn serve(status: u16, location: Option<&str>) -> (String, mpsc::Receiver<Vec<String>>) {
+fn serve(status: u16, extra: &[String]) -> (String, mpsc::Receiver<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("偽サーバーの port が取れない");
     let addr = listener.local_addr().unwrap();
-    let location = location.map(str::to_string);
+    let extra = extra.to_vec();
     let (seen, received) = mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -35,8 +35,8 @@ fn serve(status: u16, location: Option<&str>) -> (String, mpsc::Receiver<Vec<Str
             let _ = seen.send(headers);
             let mut head =
                 format!("HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Length: 0\r\n");
-            if let Some(location) = &location {
-                head.push_str(&format!("Location: {location}\r\n"));
+            for line in &extra {
+                head.push_str(&format!("{line}\r\n"));
             }
             head.push_str("\r\n");
             let _ = stream.write_all(head.as_bytes());
@@ -81,7 +81,15 @@ fn probe(url: &str) -> String {
 }
 
 fn probe_server(status: u16, location: Option<&str>) -> String {
-    let (url, seen) = serve(status, location);
+    let extra: Vec<String> = location
+        .map(|l| format!("Location: {l}"))
+        .into_iter()
+        .collect();
+    probe_with(status, &extra)
+}
+
+fn probe_with(status: u16, extra: &[String]) -> String {
+    let (url, seen) = serve(status, extra);
     let state = probe(&url);
     let headers = seen.recv().expect("偽サーバーに要求が届いていない");
     assert!(
@@ -119,6 +127,14 @@ fn a_redirect_elsewhere_is_not_access_even_if_the_url_mentions_it() {
     );
     // 307 は Access の転送として受けない（Issue #172 の条件は 302・303）
     assert_eq!(probe_server(307, Some(ACCESS_LOGIN)), "open");
+}
+
+/// WAF や Bot Fight Mode のチャレンジも 403 だが、弾かれない人には中身が見える。Cloudflare は cf-mitigated を付ける
+#[test]
+fn a_refusal_by_cloudflare_s_defences_is_not_access() {
+    let challenge = ["cf-mitigated: challenge".to_string()];
+    assert_eq!(probe_with(403, &challenge), "open");
+    assert_eq!(probe_with(401, &challenge), "open");
 }
 
 #[test]
