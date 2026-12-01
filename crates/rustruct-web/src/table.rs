@@ -104,11 +104,14 @@ enum Kind {
     Formula,
 }
 
-/// 表のセルの値。値か無し（`None`、「—」で描く）か、式か、判定
+/// 表のセルの値。値か無し（`None`、「—」で描く）か、式か、判定の印か、判定
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Cell {
     Value(Option<String>),
     Formula(Formula),
+    /// 判定の印。`true` なら「NG」を `ng` で描き、`false` なら空。括弧書きの列（`paren`）に置いて、前の数値の
+    /// 列の値の後ろに添える（数値の列は数だけにして、小数点を揃える）
+    Ng(bool),
     /// 判定。可（`true`）は「OK」を `ink` で、否は「NG」を `ng` で、判定できない（`None`）ときは「—」。名前の列に置く
     Verdict(Option<bool>),
     /// 否の判定を「NG」でなく理由の文言で（柱継手の「軸力で超過」）。`ng` で、名前の列に置く。`\n` は名前と同じく改行
@@ -378,7 +381,13 @@ fn heads(columns: &[TableColumn]) -> Heads {
     let mut group: Option<&'static str> = None;
     for (index, column) in columns.iter().enumerate() {
         if column.kind == Kind::Paren {
-            if let Some(Head::Column { span, .. }) = heads.last_mut() {
+            // 前の列の見出しは、まとまりのある表でまとまりの無い列なら、まとまりの行に 2 行またいで置いた
+            let last = if has_groups && group.is_none() {
+                groups.last_mut()
+            } else {
+                heads.last_mut()
+            };
+            if let Some(Head::Column { span, .. }) = last {
                 *span = Some(span.unwrap_or(1) + 1);
             }
             if group.is_some()
@@ -528,9 +537,16 @@ fn SortButton(sorting: Sorting, column: usize, left: bool, children: Element) ->
 
 /// 本体のセル。名前は `body` で左、数値は `num` の等幅で右（足りない桁を `pad` 個の U+2007 で右に埋め、
 /// 埋めた空白は読み上げから外す）。括弧書きは左を詰めて左に揃え、括弧の外の数値が括弧の無い行の数値と
-/// 右端で揃う。式は `num` で左、勝手には折り返さない
+/// 右端で揃う。式は `num` で左、勝手には折り返さない。判定の印は前の値と `space-1` 離す
 fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
     match (kind, cell) {
+        (_, Cell::Ng(ng)) => rsx! {
+            td { class: "py-2 pl-1 font-mono text-num text-ng whitespace-nowrap",
+                if *ng {
+                    "NG"
+                }
+            }
+        },
         (_, Cell::Formula(formula)) => rsx! {
             td { class: "py-2 pl-3 first:pl-0 first:pr-3 font-mono text-num whitespace-nowrap",
                 match *formula {
@@ -644,7 +660,7 @@ impl TableColumn {
 }
 
 impl Cell {
-    /// 描く文字。値の無いセルと判定できないセルは「—」。式は描く形が別なので `Table` が見ない
+    /// 描く文字。値の無いセルと判定できないセルは「—」。式と判定の印は描く形が別なので `Table` が見ない
     fn text(&self) -> &str {
         match self {
             Self::Value(Some(value)) => value,
@@ -652,7 +668,7 @@ impl Cell {
             Self::Verdict(Some(true)) => VERDICT_OK,
             Self::Verdict(Some(false)) => VERDICT_NG,
             Self::Fails(reason) => reason,
-            Self::Formula(_) => "",
+            Self::Formula(_) | Self::Ng(_) => "",
         }
     }
 
@@ -879,6 +895,58 @@ mod tests {
             text_of(&html[html.find("<tbody").unwrap()..]),
             "SD345215（*195）195345345"
         );
+    }
+
+    /// 判定の印は括弧書きの列で数値の後ろに添え、NG のときだけ「NG」、数値の小数点は揃ったまま
+    #[test]
+    fn an_ng_mark_follows_its_number_and_leaves_the_points_aligned() {
+        let html = render(
+            vec![
+                TableColumn::name(""),
+                TableColumn::number("αJ"),
+                TableColumn::paren(),
+            ],
+            vec![
+                vec!["1".into(), some("1.2"), Cell::Ng(false)],
+                vec!["2".into(), some("1.15"), Cell::Ng(true)],
+            ],
+            false,
+        );
+        let head = &html[..html.find("<tbody").expect("tbody がある")];
+        assert!(head.contains("colspan=2"), "{head}");
+        assert_eq!(
+            text_of(&html[html.find("<tbody").unwrap()..]),
+            format!("11.2{FIGURE_SPACE}21.15NG")
+        );
+    }
+
+    /// まとまりのある表で、まとまりの無い列に添えた括弧書きは、その列の 2 行またぐ見出しを分け合う
+    #[test]
+    fn a_paren_after_an_ungrouped_column_shares_its_head_across_both_rows() {
+        let html = render(
+            vec![
+                TableColumn::name("番号"),
+                TableColumn::number("Mu").group("保有耐力接合"),
+                TableColumn::number("検定比"),
+                TableColumn::paren(),
+            ],
+            vec![vec!["1".into(), some("285"), some("1.05"), Cell::Ng(true)]],
+            false,
+        );
+        let head = &html[..html.find("<tbody").expect("tbody がある")];
+        assert_in_order(
+            head,
+            &[
+                "rowspan=2",
+                "番号",
+                "保有耐力接合",
+                "colspan=2",
+                "rowspan=2",
+                "検定比",
+                "Mu",
+            ],
+        );
+        assert_eq!(head.matches("colspan=2").count(), 1, "{head}");
     }
 
     #[test]

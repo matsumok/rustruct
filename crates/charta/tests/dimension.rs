@@ -10,6 +10,7 @@ const HALF_TICK: f64 = 1.5 / std::f64::consts::SQRT_2;
 fn style() -> DimensionStyle {
     DimensionStyle {
         stroke: Stroke::new("ink", 0.5),
+        tick_stroke: Stroke::new("ink", 0.5),
         tick: 3.0,
         gap: 1.0,
         overshoot: 2.0,
@@ -202,4 +203,29 @@ fn a_dimension_is_written_as_lines_and_a_turned_outlined_number() {
     );
     assert!(svg.contains(r#"transform="rotate(-90 24 60)""#), "{svg}");
     assert!(svg.contains(">100</text>"), "{svg}");
+}
+
+/// 端末だけを別の線で描ける（継手の姿図は寸法線を `muted`、端末を `ink` で描く）。
+#[test]
+fn the_ticks_take_their_own_stroke_and_the_lines_the_line_stroke() {
+    let items = Dimension {
+        from: [0.0, 0.0],
+        to: [100.0, 0.0],
+        offset: 8.0,
+        text: "100".into(),
+    }
+    .items(&DimensionStyle {
+        stroke: Stroke::new("muted", 0.5),
+        ..style()
+    });
+    let stroke = |item: &Item| match item {
+        Item::Path { stroke, .. } => stroke.clone(),
+        other => panic!("線でない: {other:?}"),
+    };
+    for line in &items[..3] {
+        assert_eq!(stroke(line), Some(Stroke::new("muted", 0.5)));
+    }
+    for tick in &items[3..5] {
+        assert_eq!(stroke(tick), Some(Stroke::new("ink", 0.5)));
+    }
 }

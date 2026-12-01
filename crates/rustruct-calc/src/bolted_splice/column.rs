@@ -16,7 +16,10 @@ use super::beam::{
     LONG_OVER_SHORT_DIVISOR, PartCapacities, Shares, TransferRatios, UltimateMoment, UltimateShear,
     allowable, cap_force, cap_moment, leaf, ratio_step, step, sym as bsym,
 };
-use super::{Allowable, BoltLayout, FullSection, InvalidInput, SectionInput, Warning, display};
+use super::{
+    Allowable, BoltLayout, FullSection, GaugeLine, InvalidInput, SectionInput, Warning, display,
+    flange_rows_on,
+};
 
 /// 柱継手の入力。梁継手と同じ欄で、存在応力は N も使う。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -736,12 +739,12 @@ fn weak_axis(
             let n1 = ratio_step(
                 "内側の列の本数",
                 sym::N1,
-                Expr::num(f64::from(flange.n_f / 2)),
+                Expr::num(f64::from(flange_rows_on(flange, GaugeLine::Inner))),
             );
             let n2 = ratio_step(
                 "外側の列の本数（継手に最も近いボルトを外側に置く）",
                 sym::N2,
-                Expr::num(f64::from(flange.n_f.div_ceil(2))),
+                Expr::num(f64::from(flange_rows_on(flange, GaugeLine::Outer))),
             );
             let expr = rs() * leaf(&n1) * g1() + rs() * leaf(&n2) * outer_arm(g2);
             rows.extend([Row::Step(n1), Row::Step(n2)]);

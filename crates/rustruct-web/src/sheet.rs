@@ -63,6 +63,96 @@ pub(crate) fn SheetHead(
     }
 }
 
+/// 行の増える Sheet の列（ADR site-0026）。見出しと幅
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RowColumn {
+    pub(crate) head: &'static str,
+    pub(crate) width: RowWidth,
+}
+
+/// 行の増える Sheet の列の幅
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowWidth {
+    /// 番号やチェックの欄。`space-7` の幅
+    Narrow,
+    /// Sheet の幅の 3 分の 1（継手リストの備考）
+    Third,
+    /// 残りを等分する
+    Rest,
+}
+
+/// 行の増える Sheet（ADR site-0026）。1 行が 1 つのもの（継手リストの継手、必要スラブ厚さの検討点）で、
+/// 上に列見出しの行、下に `children` の行（[`RowSheetRow`]）。列の幅は [`RowWidth`]。
+/// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない
+#[component]
+pub(crate) fn RowSheet(columns: Vec<RowColumn>, children: Element) -> Element {
+    rsx! {
+        Sheet {
+            colgroup {
+                for column in columns.iter() {
+                    col {
+                        class: if column.width == RowWidth::Narrow { "w-7" } else if column.width == RowWidth::Third { "w-1/3" } else { "" },
+                    }
+                }
+            }
+            thead {
+                SheetHeadRow {
+                    for column in columns.iter() {
+                        SheetHead { label: column.head, error: false, scope: "col" }
+                    }
+                }
+            }
+            tbody { {children} }
+        }
+    }
+}
+
+/// 行の増える Sheet の 1 行。選んだ行は `aria-selected` を持ち、最初のセル（[`RowSheetPick`]）の左に `ink` の
+/// 縦線（`border-l-2`）が出る。行を描く側は行のものの id を `key` にする（足す・消す・並べ替えで変わった行だけ描き直す）
+#[component]
+pub(crate) fn RowSheetRow(selected: bool, children: Element) -> Element {
+    rsx! {
+        tr {
+            class: "group border-b border-line last:border-b-0",
+            "aria-selected": if selected { "true" } else { "false" },
+            {children}
+        }
+    }
+}
+
+/// 行の増える Sheet の、押すとその行を選ぶ読むだけのセル（番号）。`fill` の地に `num` の等幅で右揃え。
+/// 選んだ行では左に `ink` の縦線（`border-l-2`。選択セルの内枠と同じ太さと色。選んでいない行は地と同じ `fill`）。
+/// 行の高さいっぱいのセルを押して選ぶ。キーボードでは中の `button`（`aria-label` は「3 番の行を選ぶ」）で、
+/// 押した事件がセルに届いて選ぶ
+#[component]
+pub(crate) fn RowSheetPick(label: String, value: String, onpick: EventHandler<()>) -> Element {
+    rsx! {
+        td {
+            class: "border-r border-l-2 border-line border-l-fill bg-fill p-0 group-aria-selected:border-l-ink",
+            onclick: move |_| onpick.call(()),
+            button {
+                r#type: "button",
+                class: "flex min-h-6 w-full items-center justify-end px-2 font-mono text-num focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink",
+                "aria-label": label,
+                {value}
+            }
+        }
+    }
+}
+
+/// 行の増える Sheet の、押すとその行を選ぶ読むだけのセル（継手）。`fill` の地に中身を左から積む。押せるのは
+/// ポインタだけで、キーボードでは同じ行の [`RowSheetPick`] で選ぶ
+#[component]
+pub(crate) fn RowSheetName(onpick: EventHandler<()>, children: Element) -> Element {
+    rsx! {
+        td {
+            class: "border-r border-line bg-fill px-2 py-1",
+            onclick: move |_| onpick.call(()),
+            div { class: "flex flex-col", {children} }
+        }
+    }
+}
+
 /// Sheet の書けるセル。右に `line`（行の最後のセルは外枠に任せる）。`span` は占める列の数（行いっぱいの欄）
 #[component]
 pub(crate) fn SheetCell(#[props(default = 1)] span: usize, children: Element) -> Element {

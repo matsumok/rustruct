@@ -105,6 +105,19 @@ CI の live（`scripts/check-live.sh`）は Access のサービストークン�
 
 手元の `dx serve` は既定では表を持たない。表で確かめる手順はチケット #181 がここに書く。
 
+## 限定データ
+
+標準の継手の表（ADR bolted-splice-0002）は、配信物の `/private/bolted-splice/` の `standard-beam.json`・`sh-beam.json`・`standard-column.json`。実体は非公開のリポジトリ `rustruct-data` にあり、CI の配置の job が足す（#172）。`/private/` を Access で守るまでは何も置かない。
+
+高力ボルト継手の画面は、自動入力がオンのとき部材の表だけを `fetch`（`redirect: "manual"`）で読む（#181）。同じ origin なので Access のクッキーが付く。表を読めないときは自動入力の欄の下に注記を出し、どの継手も標準の決め方で埋める。転送か 401・403 は「ログインが要る」（注記の「ログイン」は `/private/bolted-splice/` へのリンク）、404 か JSON でない応答は「置いていない」、ほか（通信の失敗、表の形の誤り、`schema` が 1 でない）は「読めない」。
+
+### 手元の dx serve
+
+- 既定では表が無く、注記は「標準の継手の表は無い」。計算・標準の決め方・画面はそのまま確かめられる
+- 表で確かめるときは、`dx serve` が建ったあと、非公開の `rustruct-data` の手元の複製の `bolted-splice/` の表を、`dx serve` が配るフォルダ `target/dx/rustruct-web/debug/web/public/private/bolted-splice/` に写す（作業用のフォルダならそのフォルダの `target/`）。`dx serve` を建て直すか作り直すと消えるので、そのたびに写す。`target/` は git に入らない
+- crate の `public/` に置く形（`rustruct-data` の `scripts/link-local.sh`）は、今は使えない。dx 0.7 は `public/` の下のファイルを `dx serve` でも `dx build` でも配信物の同じ住所に置くが、JSON は詰め直してキーを名前の順に並べ替える（`docs/dioxus-0.7.md`）。表の `schema` が `rows` の後になり、画面は「標準の継手の表を読めなかった」と出す。`crates/rustruct-web/public/private/` は、誤って写したときに git に入らないよう `.gitignore` に入れてある
+- 手元からは配置しない（「手元から」）
+
 ## 人の目で見ること
 
 CI が見ないのは hydration と見た目。本番とプレビューの URL をスマホで開いて、

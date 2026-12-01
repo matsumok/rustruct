@@ -1,7 +1,7 @@
 //! Tool「高力ボルト継手」（`/tools/bolted-splice`）。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、
 //! Model は ADR bolted-splice-0001、自動入力は ADR bolted-splice-0003。入力の組（条件・断面・フランジ・ウェブ・
 //! 存在応力）と、結果の「継手」（継手名称と出どころ）、継手の性能の表、右の列のボルトの表、存在応力の検定
-//! （[`tables`]）。姿図は後の Issue で足す。
+//! （[`tables`]）、右の列の頭の継手の姿図（[`figure`]）。
 //!
 //! 部材（梁・柱）は条件の組のいちばん上の切り替えで選ぶ。柱は存在応力の組に N の行を足し、自動入力・幅厚比種別・
 //! 計算核・結果の表を柱のものにする。梁に戻すと N の欄は消えるが、入れた文字は残る。
@@ -11,8 +11,18 @@
 //!
 //! 欄を変えるのはページの関数 [`edit`]。自動入力がオンの間は、条件と断面の欄が変わるたびにフランジとウェブの
 //! 欄を標準の継手の表か標準の決め方で埋め直し、フランジかウェブの欄を変えると自動入力をオフにする。
+//! 標準の継手の表は、自動入力がオンのとき部材の表だけをブラウザが読み（[`standard_tables`]、Issue #181）、
+//! 読み終えたらページの関数 [`tables_read`] が埋め直す。
+//!
+//! 結果の「継手」の「リストに足す」は、その時の継手を継手リスト（[`list`]、`/tools/bolted-splice/list`）の末尾に
+//! 足す（ページの関数 [`add_to_list`]）。
 
 use std::sync::LazyLock;
+
+mod figure;
+mod tables;
+
+pub use figure::SpliceFigure;
 
 use dioxus::prelude::*;
 use numerus::at_place;
@@ -25,8 +35,9 @@ use rustruct_calc::bolted_splice::{
     BoltLayout, Field as CalcField, InvalidInput, SectionInput, Warning,
 };
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate, SectionRef, Splice,
-    StandardSpliceTable, StandardTable, WebPlate, WebSplice, rules_origin, standard_splice,
+    BoltSpec, FixedOuterMarks, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate,
+    SectionRef, Splice, StandardSpliceTable, StandardTable, TABLE_CLEARANCE, WebPlate, WebSplice,
+    clearance_shift, rules_origin, standard_row,
 };
 use rustruct_types::h_section::{
     Availability, HDimension, HSection, HSectionError, HSectionList, HSeries, ListedHSection,
@@ -36,9 +47,9 @@ use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 
-mod tables;
-
+use self::list::use_splice_list;
 use crate::Route;
+use crate::chart;
 use crate::inputs::{
     Candidate, CandidateList, Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout,
     Reading, Row, use_inputs,
@@ -46,6 +57,21 @@ use crate::inputs::{
 use crate::page::Page;
 use crate::sheet::Switch;
 use crate::table::{Block, Caption, Column, Columns, NO_VALUE, Notes};
+
+pub mod standard_tables;
+
+#[cfg(target_arch = "wasm32")]
+mod private;
+
+pub use standard_tables::TableState;
+use standard_tables::{PRIVATE_TABLES_PATH, TableStatus};
+
+mod list;
+mod storage;
+
+pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
+pub use list::{ListChange, SpliceListState};
+pub use storage::{LIST_KEY, ListStore, Storage, StoreError, UNREAD_KEY, Unread, list_json};
 
 /// 断面の寸法の名。欄の名前の記号と単位
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -881,19 +907,6 @@ pub fn origin_label(origin: &Origin) -> String {
     }
 }
 
-/// 読めた標準の継手の表。今はいつも表なし（`Default`）で、表を読むのは Issue #181
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TableState {
-    tables: Vec<StandardSpliceTable>,
-}
-
-impl TableState {
-    /// 読めた表。表なしなら空
-    pub fn tables(&self) -> &[StandardSpliceTable] {
-        &self.tables
-    }
-}
-
 /// 継手の諸元を決める前提。部材・断面・母材の級・高力ボルト・クリアランス
 struct Basis {
     member: Member,
@@ -934,20 +947,30 @@ fn basis(reading: &mut Reading<'_, SpliceField>) -> Basis {
     }
 }
 
-/// 自動入力が埋める継手の諸元と出どころ。部材の標準の継手の表に行があれば表の値、無ければ部材の標準の決め方の
-/// 値。標準の決め方の範囲外なら理由
-fn standard(
-    basis: &Basis,
-    tables: &TableState,
-) -> Result<(Origin, FlangeSplice, WebSplice), OutOfRange> {
-    if let Some(found) = standard_splice(
-        basis.member,
-        basis.section,
-        basis.grade,
-        basis.bolt,
-        tables.tables(),
-    ) {
-        return Ok(found);
+/// 自動入力が埋める継手
+struct Filled {
+    origin: Origin,
+    flange: FlangeSplice,
+    web: WebSplice,
+    /// 外法一定 H 形鋼の梁継手の表の行の印
+    marks: Option<FixedOuterMarks>,
+}
+
+/// 自動入力が埋める継手の諸元と出どころ。部材の標準の継手の表に行があれば表の値（添板の長さは c に合わせる。
+/// [`rustruct_types::bolted_splice::StandardSpliceRow::at_clearance`]）、無ければ部材の標準の決め方の値。
+/// 表は部材の表がどれも読めたときだけ引く（[`TableState::tables`]）。標準の決め方の範囲外なら理由
+fn standard(basis: &Basis, tables: &TableState) -> Result<Filled, OutOfRange> {
+    let tables: &[StandardSpliceTable] = tables.tables(basis.member);
+    if let Some((table, row)) =
+        standard_row(basis.member, basis.section, basis.grade, basis.bolt, tables)
+    {
+        let (flange, web) = row.at_clearance(basis.clearance);
+        return Ok(Filled {
+            origin: row.origin(table),
+            flange,
+            web,
+            marks: row.marks,
+        });
     }
     let section = SectionInput::from(basis.section);
     let (flange, web, _) = match basis.member {
@@ -956,11 +979,12 @@ fn standard(
             standard_column_splice(&section, basis.grade, basis.bolt, basis.clearance)
         }
     }?;
-    Ok((
-        rules_origin(basis.member, basis.section, tables.tables()),
+    Ok(Filled {
+        origin: rules_origin(basis.member, basis.section, tables),
         flange,
         web,
-    ))
+        marks: None,
+    })
 }
 
 /// 欄を変える（ページの関数。ADR bolted-splice-0003）。打った文字を入れ、自動入力がオンなら、条件と断面の欄が
@@ -982,6 +1006,14 @@ pub fn edit(
         Part::Basis | Part::Auto if auto => refill(inputs, tables),
         Part::Joint if auto => inputs.set(SpliceField::Auto, "false"),
         _ => {}
+    }
+}
+
+/// 標準の継手の表を読み終えた（ページの関数。Issue #181）。自動入力がオンなら、読んだ表でフランジとウェブの欄を
+/// 埋め直す。オフなら何もしない
+pub fn tables_read(inputs: &mut SpliceInputs, tables: &TableState) {
+    if inputs.checked(SpliceField::Auto) {
+        refill(inputs, tables);
     }
 }
 
@@ -1023,7 +1055,7 @@ fn refill(inputs: &mut SpliceInputs, tables: &TableState) {
         }
         standard(&basis, tables)
     };
-    if let Ok((_, flange, web)) = found {
+    if let Ok(Filled { flange, web, .. }) = found {
         for (field, text) in joint_texts(&flange, &web) {
             inputs.set(field, text);
         }
@@ -1220,6 +1252,8 @@ pub struct BoltedSpliceOutcome {
     pub solution: Option<SpliceSolution>,
     /// 自動入力がオンで、標準の決め方の範囲外のときの理由。フランジとウェブの欄は前の値のまま
     pub out_of_range: Option<OutOfRange>,
+    /// 自動入力が外法一定 H 形鋼の梁継手の表から埋めた継手の、表の行の印
+    pub table_marks: Option<FixedOuterMarks>,
 }
 
 impl BoltedSpliceOutcome {
@@ -1246,14 +1280,14 @@ impl BoltedSpliceOutcome {
         let forces = forces(&mut reading, member);
         let read = !reading.has_reasons();
         let auto = reading.checked(SpliceField::Auto);
-        let (origin, out_of_range) = if !auto {
-            (Some(Origin::Manual), None)
+        let (origin, out_of_range, table_marks) = if !auto {
+            (Some(Origin::Manual), None, None)
         } else if !basis_read || refuses_basis(&basis, flange, web) {
-            (None, None)
+            (None, None, None)
         } else {
             match standard(&basis, tables) {
-                Ok((origin, _, _)) => (Some(origin), None),
-                Err(reason) => (Some(Origin::Manual), Some(reason)),
+                Ok(filled) => (Some(filled.origin), None, filled.marks),
+                Err(reason) => (Some(Origin::Manual), Some(reason), None),
             }
         };
         let input = BeamSpliceInput {
@@ -1312,26 +1346,40 @@ impl BoltedSpliceOutcome {
             splice,
             solution,
             out_of_range,
+            table_marks,
         }
     }
 
-    /// 継手名称（GLOSSARY）。標準の継手の表の継手は表の中の名、外法一定 H 形鋼の梁継手の表の継手は断面の名、
-    /// ほかは断面の名と高力ボルトの種類・呼び径（「H-600×200×9×19　F8T M20」）。理由があれば「—」
+    /// 結果の「継手」の注記。標準の決め方の範囲外の理由、表の行の印（1 つ 1 行）、表から埋めた継手の c が
+    /// 10 mm でないこと
+    pub fn joint_notes(&self) -> Vec<String> {
+        let range = self
+            .out_of_range
+            .map(|reason| format!("標準の決め方の範囲外: {reason}"));
+        let marks = self.table_marks.into_iter().flat_map(|marks| {
+            [
+                marks
+                    .web_bolt_near_plate
+                    .then_some(WEB_BOLT_NEAR_PLATE_NOTE),
+                marks.plate_chamfer.then_some(PLATE_CHAMFER_NOTE),
+            ]
+            .into_iter()
+            .flatten()
+            .map(String::from)
+        });
+        let clearance = self
+            .splice
+            .as_ref()
+            .filter(|splice| matches!(splice.origin, Origin::Standard { .. }))
+            .and_then(|splice| clearance_note(splice.clearance));
+        range.into_iter().chain(marks).chain(clearance).collect()
+    }
+
+    /// 継手名称（[`joint_name`]）。理由があれば「—」
     pub fn joint_name(&self) -> String {
-        let Some(splice) = self.splice.as_ref().filter(|_| self.solution.is_some()) else {
-            return NO_VALUE.into();
-        };
-        match &splice.origin {
-            Origin::Standard {
-                name: Some(name), ..
-            } => name.clone(),
-            Origin::Standard { name: None, .. } => designation(splice.section),
-            Origin::Rules { .. } | Origin::Manual => format!(
-                "{}　{} {}",
-                designation(splice.section),
-                splice.bolt.kind.symbol(),
-                splice.bolt.size.symbol()
-            ),
+        match self.splice.as_ref().filter(|_| self.solution.is_some()) {
+            Some(splice) => joint_name(splice),
+            None => NO_VALUE.into(),
         }
     }
 
@@ -1341,6 +1389,61 @@ impl BoltedSpliceOutcome {
             .as_ref()
             .map(|splice| origin_label(&splice.origin))
     }
+
+    /// 継手の姿図。部材は継手の部材で、ボルト配置は計算核の解から取る。理由があれば無い
+    pub fn figure(&self) -> Option<SpliceFigure> {
+        let splice = self.splice.as_ref()?;
+        let solution = self.solution.as_ref()?;
+        Some(SpliceFigure::new(splice, solution.layout()))
+    }
+}
+
+/// 継手名称（GLOSSARY）。標準の継手の表の継手は表の中の名、外法一定 H 形鋼の梁継手の表の継手は断面の名、
+/// ほかは断面の名と高力ボルトの種類・呼び径（「H-600×200×9×19　F8T M20」）。継手の画面と継手リストが使う
+fn joint_name(splice: &Splice) -> String {
+    match &splice.origin {
+        Origin::Standard {
+            name: Some(name), ..
+        } => name.clone(),
+        Origin::Standard { name: None, .. } => designation(splice.section),
+        Origin::Rules { .. } | Origin::Manual => format!(
+            "{}　{} {}",
+            designation(splice.section),
+            splice.bolt.kind.symbol(),
+            splice.bolt.size.symbol()
+        ),
+    }
+}
+
+/// 「リストに足す」（ページの関数）。読めた継手（`outcome.splice`）を継手リストの末尾に足し、足した継手の番号
+/// （1 から）を返す。読めない欄があって継手が無ければ足さずに `None`
+pub fn add_to_list(list: &mut SpliceListState, outcome: &BoltedSpliceOutcome) -> Option<usize> {
+    let splice = outcome.splice.clone()?;
+    let id = list.change(ListChange::Add(Box::new(splice)))?;
+    list.number(id)
+}
+
+/// 外法一定 H 形鋼の梁継手の表の印の注記（Issue #181）
+const WEB_BOLT_NEAR_PLATE_NOTE: &str =
+    "ウェブの第 1 ボルトと内添板の間が 60 mm 未満。施工を確かめる";
+const PLATE_CHAMFER_NOTE: &str = "添板がフィレットに掛かる。面取りが要る";
+
+/// 表から埋めた継手の c が 10 mm でないときの注記。添板の長さを c に合わせた量（[`clearance_shift`]。
+/// 欄の長さと同じく f64 の最短の書き方）
+fn clearance_note(clearance: Length) -> Option<String> {
+    let shift = clearance_shift(clearance).as_mm();
+    let table = TABLE_CLEARANCE.as_mm();
+    if shift == 0.0 {
+        return None;
+    }
+    let moved = if shift > 0.0 {
+        format!("{shift} mm 長くした")
+    } else {
+        format!("{} mm 短くした", -shift)
+    };
+    Some(format!(
+        "標準の継手の表は c = {table} mm の継手。添板の長さを c に合わせて {moved}"
+    ))
 }
 
 /// 部材の計算核で、検査を通れば解、通らなければ不正な欄
@@ -1376,9 +1479,15 @@ fn section_is_read(reading: &Reading<'_, SpliceField>, kind: SectionKind) -> boo
 }
 
 /// 結果の「継手」。表でなく 2 行の文で、1 行目に継手名称（`num`）、2 行目に出どころ（`label` の `muted`）。
-/// 標準の決め方の範囲外なら出どころの下に注記
+/// 出どころの下に注記（[`BoltedSpliceOutcome::joint_notes`]）。その下に継手リストに足すボタンと継手リストへの
+/// リンク（`children`）
 #[component]
-fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>) -> Element {
+fn JointBlock(
+    name: String,
+    origin: Option<String>,
+    notes: Vec<String>,
+    children: Element,
+) -> Element {
     rsx! {
         Block {
             Caption { "継手" }
@@ -1388,33 +1497,170 @@ fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>
                     p { class: "text-label text-muted", {origin} }
                 }
             }
-            if let Some(reason) = out_of_range {
+            if !notes.is_empty() {
                 Notes {
-                    li { "標準の決め方の範囲外: {reason}" }
+                    for note in notes {
+                        li { {note} }
+                    }
+                }
+            }
+            {children}
+        }
+    }
+}
+
+/// 「リストに足す」の主ボタン（`ink` の塗りに `on-ink` の文字、`radius-8`）と、その下の一言、継手リストへのリンク。
+/// 足せない（読めない欄がある）ときは塗りを変えずに線と文字を薄くし、「読めない欄があるので足せない」。
+/// 足した後は、次に入力を変えるまで「継手リストの 4 番に足した」（`added`）。リンクの数は今の件数で、
+/// WASM が起きる前（`count` が無い）は数を出さない
+#[component]
+fn AddToList(
+    can_add: bool,
+    added: Option<usize>,
+    count: Option<usize>,
+    onadd: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div { class: "flex flex-col items-start gap-2",
+            div { class: "flex flex-col items-start gap-1",
+                button {
+                    r#type: "button",
+                    class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                    disabled: !can_add,
+                    onclick: move |_| onadd.call(()),
+                    "リストに足す"
+                }
+                if !can_add {
+                    p { class: "text-label text-muted", "読めない欄があるので足せない" }
+                }
+                if let Some(number) = added {
+                    p { class: "text-label text-muted", "継手リストの {number} 番に足した" }
+                }
+            }
+            Link {
+                to: Route::ToolsBoltedSpliceList {},
+                class: "text-body text-ink",
+                match count {
+                    Some(count) => rsx! { "継手リスト（{count}）" },
+                    None => rsx! { "継手リスト" },
                 }
             }
         }
     }
 }
 
-/// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（部材の切り替えと条件、
+/// 右の列の「継手の姿図（mm）」。図と注記、理由があれば図の代わりに「—」
+#[component]
+fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
+    rsx! {
+        Block {
+            Caption { "継手の姿図（mm）" }
+            match figure {
+                Some(figure) => rsx! {
+                    figure {
+                        class: "w-fit",
+                        role: "img",
+                        "aria-label": figure.label,
+                        dangerous_inner_html: chart::svg(&figure.scene),
+                    }
+                    Notes {
+                        li { "破線は見えない線" }
+                        li { "ピッチ・ゲージは表「ボルト配置の寸法」" }
+                    }
+                },
+                None => rsx! {
+                    p { class: "font-mono text-num", {NO_VALUE} }
+                },
+            }
+        }
+    }
+}
+
+/// 自動入力の欄の下の注記に置く、標準の継手の表の状態（Issue #181）。自動入力がオフなら表を使わないので出さない。
+/// 読めたときも出さない。「ログイン」は `/private/bolted-splice/` へのリンク（Access がログインの画面へ送る）
+fn table_note(status: TableStatus, auto: bool) -> Option<Element> {
+    if !auto {
+        return None;
+    }
+    match status {
+        TableStatus::Ready => None,
+        TableStatus::Loading => Some(rsx! { "標準の継手の表を読んでいる" }),
+        TableStatus::LoginRequired => Some(rsx! {
+            "標準の継手の表は"
+            a { class: "text-ink", href: PRIVATE_TABLES_PATH, "ログイン" }
+            "すると使える"
+        }),
+        TableStatus::Missing => Some(rsx! { "標準の継手の表は無い" }),
+        TableStatus::Unreadable => Some(rsx! { "標準の継手の表を読めなかった" }),
+    }
+}
+
+/// 読んだ標準の継手の表。ブラウザはアプリの context の置き場（取りに行くのは [`use_table_requests`]）。
+/// ネイティブ（SSG とテスト）は取りに行かず、根の context に表の状態があればそれ、無ければ読んでいる最中で描く
+fn use_tables() -> Signal<TableState> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        private::TABLES.signal()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use_signal(|| try_consume_context::<TableState>().unwrap_or_default())
+    }
+}
+
+/// 自動入力がオンで部材が決まったら、部材の表を取りに行く（ブラウザだけ。ネイティブは何もしない）。
+/// 部材は Outcome から読む
+fn use_table_requests(outcome: Memo<BoltedSpliceOutcome>, inputs: Signal<SpliceInputs>) {
+    #[cfg(target_arch = "wasm32")]
+    use_effect(move || {
+        let member = outcome.read().member;
+        if inputs.read().checked(SpliceField::Auto) {
+            private::request(member);
+        }
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (outcome, inputs);
+}
+
+/// `/tools/bolted-splice`。標準の継手の表を読み終えたら（読んでいる状態を抜けたら）[`tables_read`] で埋め直す。
+/// 見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（部材の切り替えと条件、
 /// 断面、見出し「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の
-/// 検定比、検定の表。右の列に表「ボルト」「ボルト配置の寸法（mm）」（姿図は後の Issue がこの上に置く）。スマホでは
-/// 右の列が検定の後に来る。欄を変えるのはどれもページの関数 [`edit`]
+/// 検定比、検定の表。右の列に継手の姿図と、表「ボルト」「ボルト配置の寸法（mm）」。スマホでは右の列が検定の後に来る。
+/// 欄を変えるのはどれもページの関数 [`edit`]
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
     let mut inputs = use_inputs::<SpliceField>();
+    let tables = use_tables();
+    let mut list = use_splice_list();
+    let mut added = use_signal(|| None::<usize>);
     let outcome =
-        use_memo(move || BoltedSpliceOutcome::from_inputs(&inputs.read(), &TableState::default()));
+        use_memo(move || BoltedSpliceOutcome::from_inputs(&inputs.read(), &tables.read()));
+    use_table_requests(outcome, inputs);
+    let status = use_memo(move || tables.read().status(outcome.read().member));
+    use_effect(move || {
+        if status() != TableStatus::Loading {
+            tables_read(&mut inputs.write(), &tables.peek());
+        }
+    });
     let kind = section_kind(&inputs.read());
     let member = member(&inputs.read());
     let mut onedit = move |(field, value): (SpliceField, String)| {
-        edit(&mut inputs.write(), field, value, &TableState::default());
+        edit(&mut inputs.write(), field, value, &tables.peek());
+        added.set(None);
+    };
+    let can_add = outcome.read().splice.is_some();
+    let count = list.read().as_ref().map(SpliceListState::len);
+    let onadd = move |_| {
+        if let Some(state) = list.write().as_mut() {
+            added.set(add_to_list(state, &outcome.read()));
+        }
     };
     let record = outcome.read().record.clone();
     let name = outcome.read().joint_name();
     let origin = outcome.read().origin_label();
-    let out_of_range = outcome.read().out_of_range.map(|reason| reason.to_string());
+    let notes = outcome.read().joint_notes();
+    let note = table_note(status(), inputs.read().checked(SpliceField::Auto));
+    let figure = use_memo(move || outcome.read().figure());
     let result = outcome.read().clone();
     let grade = grade(&inputs.read());
     let entered = tables::forces_entered(&inputs.read(), member);
@@ -1442,6 +1688,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             }
                         },
                         layout: Layout::RowHeads(condition_rows()),
+                        note,
                         notes: vec![
                             "自動入力は、フランジとウェブの欄を標準の継手の表か標準の決め方で埋める".into(),
                             "フランジとウェブの欄を変えると自動入力は外れ、入れた継手を検定する".into(),
@@ -1489,7 +1736,9 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             ],
                             record: record.clone(),
                             onedit,
-                            JointBlock { name, origin, out_of_range }
+                            JointBlock { name, origin, notes,
+                                AddToList { can_add, added: added(), count, onadd }
+                            }
                         }
                     }
                     tables::PerformanceTables { outcome: result.clone(), grade }
@@ -1504,6 +1753,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                     tables::DemandTables { outcome: result.clone(), entered }
                 }
                 Column {
+                    FigureBlock { figure: figure() }
                     tables::BoltTables { outcome: result }
                 }
             }
