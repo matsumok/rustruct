@@ -5,7 +5,7 @@
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, InnerPlate, Origin, OuterPlate, SectionDims,
     SectionRef, SpliceKey, StandardSpliceRow, StandardSpliceTable, StandardTable, TABLE_CLEARANCE,
-    WebPlate, WebSplice, rules_origin, standard_row, standard_splice,
+    WebPlate, WebSplice, clearance_shift, rules_origin, standard_row, standard_splice,
 };
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -613,7 +613,7 @@ fn the_row_looked_up_comes_with_its_table_and_marks() {
 }
 
 /// 表の行は c = 10 mm の継手。c = 15 mm なら外添板とウェブの添板が 5 mm 長く、c = 5 mm なら 5 mm 短い。
-/// ボルトの配列、板厚、幅、内添板は表のまま
+/// 端数のある c（10.1 mm、9.9 mm）でも長さに 2 進の誤差が残らない。ボルトの配列、板厚、幅、内添板は表のまま
 #[test]
 fn a_row_at_another_clearance_moves_the_plate_lengths_by_the_difference_from_10_mm() {
     assert_eq!(TABLE_CLEARANCE, mm(10.0));
@@ -624,6 +624,8 @@ fn a_row_at_another_clearance_moves_the_plate_lengths_by_the_difference_from_10_
         (15.0, 782.0, 449.0),
         (5.0, 772.0, 439.0),
         (0.0, 767.0, 434.0),
+        (10.1, 777.1, 444.1),
+        (9.9, 776.9, 443.9),
     ] {
         let (flange, web) = row.at_clearance(mm(clearance));
         let mut expected_flange = row.flange;
@@ -635,5 +637,19 @@ fn a_row_at_another_clearance_moves_the_plate_lengths_by_the_difference_from_10_
             (expected_flange, expected_web),
             "c = {clearance}"
         );
+    }
+}
+
+/// c − 10 mm は 2 進の誤差を落とした差（10.1 − 10 を f64 で引くと 0.09999999999999964）
+#[test]
+fn the_clearance_shift_drops_the_binary_error() {
+    for (clearance, shift) in [
+        (10.0, 0.0),
+        (15.0, 5.0),
+        (10.1, 0.1),
+        (9.9, -0.1),
+        (12.3, 2.3),
+    ] {
+        assert_eq!(clearance_shift(mm(clearance)), mm(shift), "c = {clearance}");
     }
 }

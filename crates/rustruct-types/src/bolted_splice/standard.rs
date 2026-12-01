@@ -13,6 +13,7 @@ use super::{BoltSpec, FlangeSplice, Origin, SectionRef, StandardTable, WebSplice
 use crate::h_section::{HSectionList, Member};
 use crate::high_strength_bolt::{BoltKind, BoltSize};
 use crate::quantity::Length;
+use crate::rounding::{CLEAN_FIGURES, Mode, Rounding};
 use crate::steel::SteelClass;
 
 /// 読める表の形
@@ -24,6 +25,15 @@ const TABLE_BOLT_SIZES: &[BoltSize] = &[BoltSize::M16, BoltSize::M20, BoltSize::
 
 /// 表の継手のクリアランス c。表の外添板とウェブの添板の長さは、この c のときの長さ
 pub const TABLE_CLEARANCE: Length = Length::mm(10.0);
+
+/// 2 進の誤差を落とす丸め（有効数字 [`CLEAN_FIGURES`] 桁）
+const CLEAN: Rounding = Rounding::significant(CLEAN_FIGURES, Mode::HalfEven);
+
+/// クリアランス `clearance` と表の c（[`TABLE_CLEARANCE`]）の差 c − 10 mm。表の行の添板の長さはこの差だけ変わる
+/// （[`StandardSpliceRow::at_clearance`]）。2 進の誤差は落とす（c = 10.1 mm なら 0.1 mm）
+pub fn clearance_shift(clearance: Length) -> Length {
+    Length::mm(CLEAN.apply(clearance.as_mm() - TABLE_CLEARANCE.as_mm()))
+}
 
 /// 標準の継手の表 1 つ。JSON の `{"schema", "table", "revision", "rows"}` を読む。
 /// `schema` が 1 でない表は理由を添えて読まない。`schema` は `rows` より前に置く（`rows` を読む前に形の版を確かめるため）。
@@ -95,11 +105,11 @@ impl StandardSpliceRow {
     }
 
     /// クリアランス `clearance` で使う継手の諸元。表の行は c が [`TABLE_CLEARANCE`] のときの継手なので、
-    /// 外添板（内添板は外添板と同じ長さ）とウェブの添板の長さに c − 10 mm を足す。ほか（ボルトの配列、板厚、幅）は
-    /// 表のまま
+    /// 外添板（内添板は外添板と同じ長さ）とウェブの添板の長さに c − 10 mm（[`clearance_shift`]）を足す。
+    /// 足した長さの 2 進の誤差は落とす。ほか（ボルトの配列、板厚、幅）は表のまま
     pub fn at_clearance(&self, clearance: Length) -> (FlangeSplice, WebSplice) {
-        let shift = clearance.as_mm() - TABLE_CLEARANCE.as_mm();
-        let longer = |length: Length| Length::mm(length.as_mm() + shift);
+        let shift = clearance_shift(clearance).as_mm();
+        let longer = |length: Length| Length::mm(CLEAN.apply(length.as_mm() + shift));
         let mut flange = self.flange;
         let mut web = self.web;
         flange.outer.length = longer(flange.outer.length);

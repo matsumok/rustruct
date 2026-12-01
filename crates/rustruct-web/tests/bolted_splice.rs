@@ -1213,11 +1213,12 @@ fn each_of_the_five_states_fills_names_and_notes_as_the_issue_says() {
     };
     assert_ne!(table_texts, rules_texts);
     let login = "標準の継手の表はログインすると使える";
+    let table_label = format!("標準の継手（{STANDARD_TABLE_NAME}）");
     for (name, state) in five_states() {
         let (o, inputs) = outcome_with(&state, |_, _| {});
         let notes = condition_notes(&state, |_, _| {});
         let (texts, label, joint, note) = match name {
-            "使える" => (&table_texts, "標準の継手（SCSS）", "TEST-1", None),
+            "使える" => (&table_texts, table_label.as_str(), "TEST-1", None),
             _ => (
                 &rules_texts,
                 "標準の決め方",
@@ -1267,7 +1268,7 @@ fn joint_notes_section(tables: &TableState) -> String {
     web[at..].to_string()
 }
 
-/// 表を読めたが行の無い断面は、標準の決め方で埋め、出どころは「SCSS 外（標準の決め方）」。F8T も同じ
+/// 表を読めたが行の無い断面は、標準の決め方で埋め、出どころは表の外（標準の決め方）。F8T も同じ
 #[test]
 fn a_section_the_read_tables_do_not_list_is_outside_the_table() {
     let state = ready(fake_beam_tables());
@@ -1385,7 +1386,10 @@ fn a_table_row_the_check_refuses_fills_the_fields_and_tells_the_reason() {
     let reasons = said(&o.record).reasons;
     assert_eq!(reasons.len(), 1, "{reasons:?}");
     assert_eq!(reasons[0].0, length);
-    assert_eq!(o.origin_label().as_deref(), Some("標準の継手（SCSS）"));
+    assert_eq!(
+        o.origin_label(),
+        Some(format!("標準の継手（{STANDARD_TABLE_NAME}）"))
+    );
     assert_eq!(o.joint_name(), "—");
     let web = group_with("ウェブ", &state, |_, _| {});
     assert_eq!(flagged_heads(&web), 1, "{web}");
@@ -1397,7 +1401,8 @@ fn a_table_row_the_check_refuses_fills_the_fields_and_tells_the_reason() {
 }
 
 /// 表の行は c = 10 mm の継手。c = 15 mm と 5 mm では、外添板とウェブ添板の長さを c − 10 mm だけ変えて埋め、
-/// 不正な欄の理由は出ない。出どころと継手名称は表のまま、継手の注記に c に合わせたことを出す（c = 10 mm なら出さない）
+/// 不正な欄の理由は出ない。出どころと継手名称は表のまま、継手の注記に c に合わせたことを出す（c = 10 mm なら出さない）。
+/// 端数のある c（10.1 mm、9.9 mm）でも、注記の量に 2 進の誤差が出ない
 #[test]
 fn a_table_joint_at_another_clearance_moves_its_plate_lengths() {
     let state = ready(fake_beam_tables());
@@ -1415,21 +1420,25 @@ fn a_table_joint_at_another_clearance_moves_its_plate_lengths() {
             "12.5",
             "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 2.5 mm 長くした",
         ),
+        (
+            "10.1",
+            "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 0.1 mm 長くした",
+        ),
+        (
+            "9.9",
+            "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 0.1 mm 短くした",
+        ),
     ] {
         let set_c = |i: &mut SpliceInputs, t: &TableState| edit(i, SpliceField::Clearance, c, t);
         let (o, inputs) = outcome_with(&state, set_c);
-        let shift = c.parse::<f64>().unwrap() - 10.0;
-        let mut flange = row.flange;
-        flange.outer.length = Length::mm(flange.outer.length.as_mm() + shift);
-        let mut web = row.web;
-        web.plate.length = Length::mm(web.plate.length.as_mm() + shift);
+        let (flange, web) = row.at_clearance(Length::mm(c.parse().unwrap()));
         assert_eq!(joint_fields(&inputs), joint_text(&flange, &web), "c = {c}");
         assert_eq!(said(&o.record).reasons, [], "c = {c}");
         assert!(o.solution.is_some(), "c = {c}");
         assert_eq!(o.joint_name(), "TEST-1", "c = {c}");
         assert_eq!(
-            o.origin_label().as_deref(),
-            Some("標準の継手（SCSS）"),
+            o.origin_label(),
+            Some(format!("標準の継手（{STANDARD_TABLE_NAME}）")),
             "c = {c}"
         );
         assert_eq!(o.joint_notes(), [note], "c = {c}");

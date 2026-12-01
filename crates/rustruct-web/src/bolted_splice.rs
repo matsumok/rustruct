@@ -20,7 +20,7 @@ use rustruct_calc::bolted_splice::{Field as CalcField, InvalidInput, SectionInpu
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate,
     SectionRef, Splice, StandardSpliceTable, StandardTable, TABLE_CLEARANCE, WebPlate, WebSplice,
-    rules_origin, standard_row,
+    clearance_shift, rules_origin, standard_row,
 };
 use rustruct_types::h_section::{
     Availability, HDimension, HSection, HSectionError, HSectionList, HSeries, ListedHSection,
@@ -1274,9 +1274,10 @@ const WEB_BOLT_NEAR_PLATE_NOTE: &str =
     "ウェブの第 1 ボルトと内添板の間が 60 mm 未満。施工を確かめる";
 const PLATE_CHAMFER_NOTE: &str = "添板がフィレットに掛かる。面取りが要る";
 
-/// 表から埋めた継手の c が 10 mm でないときの注記。添板の長さを c に合わせた量（f64 の最短の書き方）
+/// 表から埋めた継手の c が 10 mm でないときの注記。添板の長さを c に合わせた量（[`clearance_shift`]。
+/// 欄の長さと同じく f64 の最短の書き方）
 fn clearance_note(clearance: Length) -> Option<String> {
-    let shift = clearance.as_mm() - TABLE_CLEARANCE.as_mm();
+    let shift = clearance_shift(clearance).as_mm();
     let table = TABLE_CLEARANCE.as_mm();
     if shift == 0.0 {
         return None;
