@@ -470,8 +470,16 @@ fn values_of(group: &str, labels: &[&str]) -> Vec<String> {
 /// 結果の「継手」の 2 行（継手名称と出どころ）と注記
 fn joint_result(change: impl FnOnce(&mut SpliceInputs)) -> String {
     let web = group("ウェブ", change);
-    let at = web.find("継手</h2>").expect("結果の「継手」が無い");
-    web[at..].to_string()
+    block(&web, "継手").to_string()
+}
+
+/// 見出し `caption` の表や式の一まとまり（`section`）
+fn block<'a>(html: &'a str, caption: &str) -> &'a str {
+    let at = html
+        .find(&format!(">{caption}</h2>"))
+        .unwrap_or_else(|| panic!("見出し「{caption}」が無い: {html}"));
+    let start = html[..at].rfind("<section").expect("見出しは section の中");
+    element(&html[start..], "section")
 }
 
 #[test]
@@ -511,7 +519,14 @@ fn the_groups_are_conditions_section_flange_web_and_forces_with_heads_on_the_par
         ],
     );
     let heads: Vec<String> = elements(main, "h2").into_iter().map(text_of).collect();
-    assert_eq!(heads, ["フランジ", "ウェブ", "継手"]);
+    assert_eq!(
+        heads,
+        ["フランジ", "ウェブ", "継手"]
+            .map(String::from)
+            .into_iter()
+            .chain(RESULT_CAPTIONS.map(String::from))
+            .collect::<Vec<_>>()
+    );
 }
 
 /// 初期値はフランジとウェブの欄を標準の決め方の値で埋め、継手名称と出どころ「標準の決め方」を出す
@@ -883,4 +898,550 @@ fn the_five_origins_have_their_words() {
         "標準の決め方"
     );
     assert_eq!(origin_label(&Origin::Manual), "入れた継手（検定）");
+}
+
+// 継手の性能の表・ボルトの表・存在応力の検定（Issue #178）
+
+/// 存在応力が空欄のときの、結果の表の見出しの順（左の列の性能の表、右の列のボルトの表）
+const RESULT_CAPTIONS: [&str; 7] = [
+    "設計用断面",
+    "許容耐力",
+    "伝達の比",
+    "保有耐力接合",
+    "梁長さ（m）",
+    "ボルト",
+    "ボルト配置の寸法（mm）",
+];
+
+/// 表の列見出しの文字
+fn heads(block: &str) -> Vec<String> {
+    elements(element(block, "thead"), "th")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}
+
+/// 表の本体の行ごとのセルの文字。小数点を揃える数字幅の空白は除く
+fn rows(block: &str) -> Vec<Vec<String>> {
+    elements(element(block, "tbody"), "tr")
+        .into_iter()
+        .map(|row| {
+            elements(row, "td")
+                .into_iter()
+                .map(|cell| text_of(cell).replace('\u{2007}', ""))
+                .collect()
+        })
+        .collect()
+}
+
+/// 注記の箇条の文字
+fn notes(block: &str) -> Vec<String> {
+    elements(block, "li").into_iter().map(text_of).collect()
+}
+
+/// `change` で値の置き場を変えてから描いたページの `main`
+fn page(change: impl FnOnce(&mut SpliceInputs)) -> String {
+    let mut inputs = SpliceInputs::new();
+    change(&mut inputs);
+    element(&render_path_with("/tools/bolted-splice", inputs), "main").to_string()
+}
+
+/// 有効 `figures` 桁
+fn sig(value: f64, figures: u32) -> String {
+    numerus::significant(value, figures)
+}
+
+/// 長さ（mm）。整数は整数、端数は小数 1 桁
+fn mm_text(length: Length) -> String {
+    let mm = length.as_mm();
+    numerus::at_place(mm, if mm.fract() == 0.0 { 0 } else { -1 })
+}
+
+fn strings(row: &[&str]) -> Vec<String> {
+    row.iter().map(|s| s.to_string()).collect()
+}
+
+/// 初期値で、継手の性能の表は継手の後に、ボルトの表は存在応力の組の後に、見出しの順に並び、値は Outcome の
+/// 計算核の解の表示値と同じ字
+#[test]
+fn the_page_opens_with_the_performance_and_bolt_tables_of_the_outcome() {
+    let main = page(|_| {});
+    assert_in_order(
+        &text_of(&main),
+        &[
+            "継手",
+            "設計用断面",
+            "許容耐力",
+            "伝達の比",
+            "保有耐力接合",
+            "梁長さ（m）",
+            "長期 M（kN·m）",
+            "存在応力を入れると検定する",
+            "ボルト",
+            "ボルト配置の寸法（mm）",
+        ],
+    );
+    let o = outcome(|_| {});
+    let solution = o.solution.clone().expect("解を持つ");
+    let s = solution.shown;
+    let design = block(&main, "設計用断面");
+    assert_eq!(heads(design), ["dZ（cm³）", "dAw（cm²）"]);
+    assert_eq!(
+        rows(design),
+        [vec![sig(s.dz.as_cm3(), 3), sig(s.daw.as_cm2(), 4)]]
+    );
+    assert_eq!(notes(design), ["ボルト孔を引いた継手の位置の断面"]);
+    let allowable = block(&main, "許容耐力");
+    assert_eq!(heads(allowable), ["", "My（kN·m）", "Qy（kN）"]);
+    assert_eq!(
+        rows(allowable),
+        [
+            vec![
+                "長期".to_string(),
+                sig(s.joint.my.long_term.as_knm(), 3),
+                sig(s.joint.qy.long_term.as_kn(), 3),
+            ],
+            vec![
+                "短期".to_string(),
+                sig(s.joint.my.short_term.as_knm(), 3),
+                sig(s.joint.qy.short_term.as_kn(), 3),
+            ],
+        ]
+    );
+    let transfer = block(&main, "伝達の比");
+    assert_eq!(heads(transfer), ["判定", "下回った比", "値"]);
+    assert!(s.transfers);
+    assert_eq!(rows(transfer), [strings(&["伝える", "—", "—"])]);
+    assert_eq!(
+        notes(transfer),
+        ["継手の部位が伝えられる力と、母材の有効断面の許容耐力の比"]
+    );
+    let ductile = block(&main, "保有耐力接合");
+    assert_eq!(heads(ductile), ["Mu（kN·m）", "Mp（kN·m）", "αJ", "判定"]);
+    assert!(s.alpha_j_holds);
+    assert_eq!(
+        rows(ductile),
+        [vec![
+            sig(s.mu.as_knm(), 3),
+            sig(s.mp.as_knm(), 3),
+            numerus::fixed(s.alpha_j, 1),
+            "OK".to_string(),
+        ]]
+    );
+    assert_eq!(
+        notes(ductile),
+        [
+            "Mp は母材の全塑性モーメント",
+            "判定は αJ ≧ α（この級で 1.2）"
+        ]
+    );
+    let lengths = block(&main, "梁長さ（m）");
+    assert_eq!(heads(lengths), ["Lq", "L1", "L2"]);
+    assert_eq!(
+        rows(lengths),
+        [[s.lq, s.l1, s.l2]
+            .map(|l| numerus::fixed(l.as_m(), 2))
+            .to_vec()]
+    );
+    assert_eq!(notes(lengths).len(), 3);
+    // 初期の継手は M20（dh 22）、フランジ 3 列 × 2、ウェブ 3 本
+    let bolts = block(&main, "ボルト");
+    assert_eq!(heads(bolts), ["", "本数", "dh（mm）", "Rs（kN）"]);
+    assert_eq!(
+        rows(bolts),
+        [
+            vec![
+                "フランジ".to_string(),
+                "6".to_string(),
+                "22".to_string(),
+                sig(s.rs.flange.as_kn(), 3),
+            ],
+            vec![
+                "ウェブ".to_string(),
+                "3".to_string(),
+                "22".to_string(),
+                sig(s.rs.web.as_kn(), 3),
+            ],
+        ]
+    );
+    assert_eq!(
+        notes(bolts),
+        [
+            "本数は継手の片側の本数（フランジは 1 枚）",
+            "Rs は 1 本の短期許容せん断力",
+            "フランジは 2 面摩擦"
+        ]
+    );
+    let l = solution.layout;
+    let layout = block(&main, "ボルト配置の寸法（mm）");
+    assert_eq!(heads(layout), ["", "フランジ", "ウェブ"]);
+    let dash = || "—".to_string();
+    assert_eq!(
+        rows(layout),
+        [
+            vec![
+                "ピッチ（材軸方向）".to_string(),
+                mm_text(l.flange_pitch),
+                mm_text(l.web_pitch),
+            ],
+            vec![
+                "ピッチ（せい方向）".to_string(),
+                dash(),
+                mm_text(l.row_pitch.expect("mW = 3")),
+            ],
+            vec!["ゲージ g1".to_string(), mm_text(l.g1), dash()],
+            vec!["ゲージ g2".to_string(), dash(), dash()],
+            vec![
+                "はしあき".to_string(),
+                mm_text(l.flange_plate_end_distance),
+                mm_text(l.web_plate_end_distance),
+            ],
+            vec![
+                "へりあき".to_string(),
+                mm_text(l.flange_edge_distance),
+                mm_text(l.web_plate_edge_distance),
+            ],
+            vec![
+                "内添板の端からウェブのボルトまで".to_string(),
+                dash(),
+                mm_text(l.lw),
+            ],
+        ]
+    );
+    assert_eq!(
+        notes(layout),
+        [
+            "はしあきは添板の端から最後のボルトまで".to_string(),
+            format!("母材の端から第 1 ボルトまでは {}", mm_text(l.end_distance)),
+        ]
+    );
+    // 存在応力が空欄なので、検定の表は無い
+    assert!(!main.contains("曲げの検定"), "{main}");
+}
+
+/// 結果の表の部分（「設計用断面」から右の列の終わりまで）の本文
+fn results_text(main: &str) -> String {
+    let text = text_of(main);
+    let at = text.find("設計用断面").expect("性能の表");
+    text[at..].to_string()
+}
+
+/// 自動入力で埋まった継手は、自動入力をオフにしても（欄の値は同じ）性能の表の字が変わらない
+#[test]
+fn turning_auto_off_keeps_the_tables_of_the_filled_joint() {
+    let on = page(|_| {});
+    let off = page(|i| type_in(i, SpliceField::Auto, "false"));
+    assert!(off.contains("入れた継手（検定）"), "自動入力がオフでない");
+    assert_eq!(results_text(&off), results_text(&on));
+}
+
+/// 存在応力を入れると、最大の検定比と決め手、曲げとせん断の検定の表が出る。空欄の量の行は存在応力・検定比・
+/// 判定が「—」。負の数は大きさで書く
+#[test]
+fn entering_forces_checks_them_with_the_largest_ratio_on_top() {
+    let enter = |i: &mut SpliceInputs| {
+        type_in(i, SpliceField::ShortMoment, "100");
+        type_in(i, SpliceField::LongShear, "-50.5");
+    };
+    let main = page(enter);
+    assert!(!main.contains("存在応力を入れると検定する"), "{main}");
+    let o = outcome(enter);
+    let s = o.solution.expect("解を持つ").shown;
+    let ratios = s.demand.expect("検定する").ratios;
+    let short_m = ratios.short_term.moment.expect("短期 M");
+    let long_q = ratios.long_term.shear.expect("長期 Q");
+    assert_eq!(ratios.long_term.moment, None);
+    assert_eq!(ratios.short_term.shear, None);
+    let (largest, by) = if short_m >= long_q {
+        (short_m, "短期 曲げ")
+    } else {
+        (long_q, "長期 せん断")
+    };
+    let summary = block(&main, "最大の検定比");
+    assert_eq!(
+        paragraphs(summary),
+        [numerus::fixed(largest, 2), "OK".to_string(), by.to_string()]
+    );
+    let moment = block(&main, "曲げの検定");
+    assert_eq!(
+        heads(moment),
+        ["", "M（kN·m）", "My（kN·m）", "検定比", "判定"]
+    );
+    assert_eq!(
+        rows(moment),
+        [
+            vec![
+                "長期".to_string(),
+                "—".to_string(),
+                sig(s.joint.my.long_term.as_knm(), 3),
+                "—".to_string(),
+                "—".to_string(),
+            ],
+            vec![
+                "短期".to_string(),
+                "100".to_string(),
+                sig(s.joint.my.short_term.as_knm(), 3),
+                numerus::fixed(short_m, 2),
+                "OK".to_string(),
+            ],
+        ]
+    );
+    let shear = block(&main, "せん断の検定");
+    assert_eq!(heads(shear), ["", "Q（kN）", "Qy（kN）", "検定比", "判定"]);
+    assert_eq!(
+        rows(shear),
+        [
+            vec![
+                "長期".to_string(),
+                "50.5".to_string(),
+                sig(s.joint.qy.long_term.as_kn(), 3),
+                numerus::fixed(long_q, 2),
+                "OK".to_string(),
+            ],
+            vec![
+                "短期".to_string(),
+                "—".to_string(),
+                sig(s.joint.qy.short_term.as_kn(), 3),
+                "—".to_string(),
+                "—".to_string(),
+            ],
+        ]
+    );
+    // 検定の表は存在応力の組の後、右の列の前
+    assert_in_order(
+        &text_of(&main),
+        &[
+            "空欄の量は検定しない",
+            "最大の検定比",
+            "曲げの検定",
+            "せん断の検定",
+            "ボルト",
+        ],
+    );
+}
+
+/// 検定比が 1.00 を超えると、表の判定と最大の検定比の横が「NG」で、`ng` の印が付く
+#[test]
+fn a_ratio_over_one_is_ng() {
+    let enter = |i: &mut SpliceInputs| type_in(i, SpliceField::LongMoment, "100000");
+    let main = page(enter);
+    let summary = block(&main, "最大の検定比");
+    let said = paragraphs(summary);
+    assert_eq!(said[1..], ["NG", "長期 曲げ"]);
+    assert_eq!(
+        markup::count_tags(summary, "p", &[("data-state", "error")]),
+        1
+    );
+    let moment = block(&main, "曲げの検定");
+    assert_eq!(rows(moment)[0][4], "NG");
+    assert_eq!(
+        markup::count_tags(moment, "td", &[("data-state", "error")]),
+        1
+    );
+}
+
+/// ウェブのボルトを減らした継手（mW = 2）は伝達の比が 1.00 を下回り、「伝えない」と、いちばん小さい比の名と
+/// 値。ほかに下回った比は注記に
+#[test]
+fn fewer_web_bolts_do_not_transfer_and_name_the_ratios_below_one() {
+    let fewer = |i: &mut SpliceInputs| type_in(i, SpliceField::Web(WebField::Rows), "2");
+    let r = outcome(fewer).solution.expect("解を持つ").shown.ratios;
+    assert!(r.web_bolt_shear < r.moment && r.moment < 1.0, "{r:?}");
+    assert!(r.web_plate_shear >= 1.0 && r.second_moment >= 1.0 && r.area >= 1.0);
+    let main = page(fewer);
+    let transfer = block(&main, "伝達の比");
+    assert_eq!(
+        rows(transfer),
+        [vec![
+            "伝えない".to_string(),
+            "ρQb".to_string(),
+            sig(r.web_bolt_shear, 3),
+        ]]
+    );
+    assert_eq!(
+        notes(transfer),
+        [
+            "継手の部位が伝えられる力と、母材の有効断面の許容耐力の比".to_string(),
+            "ρQb はウェブのボルトのせん断の比".to_string(),
+            format!("ほかに 1.00 を下回った比: ρM {}", sig(r.moment, 3)),
+        ]
+    );
+}
+
+/// フランジのボルトを減らした継手（nF = 2）は αJ が α を満たさず「NG」（`ng`）で、αJ は小数 2 桁。母材の有効
+/// 断面で決まるのではないので、その注記は無い
+#[test]
+fn an_alpha_j_below_alpha_is_ng() {
+    let fewer = |i: &mut SpliceInputs| type_in(i, SpliceField::Flange(FlangeField::Columns), "2");
+    let s = outcome(fewer).solution.expect("解を持つ").shown;
+    assert!(!s.alpha_j_holds && !s.base_below_alpha);
+    let main = page(fewer);
+    let ductile = block(&main, "保有耐力接合");
+    assert_eq!(
+        rows(ductile)[0][2..],
+        [numerus::fixed(s.alpha_j, 2), "NG".to_string()]
+    );
+    assert_eq!(
+        markup::count_tags(ductile, "td", &[("data-state", "error")]),
+        1
+    );
+    assert!(!notes(ductile).iter().any(|n| n.contains("母材の有効断面")));
+}
+
+/// 呼称幅 100 の細幅（H-200×100×5.5×8、M16）は、αJ が母材の有効断面で決まって α を満たせず、その注記が出る。
+/// 内添板が無いので、ボルトの表の注記は「フランジは 1 面摩擦」
+#[test]
+fn a_narrow_section_has_one_friction_plane_and_may_fail_on_its_base() {
+    let narrow = |i: &mut SpliceInputs| {
+        type_in(
+            i,
+            SpliceField::BoltSize,
+            &size_symbol(BoltSize::M16).to_string(),
+        );
+        type_in(i, SpliceField::RolledSection, "H-200×100×5.5×8");
+    };
+    let o = outcome(narrow);
+    let splice = o.splice.clone().expect("継手を読む");
+    assert_eq!(splice.flange.inner, None);
+    let s = o.solution.expect("解を持つ").shown;
+    assert!(s.base_below_alpha && !s.alpha_j_holds);
+    let main = page(narrow);
+    let ductile = block(&main, "保有耐力接合");
+    assert_eq!(rows(ductile)[0][3], "NG");
+    assert_eq!(
+        notes(ductile),
+        [
+            "Mp は母材の全塑性モーメント",
+            "判定は αJ ≧ α（この級で 1.2）",
+            "母材の有効断面で決まり、継手では満たせない"
+        ]
+    );
+    assert_eq!(notes(block(&main, "ボルト"))[2], "フランジは 1 面摩擦");
+    // 490 級の α
+    let main = page(|i| {
+        narrow(i);
+        type_in(
+            i,
+            SpliceField::Grade,
+            &grade_symbol(SteelClass::C490).to_string(),
+        );
+    });
+    assert_eq!(
+        notes(block(&main, "保有耐力接合"))[1],
+        "判定は αJ ≧ α（この級で 1.1）"
+    );
+}
+
+/// 千鳥（H-700×300×13×24 の標準の決め方は mF = 2 で g2 あり）は、ボルト配置の寸法の注記に千鳥と g2
+#[test]
+fn a_staggered_flange_is_noted_under_the_layout() {
+    let staggered =
+        |i: &mut SpliceInputs| type_in(i, SpliceField::RolledSection, "H-700×300×13×24");
+    let o = outcome(staggered);
+    let flange = o.splice.clone().expect("継手を読む").flange;
+    assert_eq!((flange.m_f, flange.g2.is_some()), (2, true));
+    let l = o.solution.expect("解を持つ").layout;
+    let main = page(staggered);
+    let layout = block(&main, "ボルト配置の寸法（mm）");
+    assert_eq!(notes(layout)[0], "千鳥。材軸方向のピッチは千鳥の向きの間隔");
+    assert_eq!(
+        rows(layout)[3],
+        [
+            "ゲージ g2".to_string(),
+            mm_text(l.g2.expect("g2")),
+            "—".to_string()
+        ]
+    );
+    let initial = page(|_| {});
+    assert!(
+        !notes(block(&initial, "ボルト配置の寸法（mm）"))
+            .iter()
+            .any(|n| n.contains("千鳥"))
+    );
+}
+
+/// 本体の行の、行の名（最初のセル）を除いた値
+fn values(block: &str) -> Vec<String> {
+    rows(block)
+        .into_iter()
+        .flat_map(|row| row.into_iter().skip(1))
+        .collect()
+}
+
+/// 不正な欄（nF = 1）があると、どの表の値も「—」で、最大の検定比も「—」（判定と決め手は出さない）
+#[test]
+fn an_invalid_field_leaves_every_table_with_dashes() {
+    let main = page(|i| {
+        type_in(i, SpliceField::Flange(FlangeField::Columns), "1");
+        type_in(i, SpliceField::ShortMoment, "100");
+    });
+    for caption in [
+        "許容耐力",
+        "ボルト",
+        "ボルト配置の寸法（mm）",
+        "曲げの検定",
+        "せん断の検定",
+    ] {
+        let found = block(&main, caption);
+        assert!(
+            values(found).iter().all(|v| v == "—"),
+            "{caption}: {:?}",
+            rows(found)
+        );
+    }
+    for caption in ["設計用断面", "伝達の比", "保有耐力接合", "梁長さ（m）"] {
+        let found = block(&main, caption);
+        assert!(
+            rows(found).concat().iter().all(|v| v == "—"),
+            "{caption}: {:?}",
+            rows(found)
+        );
+    }
+    assert_eq!(paragraphs(block(&main, "最大の検定比")), ["—"]);
+}
+
+/// 計算核の警告（ウェブ添板が薄い）は関わる欄の組（ウェブ）の下に「!」と文言で出て、表は値を持つ
+#[test]
+fn a_warning_is_told_under_its_group_and_the_tables_keep_their_values() {
+    let thin = |i: &mut SpliceInputs| type_in(i, SpliceField::Web(WebField::PlateThickness), "4");
+    let web = group("ウェブ", thin);
+    let warnings: Vec<String> = paragraphs(&web[..web.find("継手</h2>").expect("継手")])
+        .into_iter()
+        .filter(|p| p.starts_with('!'))
+        .collect();
+    assert_eq!(warnings, ["! ウェブ添板が 6 mm より薄い"]);
+    let main = page(thin);
+    assert!(values(block(&main, "許容耐力")).iter().all(|v| v != "—"));
+}
+
+/// 入力で値の変わる表は、どれも数の列が 3 つまで（ADR site-0006）。どの表にも値が入る継手（伝達の比が 1.00 を
+/// 下回り、存在応力を 4 つとも入れたもの）で、数（3 桁区切りの「,」を除いて読める字）か「—」の行だけで、数の行を
+/// 持つ列を数える（ボルト配置の寸法は当たらない所が「—」）
+#[test]
+fn every_table_fits_three_number_columns() {
+    let main = page(|i| {
+        type_in(i, SpliceField::Web(WebField::Rows), "2");
+        for field in [
+            SpliceField::LongMoment,
+            SpliceField::ShortMoment,
+            SpliceField::LongShear,
+            SpliceField::ShortShear,
+        ] {
+            type_in(i, field, "50");
+        }
+    });
+    let is_number = |text: &str| text.replace(',', "").parse::<f64>().is_ok();
+    for caption in RESULT_CAPTIONS
+        .iter()
+        .chain(&["曲げの検定", "せん断の検定"])
+    {
+        let table = rows(block(&main, caption));
+        let numbers = (0..table[0].len())
+            .filter(|&c| {
+                table.iter().all(|row| is_number(&row[c]) || row[c] == "—")
+                    && table.iter().any(|row| is_number(&row[c]))
+            })
+            .count();
+        assert!((1..=3).contains(&numbers), "{caption}: {table:?}");
+    }
 }
