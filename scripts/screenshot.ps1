@@ -1,5 +1,5 @@
 # screenshot.sh から呼ぶ。headless Chrome を DevTools のプロトコル（CDP）で動かし、幅ごとにライト・ダークを撮る。
-# 引数は設定の JSON のパス1つ（browser、url、dir、height、widths、wait、print）。dir の下に <幅>-light.png と <幅>-dark.png を書く。
+# 引数は設定の JSON のパス1つ（browser、url、dir、height、widths、wait、print、click）。dir の下に <幅>-light.png と <幅>-dark.png を書く。
 # print のときは CSS の media を print にして <幅>-print-light.png と <幅>-print-dark.png を撮り、Page.printToPDF で
 # print-light.pdf と print-dark.pdf も書く（紙はページの @page。背景のグラフィックはブラウザの既定どおり刷らない）。
 # dark は OS の設定をダークにし、ページで選んだ色（<html data-theme="dark">）も当ててから撮る。印刷がどちらからも
@@ -71,6 +71,14 @@ try {
       if (-not $ready) { [Console]::Error.WriteLine("$($cfg.url) が 30 秒で hydration しなかった（撮るのは続ける）") }
       if ($cfg.print -and $theme -eq 'dark') { Eval 'document.documentElement.setAttribute("data-theme","dark")' | Out-Null }
       Start-Sleep -Milliseconds $cfg.wait
+      if ($cfg.click) {
+        foreach ($text in $cfg.click.Split('|')) {
+          $label = ConvertTo-Json $text
+          $clicked = Eval "(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === $label); if (b) b.click(); return !!b })()"
+          if (-not $clicked) { [Console]::Error.WriteLine("ボタン「$text」が無い（押さずに撮る）") }
+          Start-Sleep -Milliseconds $cfg.wait
+        }
+      }
       $png = (Send 'Page.captureScreenshot' @{ format = 'png' }).data
       $name = if ($cfg.print) { "$width-print-$theme" } else { "$width-$theme" }
       [IO.File]::WriteAllBytes((Join-Path $cfg.dir "$name.png"), [Convert]::FromBase64String($png))
