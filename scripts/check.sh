@@ -20,6 +20,8 @@ step() {
     deps)    sh scripts/check-deps.sh ;;
     markup)  sh scripts/check-markup.sh ;;
     classes) sh scripts/check-classes.sh ;;
+    # ADR の名前と番号（GLOSSARY-MAP.md の置き場と接頭辞、置き場ごとに重ならない番号）と、途中で切れたファイル
+    adr)     sh scripts/check-adr.sh ;;
     clippy)  cargo clippy --workspace --all-targets --locked -- -D warnings ;;
     server)  cargo clippy -p rustruct-web --features server --locked -- -D warnings ;;
     wasm)    cargo check -p rustruct-web --features web --target wasm32-unknown-unknown --locked ;;
@@ -46,7 +48,7 @@ step() {
 if [ "$#" -gt 0 ]; then
   for s in "$@"; do step "$s"; done
 else
-  for s in fmt deps markup classes clippy server wasm test theme build smoke tailwind stage; do
+  for s in fmt deps markup classes adr clippy server wasm test theme build smoke tailwind stage; do
     echo "== $s"; step "$s"
   done
 fi
