@@ -15,9 +15,10 @@ use dioxus::document::{Document, Eval, NoOpDocument};
 use dioxus::history::MemoryHistory;
 use dioxus::prelude::*;
 
-use crate::App;
-use crate::TableState;
+use rustruct_types::bolted_splice::SpliceList;
+
 use crate::inputs::{Field, Inputs};
+use crate::{App, SpliceListState, TableState};
 
 /// `path`（`/tools` など）を開いたときのページ全体の HTML。
 pub fn render_path(path: &str) -> String {
@@ -25,7 +26,7 @@ pub fn render_path(path: &str) -> String {
 }
 
 /// 描く前に根の context に置くもの。値の置き場（`SlabInputs` など）、高力ボルト継手の標準の継手の表の状態、
-/// その組（`(inputs, tables)`）。`()` は何も置かない
+/// 継手リスト（`SpliceList` か `SpliceListState`）、その組（`(inputs, tables)`）。`()` は何も置かない
 pub trait RootContexts {
     fn provide(self, dom: &VirtualDom);
 }
@@ -41,6 +42,18 @@ impl<F: Field> RootContexts for Inputs<F> {
 }
 
 impl RootContexts for TableState {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
+impl RootContexts for SpliceList {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
+impl RootContexts for SpliceListState {
     fn provide(self, dom: &VirtualDom) {
         dom.provide_root_context(self);
     }

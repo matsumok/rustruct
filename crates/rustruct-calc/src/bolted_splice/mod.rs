@@ -87,6 +87,11 @@ fn ductility(class: SteelClass) -> Ductility {
     }
 }
 
+/// 級で決まる、保有耐力接合の αJ の下限 α。400 級は 1.2、490 級は 1.1
+pub fn required_alpha(class: SteelClass) -> f64 {
+    ductility(class).alpha
+}
+
 /// 長期と短期の組。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Allowable<T> {
@@ -156,8 +161,8 @@ pub enum Field {
 }
 
 impl Field {
-    /// 欄の名と記号。標準の決め方の範囲外の理由に書く
-    pub(super) fn name(self) -> &'static str {
+    /// 欄の名と記号。標準の決め方の範囲外の理由と、継手リストの計算できない継手の理由に書く
+    pub fn name(self) -> &'static str {
         match self {
             Self::Section => "断面",
             Self::BoltSize => "呼び径",
@@ -370,4 +375,40 @@ pub struct BoltLayout {
     pub web_plate_edge_distance: Length,
     /// 第 1 ボルトと内添板の間 Lw = (h2 − Pc·(mW − 1))/2
     pub lw: Length,
+}
+
+/// フランジのゲージ線。内側は材軸から ±g1/2、外側は ±(g1/2 + g2)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GaugeLine {
+    /// 内側（g1 の線）
+    Inner,
+    /// 外側（g2 だけ外の線）
+    Outer,
+}
+
+/// 片側のフランジのボルトの、継ぎ目に近い列から数えて `row` 番目（0 から）の列が乗るゲージ線。
+/// 2 列は内側、4 列は内外の両方、千鳥は継ぎ目に最も近い列から外・内の交互で、外側に ⌈nF/2⌉ 列、
+/// 内側に ⌊nF/2⌋ 列が乗る。並びが決まらない（mF が 2・4 の外か、mF = 4 で g2 が無い）ときは空
+pub fn flange_row_gauges(
+    flange: &rustruct_types::bolted_splice::FlangeSplice,
+    row: u32,
+) -> &'static [GaugeLine] {
+    match beam::FlangePattern::of(flange) {
+        Some(beam::FlangePattern::TwoLines) => &[GaugeLine::Inner],
+        Some(beam::FlangePattern::FourLines) => &[GaugeLine::Inner, GaugeLine::Outer],
+        Some(beam::FlangePattern::Staggered) if row.is_multiple_of(2) => &[GaugeLine::Outer],
+        Some(beam::FlangePattern::Staggered) => &[GaugeLine::Inner],
+        None => &[],
+    }
+}
+
+/// 片側のフランジで `line` に乗る列の数。千鳥の n1（内側）・n2（外側）
+pub(crate) fn flange_rows_on(
+    flange: &rustruct_types::bolted_splice::FlangeSplice,
+    line: GaugeLine,
+) -> u32 {
+    let on = (0..flange.n_f)
+        .filter(|&row| flange_row_gauges(flange, row).contains(&line))
+        .count();
+    u32::try_from(on).expect("列の数は nF を超えない")
 }

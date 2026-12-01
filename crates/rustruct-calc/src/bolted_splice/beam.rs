@@ -52,7 +52,7 @@ impl CheckedBeamSplice {
 
 /// フランジのボルトの並び。g2 と mF から導く
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FlangePattern {
+pub enum FlangePattern {
     /// g2 が無く mF = 2
     TwoLines,
     /// g2 があり mF = 2
@@ -63,7 +63,7 @@ pub(super) enum FlangePattern {
 
 impl FlangePattern {
     /// 並び。mF が 2・4 の外か、mF = 4 で g2 が無ければ `None`
-    pub(super) fn of(flange: &FlangeSplice) -> Option<Self> {
+    pub fn of(flange: &FlangeSplice) -> Option<Self> {
         Self::of_rows(flange.m_f, flange.g2.is_some())
     }
 

@@ -111,8 +111,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # 配置の 3 つの job は .github/actions/publish（artifact を落とす → wrangler → check-live.sh）を呼ぶ。
-  # wrangler の版と認証はそこ 1 か所。job は environment と PR のコメントだけを持つ
+  # 配置の 3 つの job は .github/actions/publish（artifact を落とす → 限定データを足す → wrangler → check-live.sh）を呼ぶ。
+  # wrangler の版と認証はそこ 1 か所。job は environment と PR のコメントと、限定データの鍵と確かめる住所だけを持つ。
+  # 限定データ（/private/）は配置の job の中でだけ足し、check job と artifact には入れない（ADR site-0024）
   deploy:
     name: 配置 (本番)
     needs: check
@@ -133,6 +134,8 @@ jobs:
           account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           access-id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           access-secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          data-deploy-key: ${{ secrets.RUSTRUCT_DATA_DEPLOY_KEY }}
+          private-probe-url: https://rustruct.matsumok.com/private/
 
   preview:
     name: 配置 (プレビュー)
@@ -154,6 +157,9 @@ jobs:
           account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           access-id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           access-secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          data-deploy-key: ${{ secrets.RUSTRUCT_DATA_DEPLOY_KEY }}
+          # プレビューの住所（wrangler の preview-url と同じ形。workers.dev のサブドメインは docs/deploy.md）
+          private-probe-url: https://${{ env.PREVIEW_NAME }}-rustruct.matsumok-digital.workers.dev/private/
       # live が落ちても URL があれば書く（落ちたプレビューを開いて見られるように）
       - name: PR にプレビュー URL を書く (コメントは 1 つを書き換える)
         if: ${{ !cancelled() && steps.publish.outputs.url != '' }}

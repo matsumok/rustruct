@@ -72,13 +72,14 @@ mod shell;
 /// ページの中身: トップ、ページの一覧、下層ページの枠、まだ中身の無いページ。
 mod page;
 
-pub use bolted_splice::tables::{
+pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };
 pub use bolted_splice::{
-    BoltedSpliceOutcome, Dimension, FlangeField, STANDARD_TABLE_NAME, SectionKind, SpliceField,
-    SpliceInputs, TableState, WebField, edit, grade_symbol, kind_symbol, origin_label,
-    section_kind, size_symbol, tables_read,
+    BoltedSpliceOutcome, Dimension, FlangeField, LIST_KEY, ListChange, ListStore,
+    STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState,
+    Storage, StoreError, TableState, UNREAD_KEY, Unread, WebField, add_to_list, edit, grade_symbol,
+    kind_symbol, list_json, origin_label, section_kind, size_symbol, tables_read,
 };
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};
@@ -100,9 +101,10 @@ include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
 /// dx 内蔵の Tailwind CLI が `tailwind.css` から出力した CSS。
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 
-/// サイト全体のルート。フォントと CSS の読込と、ルーター。
+/// サイト全体のルート。フォントと CSS の読込と、ルーター。ページをまたいで持つ状態（継手リスト）もここに置く
 #[component]
 pub fn App() -> Element {
+    bolted_splice::provide_splice_list();
     rsx! {
         document::Link { rel: "preconnect", href: "https://fonts.googleapis.com" }
         document::Link { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "anonymous" }

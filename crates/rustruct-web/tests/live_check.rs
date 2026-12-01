@@ -37,6 +37,13 @@ fn deploy_fixture(root: &Path) -> PathBuf {
 /// `/x/` は `x/index.html`、`/x` は `x/index.html` があれば `/x/` へ 307、ファイルはそのまま、無ければ 404.html を 404 で。
 /// ファイルのある住所は、それぞれ最初の `first_404s` 回だけ 404 を返す。
 fn serve(dir: PathBuf, first_404s: usize) -> String {
+    serve_with(dir, first_404s, false)
+}
+
+/// [`serve`] に、`/private/` の下を Cloudflare Access で守る形を足したもの。`guard_private` なら、
+/// サービストークンのヘッダ（`CF-Access-Client-Id`）の無い要求に Access のログインへの 302 を返す。
+/// 名前が `.hangup` で終わる住所には何も返さずに切る（curl は status 000）
+fn serve_with(dir: PathBuf, first_404s: usize, guard_private: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("偽サーバーの port が取れない");
     let addr = listener.local_addr().unwrap();
     let mut hits = HashMap::<String, usize>::new();
@@ -46,12 +53,19 @@ fn serve(dir: PathBuf, first_404s: usize) -> String {
             let mut line = String::new();
             let mut reader = BufReader::new(&stream);
             reader.read_line(&mut line).unwrap();
-            // 残りのヘッダは読み捨てる
+            // 残りのヘッダはサービストークンの有無だけ見る
             let mut header = String::new();
+            let mut with_token = false;
             while reader.read_line(&mut header).unwrap() > 2 {
+                with_token |= header
+                    .to_ascii_lowercase()
+                    .starts_with("cf-access-client-id:");
                 header.clear();
             }
             let path = line.split(' ').nth(1).unwrap_or("/").to_string();
+            if path.ends_with(".hangup") {
+                continue;
+            }
             let times_asked = hits.entry(path.clone()).or_default();
             *times_asked += 1;
             let relative = path.trim_start_matches('/');
@@ -61,23 +75,27 @@ fn serve(dir: PathBuf, first_404s: usize) -> String {
                 dir.join(relative)
             };
             let not_found = || std::fs::read(dir.join("404.html")).unwrap();
-            let (status, headers, body) = if file.is_file() && *times_asked <= first_404s {
-                (404, vec![], not_found())
-            } else if file.is_file() {
-                let content_type = match file.extension().and_then(|e| e.to_str()) {
-                    Some("html") => "text/html",
-                    Some("css") => "text/css",
-                    Some("js") => "text/javascript",
-                    Some("wasm") => "application/wasm",
-                    _ => "application/octet-stream",
+            let (status, headers, body) =
+                if guard_private && path.starts_with("/private/") && !with_token {
+                    let login = "https://team.cloudflareaccess.com/cdn-cgi/access/login/x";
+                    (302, vec![format!("Location: {login}")], vec![])
+                } else if file.is_file() && *times_asked <= first_404s {
+                    (404, vec![], not_found())
+                } else if file.is_file() {
+                    let content_type = match file.extension().and_then(|e| e.to_str()) {
+                        Some("html") => "text/html",
+                        Some("css") => "text/css",
+                        Some("js") => "text/javascript",
+                        Some("wasm") => "application/wasm",
+                        _ => "application/octet-stream",
+                    };
+                    let body = std::fs::read(&file).unwrap();
+                    (200, vec![format!("Content-Type: {content_type}")], body)
+                } else if dir.join(relative).join("index.html").is_file() {
+                    (307, vec![format!("Location: {path}/")], vec![])
+                } else {
+                    (404, vec![], not_found())
                 };
-                let body = std::fs::read(&file).unwrap();
-                (200, vec![format!("Content-Type: {content_type}")], body)
-            } else if dir.join(relative).join("index.html").is_file() {
-                (307, vec![format!("Location: {path}/")], vec![])
-            } else {
-                (404, vec![], not_found())
-            };
             let mut head = format!(
                 "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Length: {}\r\n",
                 body.len()
@@ -94,10 +112,16 @@ fn serve(dir: PathBuf, first_404s: usize) -> String {
 }
 
 fn check_live(url: &str, deploy: &Path) -> (Output, String) {
+    check_live_with(url, deploy, false)
+}
+
+/// `with_token` なら、CI と同じくサービストークンを環境変数で渡す（値は偽）
+fn check_live_with(url: &str, deploy: &Path, with_token: bool) -> (Output, String) {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("rustruct-live-{}", url.rsplit(':').next().unwrap()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let output = Command::new("sh")
+    let mut command = Command::new("sh");
+    command
         .arg(workspace_root().join("scripts/check-live.sh"))
         .arg(url)
         .arg(deploy)
@@ -105,9 +129,13 @@ fn check_live(url: &str, deploy: &Path) -> (Output, String) {
         // 取得物の置き場をテストごとに分ける（並列に走っても混ざらない）
         .env("TMPDIR", &tmp)
         .env_remove("CF_ACCESS_CLIENT_ID")
-        .env_remove("CF_ACCESS_CLIENT_SECRET")
-        .output()
-        .expect("sh が起動できない");
+        .env_remove("CF_ACCESS_CLIENT_SECRET");
+    if with_token {
+        command
+            .env("CF_ACCESS_CLIENT_ID", "id.access")
+            .env("CF_ACCESS_CLIENT_SECRET", "secret");
+    }
+    let output = command.output().expect("sh が起動できない");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     (output, stdout)
 }
@@ -191,6 +219,74 @@ fn files_that_keep_404ing_fail_once_the_retries_run_out() {
         !stdout.contains("/assets/rustruct-web_bg-dxh1.wasm は"),
         "持ち時間を使い切ったのにまた待った: {stdout}"
     );
+}
+
+/// 配置の job が限定データを足した配信用ディレクトリ（`scripts/private-data.sh add`）
+fn with_private_data(deploy: &Path) {
+    write(
+        deploy.join("private/bolted-splice/index.html"),
+        "<html><head><title>標準の継手の表</title></head></html>",
+    );
+    write(
+        deploy.join("private/bolted-splice/standard-beam.json"),
+        r#"{"schema":1}"#,
+    );
+}
+
+#[test]
+fn private_data_behind_access_passes_with_the_service_token() {
+    let deploy = deploy_fixture(&temp_dir("live-private-guarded"));
+    with_private_data(&deploy);
+    let (output, stdout) = check_live_with(&serve_with(deploy.clone(), 0, true), &deploy, true);
+    assert!(output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("/private/bolted-splice/ は資格なしで 302"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn private_data_served_without_credentials_is_named() {
+    let deploy = deploy_fixture(&temp_dir("live-private-open"));
+    with_private_data(&deploy);
+    let (output, stdout) = check_live_with(&serve_with(deploy.clone(), 0, false), &deploy, true);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("NG: /private/bolted-splice/ が資格なしで 200"),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("NG:").count(), 1, "{stdout}");
+}
+
+/// 接続が切れた（status 000）住所の NG に、前に取った限定データの本文を出さない。curl は 000 のとき保存先を書かない
+#[test]
+fn a_failed_fetch_after_private_data_does_not_show_it() {
+    let deploy = deploy_fixture(&temp_dir("live-private-hangup"));
+    with_private_data(&deploy);
+    write(
+        deploy.join("private/bolted-splice/standard-column.json"),
+        r#"{"schema":1,"rows":["SECRET-ROW"]}"#,
+    );
+    // 名前順で private/ のすぐ後（tools/ の前）
+    write(deploy.join("q.hangup"), "x");
+    let (output, stdout) = check_live_with(&serve_with(deploy.clone(), 0, true), &deploy, true);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("NG: /q.hangup が 200 でない: 000"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("SECRET"),
+        "限定データの中身を出した: {stdout}"
+    );
+}
+
+#[test]
+fn a_deploy_without_private_data_does_not_look_for_it() {
+    let deploy = deploy_fixture(&temp_dir("live-private-none"));
+    let (output, stdout) = check_live(&serve(deploy.clone(), 0), &deploy);
+    assert!(output.status.success(), "{stdout}");
+    assert!(!stdout.contains("資格なし"), "{stdout}");
 }
 
 #[test]
