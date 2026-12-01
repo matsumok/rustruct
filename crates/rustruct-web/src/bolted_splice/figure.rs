@@ -16,7 +16,7 @@
 
 use charta::{Anchor, Dimension, DimensionStyle, Font, HALO_WIDTH, Item, Paint, Pt, Scene, Stroke};
 use numerus::fixed;
-use rustruct_calc::bolted_splice::{BoltLayout, SectionInput};
+use rustruct_calc::bolted_splice::{BoltLayout, GaugeLine, SectionInput, flange_row_gauges};
 use rustruct_types::bolted_splice::Splice;
 use rustruct_types::h_section::Member;
 use rustruct_types::quantity::Length;
@@ -148,13 +148,17 @@ impl Shape {
         };
         let both_sides = |one: &[f64]| -> Vec<f64> { one.iter().flat_map(|u| [-u, *u]).collect() };
         let half_g1 = layout.g1.as_mm() / 2.0;
-        // 列ごとのゲージの v（正の側）。4 列は内外の 2 本、千鳥は継ぎ目に近い列から外・内の交互
+        let g2 = layout.g2.map_or(0.0, |g| g.as_mm());
+        // 列ごとのゲージの v（正の側）。どの列がどのゲージ線に乗るかは計算核が決める
         let gauges = |k: usize| -> Vec<f64> {
-            match (flange.m_f, layout.g2.map(|g| g.as_mm())) {
-                (4, Some(g2)) => vec![half_g1, half_g1 + g2],
-                (_, Some(g2)) if k.is_multiple_of(2) => vec![half_g1 + g2],
-                _ => vec![half_g1],
-            }
+            let row = u32::try_from(k).expect("列の数は nF を超えない");
+            flange_row_gauges(flange, row)
+                .iter()
+                .map(|line| match line {
+                    GaugeLine::Inner => half_g1,
+                    GaugeLine::Outer => half_g1 + g2,
+                })
+                .collect()
         };
         let flange_one = columns(
             l,
