@@ -73,9 +73,10 @@ mod shell;
 mod page;
 
 pub use bolted_splice::{
-    BoltedSpliceOutcome, Dimension, FlangeField, ListChange, STANDARD_TABLE_NAME, SectionKind,
-    SpliceField, SpliceInputs, SpliceListState, TableState, WebField, add_to_list, edit,
-    grade_symbol, kind_symbol, origin_label, section_kind, size_symbol,
+    BoltedSpliceOutcome, Dimension, FlangeField, LIST_KEY, ListChange, ListStore,
+    STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceInputs, SpliceListState, Storage,
+    StoreError, TableState, UNREAD_KEY, Unread, WebField, add_to_list, edit, grade_symbol,
+    kind_symbol, list_json, origin_label, section_kind, size_symbol,
 };
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};

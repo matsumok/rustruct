@@ -13,6 +13,8 @@ rustruct-calc.workspace = true
 charta.workspace = true
 numerus.workspace = true
 dioxus.workspace = true
+# 継手リストの保存形式の JSON の文字の読み書き（ADR site-0003。src/bolted_splice/storage.rs）
+serde_json.workspace = true
 # 開け閉めやダイアログの振る舞い（Esc・外を押して閉じる・フォーカス・読み上げ）。見た目は付けず Tailwind で書く（#28）。
 # crates.io にはまだ出ていないので、git の版を固定する
 dioxus-primitives = { git = "https://github.com/DioxusLabs/components", rev = "9a758255", default-features = false }
@@ -23,9 +25,10 @@ dioxus-ssr.workspace = true
 
 # tokens.json → @theme の生成器（src/theme.rs）は build.rs と test だけが使う。配信物には入らない
 # 選択の欄のリストを閉じたとき、フォーカスをボタンに戻し、一覧から選ぶ欄の一覧で指した行を見せる（src/sheet.rs）。
+# 継手リストを localStorage に保存し、別のタブの変更を storage の事件で受ける（src/bolted_splice/storage.rs、list.rs）。
 # ブラウザの WASM だけ
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "NodeList", "ScrollIntoViewOptions", "ScrollLogicalPosition", "Window"] }
+web-sys = { workspace = true, features = ["Document", "Element", "EventTarget", "HtmlElement", "NodeList", "ScrollIntoViewOptions", "ScrollLogicalPosition", "Storage", "StorageEvent", "Window"] }
 
 [build-dependencies]
 serde_json.workspace = true

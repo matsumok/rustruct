@@ -41,9 +41,11 @@ use crate::sheet::Switch;
 use crate::table::{Block, Caption, Column, Columns, NO_VALUE, Notes};
 
 mod list;
+mod storage;
 
 pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
 pub use list::{ListChange, SpliceListState};
+pub use storage::{LIST_KEY, ListStore, Storage, StoreError, UNREAD_KEY, Unread, list_json};
 
 /// 断面の寸法の名。欄の名前の記号と単位
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
