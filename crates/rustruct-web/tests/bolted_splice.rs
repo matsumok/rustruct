@@ -3535,3 +3535,26 @@ fn the_manual_names_the_fields_and_tables_as_the_screen_does() {
         );
     }
 }
+
+/// 説明書は、画面の警告の文言を同じ字で書く。重なりの警告は数の後の字
+#[test]
+fn the_manual_quotes_the_warnings_as_the_screen_does() {
+    use rustruct_calc::bolted_splice::Warning;
+    let shown = text_of(&manual_article());
+    let warnings = [
+        Warning::ThinFlangePlate,
+        Warning::ThinWebPlate,
+        Warning::WebBoltsNearInnerPlate,
+        Warning::NonStandardBoltSize,
+        Warning::EdgeDistanceTooLarge,
+    ]
+    .map(|w| w.to_string());
+    let overlap = Warning::InnerPlateOverFillet {
+        overlap: Length::mm(3.0),
+    }
+    .to_string();
+    let (_, tail) = overlap.split_once("mm ").expect("重なりの警告に mm が無い");
+    for text in warnings.iter().map(String::as_str).chain([tail]) {
+        assert!(shown.contains(text), "警告「{text}」が無い");
+    }
+}
