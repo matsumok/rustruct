@@ -14,6 +14,10 @@
 
 use std::sync::LazyLock;
 
+mod figure;
+
+pub use figure::SpliceFigure;
+
 use dioxus::prelude::*;
 use numerus::at_place;
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput, BeamSpliceSolution};
@@ -39,6 +43,7 @@ use rustruct_types::steel::SteelClass;
 mod tables;
 
 use crate::Route;
+use crate::chart;
 use crate::inputs::{
     Candidate, CandidateList, Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout,
     Reading, Row, use_inputs,
@@ -1341,6 +1346,13 @@ impl BoltedSpliceOutcome {
             .as_ref()
             .map(|splice| origin_label(&splice.origin))
     }
+
+    /// 継手の姿図。部材は継手の部材で、ボルト配置は計算核の解から取る。理由があれば無い
+    pub fn figure(&self) -> Option<SpliceFigure> {
+        let splice = self.splice.as_ref()?;
+        let solution = self.solution.as_ref()?;
+        Some(SpliceFigure::new(splice, solution.layout()))
+    }
 }
 
 /// 部材の計算核で、検査を通れば解、通らなければ不正な欄
@@ -1397,9 +1409,36 @@ fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>
     }
 }
 
+/// 右の列の「継手の姿図（mm）」。図と注記、理由があれば図の代わりに「—」
+#[component]
+fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
+    rsx! {
+        Block {
+            Caption { "継手の姿図（mm）" }
+            match figure {
+                Some(figure) => rsx! {
+                    figure {
+                        class: "w-fit",
+                        role: "img",
+                        "aria-label": figure.label,
+                        dangerous_inner_html: chart::svg(&figure.scene),
+                    }
+                    Notes {
+                        li { "破線は見えない線" }
+                        li { "ピッチ・ゲージは表「ボルト配置の寸法」" }
+                    }
+                },
+                None => rsx! {
+                    p { class: "font-mono text-num", {NO_VALUE} }
+                },
+            }
+        }
+    }
+}
+
 /// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（部材の切り替えと条件、
 /// 断面、見出し「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の
-/// 検定比、検定の表。右の列に表「ボルト」「ボルト配置の寸法（mm）」（姿図は後の Issue がこの上に置く）。スマホでは
+/// 検定比、検定の表。右の列に「継手の姿図（mm）」と表「ボルト」「ボルト配置の寸法（mm）」。スマホでは
 /// 右の列が検定の後に来る。欄を変えるのはどれもページの関数 [`edit`]
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
@@ -1426,6 +1465,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
             "N は圧縮を正で入れる".into(),
         ]),
     }
+    let figure = use_memo(move || outcome.read().figure());
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
@@ -1504,6 +1544,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                     tables::DemandTables { outcome: result.clone(), entered }
                 }
                 Column {
+                    FigureBlock { figure: figure() }
                     tables::BoltTables { outcome: result }
                 }
             }
