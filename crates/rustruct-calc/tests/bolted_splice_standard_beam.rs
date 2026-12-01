@@ -308,42 +308,8 @@ fn bolt_count(decided: &Decided) -> u32 {
     2 * decided.0.n_f * decided.0.m_f + decided.1.m_w * decided.1.n_w
 }
 
-/// `decided` の nF が αJ のために増やした列か。nF を 1 減らしても（外添板の長さはピッチ 1 つ分の 2 倍短く）
-/// 伝達の比はすべて 1.00 以上で、αJ だけが α に届かない
-fn flange_column_added_for_alpha(
-    section: SectionInput,
-    grade: SteelClass,
-    bolt: BoltSpec,
-    decided: &Decided,
-) -> bool {
-    let (flange, web, _) = *decided;
-    if flange.n_f <= 2 {
-        return false;
-    }
-    let pitch = if flange.g2.is_some() && flange.m_f == 2 {
-        45.0
-    } else {
-        60.0
-    };
-    let fewer = FlangeSplice {
-        n_f: flange.n_f - 1,
-        outer: OuterPlate {
-            length: mm(flange.outer.length.as_mm() - 2.0 * pitch),
-            ..flange.outer
-        },
-        ..flange
-    };
-    let input = input(section, grade, bolt, &(fewer, web, decided.2));
-    check(&input).is_ok_and(|checked| {
-        let solution = evaluate(&checked);
-        solution.shown.transfers && !solution.shown.alpha_j_holds
-    })
-}
-
 /// 単調: 同じ断面・級・呼び径で F8T のボルトの総数は S10T 以上、同じ断面・種類・呼び径で 490 級は 400 級以上。
-/// 両方が範囲内の組で比べる。ただし強い側（S10T、400 級）が αJ のためにフランジの列を足したときは除く。
-/// αJ の M2 はウェブのボルトの行が多いほど大きく、α は 400 級の方が高いので、弱い側がウェブに多く並べたか
-/// α が低いために列を足さずに済み、総数が少なくなることがある
+/// 両方が範囲内の組で比べ、除く組は無い。弱い側は強い側の nF とウェブのボルトの本数を下限にして決める
 #[test]
 fn weaker_bolts_and_stronger_steel_need_no_fewer_bolts() {
     let sections: Vec<_> = built_up_sections()
@@ -351,7 +317,6 @@ fn weaker_bolts_and_stronger_steel_need_no_fewer_bolts() {
         .chain(listed_sections())
         .collect();
     let mut compared = 0;
-    let mut exceptions = 0;
     let mut compare =
         |section: SectionInput, weak: (SteelClass, BoltSpec), strong: (SteelClass, BoltSpec)| {
             let (Ok(weak_decided), Ok(strong_decided)) = (
@@ -361,12 +326,8 @@ fn weaker_bolts_and_stronger_steel_need_no_fewer_bolts() {
                 return;
             };
             compared += 1;
-            if bolt_count(&weak_decided) >= bolt_count(&strong_decided) {
-                return;
-            }
-            exceptions += 1;
             assert!(
-                flange_column_added_for_alpha(section, strong.0, strong.1, &strong_decided),
+                bolt_count(&weak_decided) >= bolt_count(&strong_decided),
                 "{:?} 弱い側 {weak:?} {weak_decided:?} 強い側 {strong:?} {strong_decided:?}",
                 section.dimensions()
             );
@@ -390,10 +351,6 @@ fn weaker_bolts_and_stronger_steel_need_no_fewer_bolts() {
         }
     }
     assert!(compared > 1000, "比べた組 {compared}");
-    assert!(
-        exceptions * 100 < compared,
-        "除いた組 {exceptions}/{compared}"
-    );
 }
 
 fn s10t_m20() -> BoltSpec {

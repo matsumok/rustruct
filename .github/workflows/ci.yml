@@ -74,6 +74,9 @@ jobs:
       - name: classes (生成物 assets/tailwind.css がマークアップと合っている)
         run: sh scripts/check.sh classes
 
+      - name: adr (ADR の名前と番号が GLOSSARY-MAP.md の規則どおり)
+        run: sh scripts/check.sh adr
+
       - name: clippy (feature なし)
         run: sh scripts/check.sh clippy
 
