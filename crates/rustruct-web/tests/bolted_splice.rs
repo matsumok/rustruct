@@ -9,6 +9,7 @@ use common::{
 use rustruct_calc::bolted_splice::SectionInput;
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput};
 use rustruct_calc::bolted_splice::standard::standard_beam_splice;
+use rustruct_types::bolted_splice::SpliceList;
 use rustruct_types::bolted_splice::{
     BoltSpec, FlangeSplice, Forces, Origin, SectionRef, StandardTable, WebSplice,
 };
@@ -18,8 +19,8 @@ use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
     BoltedSpliceOutcome, Dimension, FlangeField, STANDARD_TABLE_NAME, SectionKind, SpliceField,
-    SpliceInputs, TableState, WebField, edit, grade_symbol, kind_symbol, origin_label, render_path,
-    render_path_with, size_symbol,
+    SpliceInputs, SpliceListState, TableState, WebField, add_to_list, edit, grade_symbol,
+    kind_symbol, origin_label, render_path, render_path_with, size_symbol,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -670,7 +671,7 @@ fn a_hand_edit_turns_auto_off_and_turning_it_on_again_restores_the_standard() {
     assert_ne!(solution, beam::evaluate(&beam::check(&input).unwrap()));
     assert_eq!(
         text_of(&joint_result(|i| type_in(i, outer, "22"))),
-        "継手H-400×200×8×13　S10T M20入れた継手（検定）"
+        "継手H-400×200×8×13　S10T M20入れた継手（検定）リストに足す継手リスト"
     );
     // オフの間は断面を変えても埋め直さない
     type_in(&mut inputs, SpliceField::RolledSection, "H-600×200×11×17");
@@ -883,4 +884,76 @@ fn the_five_origins_have_their_words() {
         "標準の決め方"
     );
     assert_eq!(origin_label(&Origin::Manual), "入れた継手（検定）");
+}
+
+/// 継手の画面の「リストに足す」のボタン（Issue #180）
+fn add_button(html: &str) -> markup::Tag<'_> {
+    markup::tags(html)
+        .into_iter()
+        .find(|tag| tag.name == "button" && tag.get("type") == Some("button"))
+        .filter(|_| html.contains("リストに足す"))
+        .expect("「リストに足す」のボタンが無い")
+}
+
+/// 継手リストへのリンクの文字
+fn list_link(html: &str) -> String {
+    let at = html
+        .find("href=\"/tools/bolted-splice/list\"")
+        .unwrap_or_else(|| panic!("継手リストへのリンクが無い: {html}"));
+    let rest = &html[html[..at].rfind("<a").expect("リンクの開きタグ")..];
+    text_of(element(rest, "a"))
+}
+
+/// 「リストに足す」は読めた継手を末尾に足し、番号を返す。足した継手は id を振り直したその時の継手
+#[test]
+fn adding_to_the_list_appends_the_splice_read_from_the_inputs() {
+    let mut list = SpliceListState::default();
+    let o = outcome(|_| {});
+    assert_eq!(add_to_list(&mut list, &o), Some(1));
+    let edited = outcome(|i| type_in(i, SpliceField::ShortMoment, "100"));
+    assert_eq!(add_to_list(&mut list, &edited), Some(2));
+    let ids: Vec<u32> = list.list().splices().iter().map(|s| s.id).collect();
+    assert_eq!(ids, [1, 2]);
+    let mut expected = edited.splice.expect("継手を読む");
+    expected.id = 2;
+    assert_eq!(list.list().splices()[1], expected);
+}
+
+/// 読めない欄があると足さず、ボタンは使えない状態で「読めない欄があるので足せない」
+#[test]
+fn a_splice_with_an_unreadable_field_cannot_be_added() {
+    let nf = SpliceField::Flange(FlangeField::Columns);
+    let o = outcome(|i| type_in(i, nf, "2.5"));
+    let mut list = SpliceListState::default();
+    assert_eq!(add_to_list(&mut list, &o), None);
+    assert!(list.is_empty());
+    let result = joint_result(|i| type_in(i, nf, "2.5"));
+    assert!(add_button(&result).get("disabled").is_some(), "{result}");
+    assert!(
+        text_of(&result).contains("読めない欄があるので足せない"),
+        "{result}"
+    );
+    let ready = joint_result(|_| {});
+    assert_eq!(add_button(&ready).get("disabled"), None, "{ready}");
+    assert!(!text_of(&ready).contains("足せない"), "{ready}");
+}
+
+/// 継手リストへのリンクは今の件数を出し、足すと 1 つ増える。SSG（件数がまだ無い）は数を出さない
+#[test]
+fn the_link_to_the_list_counts_its_splices() {
+    assert_eq!(
+        list_link(&render_path("/tools/bolted-splice")),
+        "継手リスト"
+    );
+    let mut list = SpliceListState::default();
+    for _ in 0..3 {
+        add_to_list(&mut list, &outcome(|_| {}));
+    }
+    let three = render_path_with("/tools/bolted-splice", list.list().clone());
+    assert_eq!(list_link(&three), "継手リスト（3）");
+    assert_eq!(add_to_list(&mut list, &outcome(|_| {})), Some(4));
+    let four = render_path_with("/tools/bolted-splice", list.list().clone());
+    assert_eq!(list_link(&four), "継手リスト（4）");
+    let empty = render_path_with("/tools/bolted-splice", SpliceList::default());
+    assert_eq!(list_link(&empty), "継手リスト（0）");
 }

@@ -364,6 +364,12 @@
   .min-h-6 {
     min-height: var(--spacing-6);
   }
+  .w-1\/3 {
+    width: calc(1/3 * 100%);
+  }
+  .w-7 {
+    width: var(--spacing-7);
+  }
   .w-column {
     width: var(--container-column);
   }
@@ -415,8 +421,14 @@
   .flex-col {
     flex-direction: column;
   }
+  .flex-wrap {
+    flex-wrap: wrap;
+  }
   .items-center {
     align-items: center;
+  }
+  .items-start {
+    align-items: flex-start;
   }
   .justify-between {
     justify-content: space-between;
@@ -491,6 +503,10 @@
     border-bottom-style: var(--tw-border-style);
     border-bottom-width: 1px;
   }
+  .border-l-2 {
+    border-left-style: var(--tw-border-style);
+    border-left-width: 2px;
+  }
   .border-ink {
     border-color: var(--color-ink);
   }
@@ -500,8 +516,14 @@
   .border-line-strong {
     border-color: var(--color-line-strong);
   }
+  .border-l-fill {
+    border-left-color: var(--color-fill);
+  }
   .bg-fill {
     background-color: var(--color-fill);
+  }
+  .bg-ink {
+    background-color: var(--color-ink);
   }
   .bg-paper {
     background-color: var(--color-paper);
@@ -553,6 +575,9 @@
   }
   .pb-2 {
     padding-bottom: var(--spacing-2);
+  }
+  .pl-1 {
+    padding-left: var(--spacing-1);
   }
   .pl-2 {
     padding-left: var(--spacing-2);
@@ -646,8 +671,14 @@
   .text-ng {
     color: var(--color-ng);
   }
+  .text-on-ink {
+    color: var(--color-on-ink);
+  }
   .text-paper {
     color: var(--color-paper);
+  }
+  .underline {
+    text-decoration-line: underline;
   }
   .outline-hidden {
     --tw-outline-style: none;
@@ -688,6 +719,11 @@
   .group-aria-expanded\:rotate-0 {
     &:is(:where(.group)[aria-expanded="true"] *) {
       rotate: 0deg;
+    }
+  }
+  .group-aria-selected\:border-l-ink {
+    &:is(:where(.group)[aria-selected="true"] *) {
+      border-left-color: var(--color-ink);
     }
   }
   .group-aria-selected\:text-paper {
@@ -817,9 +853,24 @@
       outline-offset: calc(2px * -1);
     }
   }
+  .focus-visible\:outline-offset-2 {
+    &:focus-visible {
+      outline-offset: 2px;
+    }
+  }
   .focus-visible\:outline-ink {
     &:focus-visible {
       outline-color: var(--color-ink);
+    }
+  }
+  .disabled\:border-line {
+    &:disabled {
+      border-color: var(--color-line);
+    }
+  }
+  .disabled\:text-muted {
+    &:disabled {
+      color: var(--color-muted);
     }
   }
   .aria-invalid\:outline-2 {
