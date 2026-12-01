@@ -56,18 +56,19 @@ pub(crate) fn Divider() -> Element {
 
 /// 表や式の一まとまり。見出し（`Caption`）、表や式、注記の順で、間は `space-2`。
 /// 部の見出し（入力・結果・根拠）は置かず、この見出しで区切る（ui-decisions「列の単位と表」）。
+/// 印刷では一まとまりを頁で割らない（収まらない高さのものはブラウザが割る。ADR site-0027）
 #[component]
 pub(crate) fn Block(children: Element) -> Element {
     rsx! {
-        section { class: "flex flex-col gap-2", {children} }
+        section { class: "flex flex-col gap-2 break-inside-avoid", {children} }
     }
 }
 
-/// 表や式の見出し。`heading`（太字・ink）。
+/// 表や式の見出し。`heading`（太字・ink）。印刷では次のものと同じ頁に置く
 #[component]
 pub(crate) fn Caption(children: Element) -> Element {
     rsx! {
-        h2 { class: "text-heading", {children} }
+        h2 { class: "text-heading break-after-avoid", {children} }
     }
 }
 

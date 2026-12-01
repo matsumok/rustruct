@@ -17,6 +17,8 @@ use std::sync::LazyLock;
 mod figure;
 
 pub use figure::SpliceFigure;
+#[cfg(not(target_arch = "wasm32"))]
+pub use report::render_report;
 
 use dioxus::prelude::*;
 use numerus::at_place;
@@ -41,6 +43,9 @@ use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 
 mod tables;
+
+/// 詳細の計算書の層（Issue #185）
+mod report;
 
 use crate::Route;
 use crate::chart;
@@ -1388,9 +1393,14 @@ fn section_is_read(reading: &Reading<'_, SpliceField>, kind: SectionKind) -> boo
 }
 
 /// 結果の「継手」。表でなく 2 行の文で、1 行目に継手名称（`num`）、2 行目に出どころ（`label` の `muted`）。
-/// 標準の決め方の範囲外なら出どころの下に注記
+/// 標準の決め方の範囲外なら出どころの下に注記。その下にボタンの並び（`children`。「計算書」）
 #[component]
-fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>) -> Element {
+fn JointBlock(
+    name: String,
+    origin: Option<String>,
+    out_of_range: Option<String>,
+    children: Element,
+) -> Element {
     rsx! {
         Block {
             Caption { "継手" }
@@ -1405,6 +1415,7 @@ fn JointBlock(name: String, origin: Option<String>, out_of_range: Option<String>
                     li { "標準の決め方の範囲外: {reason}" }
                 }
             }
+            {children}
         }
     }
 }
@@ -1466,6 +1477,30 @@ pub(crate) fn BoltedSplicePage() -> Element {
         ]),
     }
     let figure = use_memo(move || outcome.read().figure());
+    // 計算書の層。開いている間は本文を置き換える。開いた後と閉じた後に文書の名前と縦の位置を替える
+    let mut opened = use_signal(|| None::<report::Opened>);
+    let mut closed = use_signal(|| None::<report::Opened>);
+    let report_title = report::document_title(&result);
+    use_effect(move || {
+        if opened.read().is_some() {
+            report::entered(&report_title);
+        }
+        if let Some(left) = closed.write().take() {
+            report::left(&left);
+        }
+    });
+    if let Some(open) = opened() {
+        return rsx! {
+            report::ReportLayer {
+                outcome: result,
+                printed: open.printed.clone(),
+                onclose: move |_| {
+                    closed.set(opened.take());
+                },
+            }
+        };
+    }
+    let can_report = result.solution.is_some();
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
@@ -1529,7 +1564,12 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             ],
                             record: record.clone(),
                             onedit,
-                            JointBlock { name, origin, out_of_range }
+                            JointBlock { name, origin, out_of_range,
+                                report::ReportButton {
+                                    can_open: can_report,
+                                    onopen: move |_| opened.set(Some(report::Opened::now())),
+                                }
+                            }
                         }
                     }
                     tables::PerformanceTables { outcome: result.clone(), grade }

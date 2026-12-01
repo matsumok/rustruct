@@ -167,8 +167,44 @@ fn ratios_below_one(
 }
 
 /// αJ の書き方。α を満たせば小数 1 桁、満たさなければ小数 2 桁（表示値の丸めの桁）
-fn alpha_j_text(common: &Common) -> String {
-    fixed(common.alpha_j, if common.alpha_j_holds { 1 } else { 2 })
+pub(super) fn alpha_j_text(alpha_j: f64, holds: bool) -> String {
+    fixed(alpha_j, if holds { 1 } else { 2 })
+}
+
+/// 判定のまとめ（計算書）に書く表示値
+pub(super) struct Summary {
+    /// 母材の級
+    pub(super) grade: SteelClass,
+    /// 判定する伝達の比のうち、いちばん小さい比の名と値（同じ値は表示値の順で先のもの）
+    pub(super) lowest_ratio: (&'static str, f64),
+    /// 丸めた伝達の比がすべて 1.00 以上
+    pub(super) transfers: bool,
+    /// αJ の字（画面の表と同じ）
+    pub(super) alpha_j_text: String,
+    pub(super) alpha_j_holds: bool,
+    pub(super) base_below_alpha: bool,
+    /// 存在応力の検定: 最大の検定比とその決め手、可否。存在応力が全部空欄なら無い
+    pub(super) demand: Option<(Option<Term>, bool)>,
+}
+
+/// 解のある継手の判定のまとめ。解が無ければ無い
+pub(super) fn summary(outcome: &BoltedSpliceOutcome) -> Option<Summary> {
+    let solved = outcome.solved()?;
+    let common = solved.shown.common();
+    let axial = solved.shown.column().map(|s| &s.axial_ratios);
+    let lowest_ratio = judged_ratios(&common.ratios, axial)
+        .into_iter()
+        .map(|(name, _, ratio)| (name, ratio))
+        .reduce(|low, next| if next.1 < low.1 { next } else { low })?;
+    Some(Summary {
+        grade: solved.splice.grade,
+        lowest_ratio,
+        transfers: common.transfers,
+        alpha_j_text: alpha_j_text(common.alpha_j, common.alpha_j_holds),
+        alpha_j_holds: common.alpha_j_holds,
+        base_below_alpha: common.base_below_alpha,
+        demand: demand_check(&solved),
+    })
 }
 
 /// 左の列の、ウェブの組の後に置く継手の性能の表。「設計用断面」「許容耐力」、柱は「弱軸まわり」、「伝達の比」
@@ -255,7 +291,9 @@ pub(super) fn PerformanceTables(outcome: BoltedSpliceOutcome, grade: SteelClass)
     let ductile = vec![
         sig(common.map(|c| c.mu.as_knm()), 3),
         sig(common.map(|c| c.mp.as_knm()), 3),
-        common.map(alpha_j_text).into(),
+        common
+            .map(|c| alpha_j_text(c.alpha_j, c.alpha_j_holds))
+            .into(),
         Cell::Verdict(common.map(|c| c.alpha_j_holds)),
     ];
     let base_below_alpha = common.is_some_and(|c| c.base_below_alpha);
@@ -491,7 +529,7 @@ pub(super) fn forces_entered(inputs: &SpliceInputs, member: Member) -> bool {
 }
 
 /// 最大の検定比を決めた項の名と比
-type Term = (&'static str, f64);
+pub(super) type Term = (&'static str, f64);
 
 /// 同じ値なら先の項を残して、最大の検定比の項
 fn largest(terms: impl IntoIterator<Item = (&'static str, Option<f64>)>) -> Option<Term> {
@@ -558,6 +596,21 @@ fn largest_column_demand(
     }
 }
 
+/// 最大の検定比とその決め手、可否。存在応力が全部空欄なら無い
+fn demand_check(solved: &Solved<'_>) -> Option<(Option<Term>, bool)> {
+    match solved.shown {
+        Shown::Beam(shown) => shown
+            .demand
+            .map(|c: DemandCheck| (largest_beam_demand(&c.ratios), c.ok)),
+        Shown::Column(shown) => shown.demand.map(|c: ColumnDemandCheck| {
+            (
+                largest_column_demand(&c.ratios, &solved.splice.forces),
+                c.ok,
+            )
+        }),
+    }
+}
+
 /// 存在応力の組の下に置く、最大の検定比。存在応力が全部空欄なら「存在応力を入れると検定する」。
 /// 解が無ければ値は「—」で、判定と決め手は出さない
 #[component]
@@ -567,15 +620,7 @@ pub(super) fn DemandSummary(outcome: BoltedSpliceOutcome, entered: bool) -> Elem
             p { class: "text-body text-muted", "存在応力を入れると検定する" }
         };
     }
-    let solved = outcome.solved();
-    let check: Option<(Option<Term>, bool)> = solved.as_ref().and_then(|s| match s.shown {
-        Shown::Beam(shown) => shown
-            .demand
-            .map(|c: DemandCheck| (largest_beam_demand(&c.ratios), c.ok)),
-        Shown::Column(shown) => shown
-            .demand
-            .map(|c: ColumnDemandCheck| (largest_column_demand(&c.ratios, &s.splice.forces), c.ok)),
-    });
+    let check = outcome.solved().as_ref().and_then(demand_check);
     let largest = check.and_then(|(largest, _)| largest);
     let value = largest.map_or_else(|| NO_VALUE.to_string(), |(_, r)| fixed(r, 2));
     let ok = check.map(|(_, ok)| ok);

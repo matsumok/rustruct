@@ -483,7 +483,7 @@ fn values_of(group: &str, labels: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// 結果の「継手」の 2 行（継手名称と出どころ）と注記
+/// 結果の「継手」の 2 行（継手名称と出どころ）と注記、ボタン「計算書」
 fn joint_result(change: impl FnOnce(&mut SpliceInputs)) -> String {
     let web = group("ウェブ", change);
     block(&web, "継手").to_string()
@@ -694,7 +694,7 @@ fn a_hand_edit_turns_auto_off_and_turning_it_on_again_restores_the_standard() {
     assert_ne!(solution, beam::evaluate(&beam::check(&input).unwrap()));
     assert_eq!(
         text_of(&joint_result(|i| type_in(i, outer, "22"))),
-        "継手H-400×200×8×13　S10T M20入れた継手（検定）"
+        "継手H-400×200×8×13　S10T M20入れた継手（検定）計算書"
     );
     // オフの間は断面を変えても埋め直さない
     type_in(&mut inputs, SpliceField::RolledSection, "H-600×200×11×17");
