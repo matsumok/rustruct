@@ -1,1 +1,3 @@
 /target
+# 限定データ（標準の継手の表）の手元の写し。公開のリポジトリに入れない（docs/deploy.md「限定データ」）
+/crates/rustruct-web/public/private/

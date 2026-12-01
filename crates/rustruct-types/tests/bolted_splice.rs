@@ -560,6 +560,84 @@ fn adding_after_ids_1_and_4_gives_5_at_the_end() {
     assert_eq!(ids, [1, 4, 5]);
 }
 
+/// id 1・2・3 の継手が並ぶ継手リスト
+fn three_splices() -> SpliceList {
+    list_of(
+        (1..=3)
+            .map(|id| Splice {
+                id,
+                ..example_splice()
+            })
+            .collect(),
+    )
+}
+
+fn ids(list: &SpliceList) -> Vec<u32> {
+    list.splices().iter().map(|s| s.id).collect()
+}
+
+/// 上へ・下へは隣と入れ替え、端では動かさない
+#[test]
+fn moving_up_and_down_swaps_with_the_neighbour_and_stops_at_the_ends() {
+    let mut list = three_splices();
+    assert!(list.move_up(2));
+    assert_eq!(ids(&list), [2, 1, 3]);
+    assert!(!list.move_up(2));
+    assert_eq!(ids(&list), [2, 1, 3]);
+    assert!(list.move_down(1));
+    assert_eq!(ids(&list), [2, 3, 1]);
+    assert!(!list.move_down(1));
+    assert!(!list.move_up(9));
+    assert_eq!(ids(&list), [2, 3, 1]);
+}
+
+/// 消した継手は位置と一緒に返り、その位置に戻すと同じ並びと id に戻る
+#[test]
+fn a_removed_splice_restores_to_its_place_with_its_id() {
+    let mut list = three_splices();
+    let (position, removed) = list.remove(2).expect("id 2 はある");
+    assert_eq!(position, 1);
+    assert_eq!(removed.id, 2);
+    assert_eq!(ids(&list), [1, 3]);
+    assert_eq!(list.remove(2), None);
+    assert_eq!(list.restore(position, removed), 2);
+    assert_eq!(list, three_splices());
+}
+
+/// 戻す位置が並びより後ろなら末尾に、id が今の継手と重なれば最大 + 1 に振り直す
+#[test]
+fn restoring_past_the_end_appends_and_a_taken_id_is_renumbered() {
+    let mut list = three_splices();
+    let (_, removed) = list.remove(3).expect("id 3 はある");
+    list.add(example_splice());
+    assert_eq!(ids(&list), [1, 2, 3]);
+    assert_eq!(list.restore(9, removed), 4);
+    assert_eq!(ids(&list), [1, 2, 3, 4]);
+}
+
+/// 備考と詳細の印は id の継手だけ替え、無い id では何もしない
+#[test]
+fn the_remark_and_the_detail_mark_change_only_their_splice() {
+    let mut list = three_splices();
+    assert!(list.set_remark(2, "3 階 小梁".to_owned()));
+    assert!(list.set_detailed(3, true));
+    assert!(!list.set_remark(9, "無い".to_owned()));
+    assert!(!list.set_detailed(9, true));
+    let marks: Vec<(&str, bool)> = list
+        .splices()
+        .iter()
+        .map(|s| (s.remark.as_str(), s.detailed))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("2 階 大梁", false),
+            ("3 階 小梁", false),
+            ("2 階 大梁", true)
+        ]
+    );
+}
+
 #[test]
 fn repeated_ids_are_renumbered_when_read() {
     let mut text = three_with_second(|s| s.replace("\"id\": 2", "\"id\": 1"));

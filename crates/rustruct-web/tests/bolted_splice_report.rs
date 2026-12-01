@@ -469,13 +469,15 @@ fn a_column_draws_its_faces_on_the_screen_and_in_the_report() {
     }
 }
 
-/// 計算書は SSG の HTML に無く、画面の「継手」の下に枠のボタン「計算書」がある
+/// 計算書は SSG の HTML に無く、画面の「継手」の下に「リストに足す」と枠のボタン「計算書」がある。読めない欄が
+/// あればどちらも押せない
 #[test]
 fn the_page_has_the_report_button_but_not_the_layer() {
     let screen = render_path_with("/tools/bolted-splice", SpliceInputs::new());
     assert!(!screen.contains("高力ボルト継手の計算書"), "{screen}");
     let joint = block(&screen, "継手");
-    assert_eq!(count_tags(joint, "button", &[]), 1, "{joint}");
+    assert_eq!(count_tags(joint, "button", &[]), 2, "{joint}");
+    assert!(joint.contains(">リストに足す</button>"), "{joint}");
     assert!(joint.contains(">計算書</button>"), "{joint}");
     let unread = render_path_with(
         "/tools/bolted-splice",
@@ -484,7 +486,7 @@ fn the_page_has_the_report_button_but_not_the_layer() {
     let joint = block(&unread, "継手");
     assert_eq!(
         count_tags(joint, "button", &[("disabled", "true")]),
-        1,
+        2,
         "{joint}"
     );
 }
