@@ -2,11 +2,13 @@
 //! 並べたもの。言葉は `docs/tools/bolted-splice/GLOSSARY.md`「継手リストと計算書」、行の Sheet は ADR site-0026。
 //!
 //! リストの状態（[`SpliceListState`]）はアプリの 1 か所（context）に持ち、継手の画面とこのページが共有する。
-//! 変えるのはどれも 1 つの入口 [`SpliceListState::change`] を通す。今はページを開いている間だけ覚え、
-//! ブラウザへの保存は Issue #183 が足す。SSG の HTML では状態がまだ無く（[`use_splice_list`] が `None`）、
-//! 行・表・「まだ無い」は WASM が起きてから描く。
+//! 変えるのはどれも 1 つの入口 [`SpliceListState::change`] を通し、そこでブラウザに保存する（Issue #183、
+//! [`super::storage`]）。SSG の HTML では状態がまだ無く（[`use_splice_list`] が `None`）、保存は WASM が起きて
+//! から読む。行・表・「まだ無い」もそれから描く。
 //!
 //! 継手の性能は保存せず、描くたびに計算核で計算する（導出できる値は保存しない）。
+
+use std::rc::Rc;
 
 use dioxus::prelude::*;
 use numerus::{fixed, significant};
@@ -17,6 +19,7 @@ use rustruct_types::bolted_splice::{Origin, Splice, SpliceList, StandardTable};
 use rustruct_types::h_section::Member;
 use rustruct_types::quantity::Length;
 
+use super::storage::{ListStore, Saving, Storage, Unread};
 use super::{designation, joint_name, millimetres, origin_label};
 use crate::Route;
 use crate::page::Page;
@@ -26,7 +29,7 @@ use crate::sheet::{
 use crate::sheet::{SheetCheck, SheetInput};
 use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
 
-/// リストを変える操作。どれも [`SpliceListState::change`] を通す（Issue #183 がそこで保存する）
+/// リストを変える操作。どれも [`SpliceListState::change`] を通す（そこで保存する）
 #[derive(Debug, Clone, PartialEq)]
 pub enum ListChange {
     /// 継手を末尾に足す（継手の画面の「リストに足す」）
@@ -45,19 +48,62 @@ pub enum ListChange {
     Detailed(u32, bool),
 }
 
-/// 継手リストの状態。リストと、直前に消した継手（元に戻すための、消した位置と継手）
-#[derive(Debug, Clone, PartialEq, Default)]
+/// 継手リストの状態。リストと、直前に消した継手（元に戻すための、消した位置と継手）と、保存先の様子
+#[derive(Debug, Clone, Default)]
 pub struct SpliceListState {
     list: SpliceList,
     removed: Option<(usize, Splice)>,
+    saving: Saving,
+}
+
+/// リスト・消した継手・保存先の様子（どこに覚えているか、読めなかった保存）で比べる。保存先そのものは比べない
+impl PartialEq for SpliceListState {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list
+            && self.removed == other.removed
+            && self.storage() == other.storage()
+            && self.unread() == other.unread()
+    }
 }
 
 impl SpliceListState {
-    /// `list` から始める（消した継手は無い）
+    /// `list` から始める（消した継手は無く、保存しない。SSG とテストの描画）
     pub fn new(list: SpliceList) -> Self {
         Self {
             list,
             removed: None,
+            saving: Saving::default(),
+        }
+    }
+
+    /// `store` に保存した継手リストを開き、変えるたびに `store` に書く。読めない保存は退避の鍵に移して
+    /// 読めた継手で始める（[`Self::unread`]）。読み書きに失敗すればページを開いている間だけ覚える
+    /// （[`Self::storage`]）
+    pub fn open(store: Rc<dyn ListStore>) -> Self {
+        let opened = Saving::open(store);
+        Self {
+            list: opened.list,
+            removed: None,
+            saving: opened.saving,
+        }
+    }
+
+    /// どこに覚えているか（ブラウザに保存するか、ページを開いている間だけか）
+    pub fn storage(&self) -> Storage {
+        self.saving.storage()
+    }
+
+    /// 開いたときに読めなかった保存。無ければ `None`
+    pub fn unread(&self) -> Option<Unread> {
+        self.saving.unread()
+    }
+
+    /// 別のタブが保存を変えた（`storage` の事件の `key` と `newValue`。`key` の `None` は保存の全消し）。
+    /// 継手リストの鍵なら読み直し、消した継手を忘れる。読めない値なら覚えているリストのまま、保存をやめる
+    pub fn changed_elsewhere(&mut self, key: Option<&str>, value: Option<&str>) {
+        if let Some(list) = self.saving.changed_elsewhere(key, value) {
+            self.list = list;
+            self.removed = None;
         }
     }
 
@@ -90,9 +136,16 @@ impl SpliceListState {
         self.removed.is_some()
     }
 
-    /// リストを変える 1 つの入口。足した継手と戻した継手は、その id を返す（ほかは `None`）。
+    /// リストを変える 1 つの入口。変えたら保存する。足した継手と戻した継手は、その id を返す（ほかは `None`）。
     /// 消すと消した継手を覚え、元に戻す以外のどの操作でも忘れる（戻せるのは次の操作までの直前の 1 回だけ）
     pub fn change(&mut self, change: ListChange) -> Option<u32> {
+        let changed = self.apply(change);
+        self.saving.save(&self.list);
+        changed
+    }
+
+    /// [`Self::change`] の、リストを変えるところ
+    fn apply(&mut self, change: ListChange) -> Option<u32> {
         let removed = self.removed.take();
         match change {
             ListChange::Add(splice) => return Some(self.list.add(*splice)),
@@ -120,18 +173,65 @@ impl SpliceListState {
 /// アプリの 1 か所に置く継手リストの状態。`None` は WASM が起きる前（SSG）で、件数がまだ分からない
 pub(crate) type ListSignal = Signal<Option<SpliceListState>>;
 
-/// アプリの根（`App`）で継手リストの状態を置く。描く前に根の context に [`SpliceList`] があれば（テストの
-/// `render_path_with`）それで始め、無ければ WASM が起きてから空のリストで始める（Issue #183 がここで保存を読む）
+/// アプリの根（`App`）で継手リストの状態を置く。描く前に根の context に [`SpliceListState`] か [`SpliceList`]
+/// があれば（テストの `render_path_with`）それで始め、無ければ WASM が起きてからブラウザの保存を開き
+/// （ADR site-0001）、別のタブの変更を `storage` の事件で受ける
 pub(crate) fn provide_splice_list() {
     let mut list: ListSignal = use_context_provider(|| {
-        Signal::new(try_consume_context::<SpliceList>().map(SpliceListState::new))
+        Signal::new(
+            try_consume_context::<SpliceListState>()
+                .or_else(|| try_consume_context::<SpliceList>().map(SpliceListState::new)),
+        )
     });
     use_effect(move || {
         if list.peek().is_none() {
-            list.set(Some(SpliceListState::default()));
+            list.set(Some(open_browser_list()));
+            listen_to_other_tabs(list);
         }
     });
 }
+
+/// ブラウザの保存（`localStorage`）を開く
+#[cfg(target_arch = "wasm32")]
+fn open_browser_list() -> SpliceListState {
+    SpliceListState::open(Rc::new(super::storage::LocalStorage))
+}
+
+/// ブラウザの外（ネイティブ）では保存しない
+#[cfg(not(target_arch = "wasm32"))]
+fn open_browser_list() -> SpliceListState {
+    SpliceListState::default()
+}
+
+/// 別のタブが保存を変えたら（`window` の `storage` の事件）、[`SpliceListState::changed_elsewhere`] で読み直す。
+/// 事件はアプリの外から来るので、今の scope の中で書く。アプリの根で 1 度だけ付け、外さない
+#[cfg(target_arch = "wasm32")]
+fn listen_to_other_tabs(mut list: ListSignal) {
+    use dioxus::core::{Runtime, current_scope_id};
+    use web_sys::StorageEvent;
+    use web_sys::wasm_bindgen::JsCast;
+    use web_sys::wasm_bindgen::closure::Closure;
+
+    let runtime = Runtime::current();
+    let scope = current_scope_id();
+    let onstorage = Closure::<dyn FnMut(StorageEvent)>::new(move |event: StorageEvent| {
+        let (key, value) = (event.key(), event.new_value());
+        runtime.in_scope(scope, || {
+            if let Some(state) = list.write().as_mut() {
+                state.changed_elsewhere(key.as_deref(), value.as_deref());
+            }
+        });
+    });
+    if let Some(window) = web_sys::window() {
+        let _ =
+            window.add_event_listener_with_callback("storage", onstorage.as_ref().unchecked_ref());
+    }
+    onstorage.forget();
+}
+
+/// ブラウザの外（ネイティブ）では別のタブが無い
+#[cfg(not(target_arch = "wasm32"))]
+fn listen_to_other_tabs(_list: ListSignal) {}
 
 /// 継手リストの状態。[`provide_splice_list`] が置いたもの
 pub(crate) fn use_splice_list() -> ListSignal {
@@ -460,6 +560,10 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
     let number = picked.and_then(|id| state.as_ref().and_then(|state| state.number(id)));
     let len = state.as_ref().map_or(0, SpliceListState::len);
     let can_undo = state.as_ref().is_some_and(SpliceListState::can_undo);
+    let storage = state
+        .as_ref()
+        .map_or(Storage::Browser, SpliceListState::storage);
+    let unread = state.as_ref().and_then(SpliceListState::unread);
     let splices: Option<Vec<Splice>> = state.as_ref().map(|state| state.list().splices().to_vec());
     drop(state);
     let rows = splices.as_ref().filter(|splices| !splices.is_empty());
@@ -561,6 +665,37 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                         }
                     }
                 }
+                Saved { storage, unread }
+            }
+        }
+    }
+}
+
+/// ページの末尾の、保存の注記と警告。ブラウザに保存するならその注記、保存できなければ注記の代わりに警告。
+/// 開いたときに読めなかった保存があれば、その注記を先に置く
+#[component]
+fn Saved(storage: Storage, unread: Option<Unread>) -> Element {
+    let unread = unread.map(|unread| match unread {
+        Unread::List => "保存していた継手リストを読めなかった".to_owned(),
+        Unread::Splices(count) => {
+            format!("保存していた継手リストの {count} 件の継手を読めなかった")
+        }
+    });
+    let saved = storage == Storage::Browser;
+    rsx! {
+        div { class: "flex flex-col gap-1",
+            if unread.is_some() || saved {
+                Notes {
+                    if let Some(unread) = unread {
+                        li { {unread} }
+                    }
+                    if saved {
+                        li { "継手リストはこのブラウザに保存する。ほかの端末やブラウザへは書き出して読み込む" }
+                    }
+                }
+            }
+            if !saved {
+                p { class: "text-label", "! このブラウザには保存できない。閉じる前に書き出す" }
             }
         }
     }
