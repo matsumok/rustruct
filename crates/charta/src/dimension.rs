@@ -23,8 +23,10 @@ pub struct Dimension {
 /// 寸法の見た目。1 枚の図の寸法で同じものを使う。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DimensionStyle {
-    /// 寸法補助線・寸法線・端末の線
+    /// 寸法補助線と寸法線の線
     pub stroke: Stroke,
+    /// 端末の線。寸法線より目立たせるときは寸法線と別の色や太さにする
+    pub tick_stroke: Stroke,
     /// 端末の斜線の長さ。斜線の中点が寸法線の端に来る
     pub tick: f64,
     /// 測る点から寸法補助線の始まりまでの隙間
@@ -59,12 +61,13 @@ impl Dimension {
         let n = [d[1], -d[0]];
         let outward = if self.offset < 0.0 { -1.0 } else { 1.0 };
         let at = |p: Pt, s: f64, t: f64| [p[0] + d[0] * s + n[0] * t, p[1] + d[1] * s + n[1] * t];
-        let line = |a: Pt, b: Pt| Item::Path {
+        let segment = |a: Pt, b: Pt, stroke: &Stroke| Item::Path {
             subpaths: vec![vec![a, b]],
             closed: false,
             fill: None,
-            stroke: Some(style.stroke.clone()),
+            stroke: Some(stroke.clone()),
         };
+        let line = |a: Pt, b: Pt| segment(a, b, &style.stroke);
         let extension = |p: Pt| {
             line(
                 at(p, 0.0, outward * style.gap),
@@ -72,7 +75,7 @@ impl Dimension {
             )
         };
         let half = style.tick / 2.0 / std::f64::consts::SQRT_2;
-        let tick = |p: Pt| line(at(p, -half, -half), at(p, half, half));
+        let tick = |p: Pt| segment(at(p, -half, -half), at(p, half, half), &style.tick_stroke);
         let start = at(self.from, 0.0, self.offset);
         let end = at(self.to, 0.0, self.offset);
         let width = style.font.width(&self.text, style.size);
