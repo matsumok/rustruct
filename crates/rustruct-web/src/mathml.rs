@@ -15,7 +15,8 @@
 //! 1 行のまま横にはみ出すから。`mtable` は MathML Core の要素で、Core に沿うブラウザはどれも行を分ける。
 //! 列の揃えは、Chrome が `columnalign` を読まず、CSS の `text-align` も左寄せしか効かなかったので、左辺と右辺の
 //! 列を左寄せにして `text-left` のクラスを付け、属性を読むブラウザのために `columnalign` も書く。表の中では
-//! 分数が小さく組まれるので `displaystyle` を付ける。Safari と Firefox は手元で確かめていない。
+//! 分数が小さく組まれるので `displaystyle` を付ける。Tailwind の初期化が `mtd` の上下の空き（ブラウザの既定）を 0 に
+//! するので、行が詰まって上下の行の字が重なる。`mtd` に `space-1` の上下の空き（`py-1`）を付けて戻す。Safari と Firefox は手元で確かめていない。
 
 use rustruct_types::report::{Check, Expr, Step, Symbol};
 
@@ -32,6 +33,23 @@ pub fn numeric(expr: &Expr, number: &dyn Fn(f64) -> String) -> String {
 /// 計算の 1 行: 「記号 = 記号の式」「= 数値の式」「= 値」を行に分け、「=」を揃える。記号が無ければ記号の式から
 /// 始まる。前の行と同じ字になる行（定数だけの式の数値の式、葉 1 つの式の値）は書かない。値は `number` で書く
 pub fn step(step: &Step, number: &dyn Fn(f64) -> String) -> String {
+    let mut rows = expression_rows(step, number);
+    rows.push(
+        String::new(),
+        Some("="),
+        vec![leaf("mn", &number(step.value()))],
+    );
+    rows.table()
+}
+
+/// 計算の 1 行の式だけ: 「記号 = 記号の式」「= 数値の式」。値を別の欄に書く計算書の行のため（[`step`] から値の
+/// 行を除いたもの）。行の分け方と、前の行と同じ字の行を書かないのは [`step`] と同じ
+pub fn expression(step: &Step, number: &dyn Fn(f64) -> String) -> String {
+    expression_rows(step, number).table()
+}
+
+/// 「記号 = 記号の式」「= 数値の式」の行
+fn expression_rows(step: &Step, number: &dyn Fn(f64) -> String) -> Rows {
     let symbolic = Writer::symbolic();
     let numeric = Writer::numeric(number);
     let mut rows = Rows::default();
@@ -40,12 +58,7 @@ pub fn step(step: &Step, number: &dyn Fn(f64) -> String) -> String {
         None => rows.push(String::new(), None, symbolic.rhs(step.expr())),
     }
     rows.push(String::new(), Some("="), numeric.rhs(step.expr()));
-    rows.push(
-        String::new(),
-        Some("="),
-        vec![leaf("mn", &number(step.value()))],
-    );
-    rows.table()
+    rows
 }
 
 /// 判定の 1 行: 「左辺 ≧ 右辺」（記号）と「左辺 ≧ 右辺」（数値）を行に分け、向きの字を揃える。
@@ -65,6 +78,11 @@ pub fn check(check: &Check, number: &dyn Fn(f64) -> String) -> String {
 
 fn math(inner: &str) -> String {
     format!("<math>{inner}</math>")
+}
+
+/// 記号だけの `math`（計算書の行の名前に添える `Afe`）
+pub fn symbol_math(s: Symbol) -> String {
+    math(&symbol(s))
 }
 
 /// 記号の書き方: 添字があれば `msub`
@@ -353,7 +371,7 @@ impl Rows {
             .iter()
             .map(|(lhs, relation, rhs)| {
                 format!(
-                    r#"<mtr><mtd class="text-left">{lhs}</mtd><mtd>{}</mtd><mtd class="text-left">{rhs}</mtd></mtr>"#,
+                    r#"<mtr><mtd class="py-1 text-left">{lhs}</mtd><mtd class="py-1">{}</mtd><mtd class="py-1 text-left">{rhs}</mtd></mtr>"#,
                     relation.map(op).unwrap_or_default()
                 )
             })

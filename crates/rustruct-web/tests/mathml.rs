@@ -334,3 +334,28 @@ fn symbols_and_numbers_are_escaped() {
         "<math><mn>&lt;1&amp;2&gt;</mn></math>"
     );
 }
+
+/// 式だけの行（計算書の行）は、記号の式と数値の式の 2 行で、値の行を書かない
+#[test]
+fn expression_writes_the_symbolic_and_numeric_rows_without_the_value() {
+    let step = Step::new("断面積", net_area()).with_symbol(Symbol::with_sub("A", "fe"));
+    assert_eq!(
+        rows(&mathml::expression(&step, &plain)),
+        ["Afe=(B−2·dh)·tF", "=(200−2×22)×13"]
+    );
+    let leaf = Step::new("幅", sym("B", 200.0)).with_symbol(Symbol::with_sub("B", "0"));
+    assert_eq!(rows(&mathml::expression(&leaf, &plain)), ["B0=B", "=200"]);
+}
+
+/// 記号だけの math は添字を msub に
+#[test]
+fn symbol_math_writes_the_subscript() {
+    assert_eq!(
+        mathml::symbol_math(Symbol::with_sub("A", "fe")),
+        "<math><msub><mi>A</mi><mi>fe</mi></msub></math>"
+    );
+    assert_eq!(
+        mathml::symbol_math(Symbol::new("g")),
+        "<math><mi>g</mi></math>"
+    );
+}

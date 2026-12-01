@@ -21,9 +21,13 @@
 use std::sync::LazyLock;
 
 mod figure;
+/// 詳細の計算書の層（Issue #185）
+mod report;
 mod tables;
 
 pub use figure::SpliceFigure;
+#[cfg(not(target_arch = "wasm32"))]
+pub use report::render_report;
 
 use dioxus::prelude::*;
 use numerus::at_place;
@@ -1716,7 +1720,7 @@ fn section_is_read(reading: &Reading<'_, SpliceField>, kind: SectionKind) -> boo
 
 /// 結果の「継手」。表でなく 2 行の文で、1 行目に継手名称（`num`）、2 行目に出どころ（`label` の `muted`）。
 /// 出どころの下に注記（[`BoltedSpliceOutcome::joint_notes`]）。その下に継手リストに足すボタンと継手リストへの
-/// リンク（`children`）
+/// リンク、「計算書」のボタン（`children`）
 #[component]
 fn JointBlock(
     name: String,
@@ -1985,6 +1989,30 @@ pub(crate) fn BoltedSplicePage() -> Element {
     let notes = outcome.read().joint_notes();
     let note = table_note(status(), inputs.read().checked(SpliceField::Auto));
     let figure = use_memo(move || outcome.read().figure());
+    // 計算書の層。開いている間は本文を置き換える。開いた後と閉じた後に文書の名前と縦の位置を替える
+    let mut report_opened = use_signal(|| None::<report::Opened>);
+    let mut report_closed = use_signal(|| None::<report::Opened>);
+    let report_title = report::document_title(&result);
+    use_effect(move || {
+        if report_opened.read().is_some() {
+            report::entered(&report_title);
+        }
+        if let Some(left) = report_closed.write().take() {
+            report::left(&left);
+        }
+    });
+    if let Some(open) = report_opened() {
+        return rsx! {
+            report::ReportLayer {
+                outcome: result,
+                printed: open.printed.clone(),
+                onclose: move |_| {
+                    report_closed.set(report_opened.take());
+                },
+            }
+        };
+    }
+    let can_report = result.solution.is_some();
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
@@ -2051,6 +2079,10 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             onedit,
                             JointBlock { name, origin, notes,
                                 AddToList { can_add, rewrite, done: done(), count, onadd, onrewrite }
+                                report::ReportButton {
+                                    can_open: can_report,
+                                    onopen: move |_| report_opened.set(Some(report::Opened::now())),
+                                }
                             }
                         }
                     }
