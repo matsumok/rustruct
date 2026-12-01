@@ -61,11 +61,16 @@ pub struct SpliceFigure {
 impl SpliceFigure {
     /// 継手 `splice` の部材（梁か柱）の姿図。`layout` はその継手の計算核の解のボルト配置
     pub fn new(splice: &Splice, layout: &BoltLayout) -> Self {
+        Self::within(splice, layout, f64::INFINITY)
+    }
+
+    /// 高さが `height` 以下の姿図（抜粋の計算書）。縮尺は、1 単位の幅と `height` の高さの両方に入る最大の値
+    pub fn within(splice: &Splice, layout: &BoltLayout, height: f64) -> Self {
         let shape = Shape::new(splice, layout);
         let member = splice.member;
         Self {
             label: label(&shape, member),
-            scene: fitted(&shape, member),
+            scene: fitted(&shape, member, height),
         }
     }
 }
@@ -479,9 +484,12 @@ fn drawn(shape: &Shape, member: Member, scale: f64) -> Scene {
     }
 }
 
-/// 1 単位の幅に入る最大の縮尺で描いた図。幅は 1 単位、高さは中身なり
-fn fitted(shape: &Shape, member: Member) -> Scene {
-    let fits = |scale: f64| drawn(shape, member, scale).width <= COLUMN_WIDTH;
+/// 1 単位の幅と高さ `height` に入る最大の縮尺で描いた図。幅は 1 単位、高さは中身なり
+fn fitted(shape: &Shape, member: Member, height: f64) -> Scene {
+    let fits = |scale: f64| {
+        let scene = drawn(shape, member, scale);
+        scene.width <= COLUMN_WIDTH && scene.height <= height
+    };
     let mut high = 1.0;
     while fits(high) {
         high *= 2.0;

@@ -425,6 +425,9 @@
   .list-disc {
     list-style-type: disc;
   }
+  .break-before-page {
+    break-before: page;
+  }
   .break-inside-avoid {
     break-inside: avoid;
   }
@@ -479,8 +482,14 @@
   .gap-8 {
     gap: var(--spacing-8);
   }
+  .gap-x-3 {
+    column-gap: var(--spacing-3);
+  }
   .gap-x-4 {
     column-gap: var(--spacing-4);
+  }
+  .gap-y-1 {
+    row-gap: var(--spacing-1);
   }
   .gap-y-6 {
     row-gap: var(--spacing-6);
@@ -1078,9 +1087,28 @@
       display: none;
     }
   }
+  .print\:w-column {
+    @media print {
+      width: var(--container-column);
+    }
+  }
+  .print\:flex-row {
+    @media print {
+      flex-direction: row;
+    }
+  }
   .print\:px-0 {
     @media print {
       padding-inline: var(--spacing-0);
+    }
+  }
+  .print\:\*\*\:text-label {
+    @media print {
+      :is(& *) {
+        font-size: var(--text-label);
+        line-height: var(--tw-leading, var(--text-label--line-height));
+        font-weight: var(--tw-font-weight, var(--text-label--font-weight));
+      }
     }
   }
   .error\:text-ng {

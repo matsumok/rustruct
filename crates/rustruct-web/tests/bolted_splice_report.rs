@@ -1,15 +1,20 @@
 //! 高力ボルト継手の詳細の計算書（Issue #185）: 継手の画面の「計算書」で開く層。層を開いた状態は
 //! `render_report` で描き、本文の文字と順、計算の行の式と値を見る。言葉は `docs/tools/bolted-splice/GLOSSARY.md`。
+//!
+//! 継手リストの計算書（Issue #187）: 継手リストのページの「印刷」で開く層。`render_list_report` で描き、表・抜粋・
+//! 詳細の並びと数、抜粋の中身（画面と表と同じ字）、計算できない継手の扱いを見る。リストの継手は継手の画面の入力から
+//! 作る（数を書き写さない）。
 
 mod common;
 use common::assert_in_order;
 use common::markup::{count_tags, element, elements, text_of};
 use rustruct_calc::bolted_splice::display;
+use rustruct_types::bolted_splice::{Splice, SpliceList};
 use rustruct_types::h_section::Member;
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
-    BoltedSpliceOutcome, SpliceField, SpliceInputs, SpliceSolution, TableState, edit, mathml,
-    member_symbol, render_path_with, render_report,
+    BoltedSpliceOutcome, SpliceField, SpliceFigure, SpliceInputs, SpliceSolution, TableState, edit,
+    mathml, member_symbol, render_list_report, render_path, render_path_with, render_report,
 };
 
 /// 計算書を開いた日として渡す字
@@ -488,5 +493,308 @@ fn the_page_has_the_report_button_but_not_the_layer() {
         count_tags(joint, "button", &[("disabled", "true")]),
         2,
         "{joint}"
+    );
+}
+
+/// 継手リストのページの住所
+const LIST_PATH: &str = "/tools/bolted-splice/list";
+
+/// 継手の画面の入力 `change` で読めた継手
+fn screen_splice(change: impl FnOnce(&mut SpliceInputs)) -> Splice {
+    outcome(change).splice.expect("読めた継手")
+}
+
+/// 断面を一覧の圧延 H 形鋼 `name` にする
+fn section(inputs: &mut SpliceInputs, name: &str) {
+    type_in(inputs, SpliceField::RolledSection, name);
+}
+
+/// 梁 3・柱 2 を混ぜた 5 件。1 番は自動入力の梁、2 番は存在応力を入れた梁で詳細の印と備考、3 番は入れた継手の梁、
+/// 4 番は存在応力を入れた柱で詳細の印、5 番は自動入力の柱
+fn five() -> SpliceList {
+    let mut list = SpliceList::default();
+    list.add(screen_splice(|_| {}));
+    let second = list.add(screen_splice(|i| {
+        section(i, "H-600×200×11×17");
+        with_forces(i);
+    }));
+    list.add(screen_splice(|i| {
+        section(i, "H-500×200×10×16");
+        to_manual(i);
+    }));
+    let fourth = list.add(screen_splice(|i| {
+        to_column(i);
+        section(i, "H-300×300×10×15");
+        with_forces(i);
+    }));
+    list.add(screen_splice(|i| {
+        to_column(i);
+        section(i, "H-400×400×13×21");
+    }));
+    list.set_detailed(second, true);
+    list.set_remark(second, "2 階 大梁".into());
+    list.set_detailed(fourth, true);
+    list
+}
+
+/// 継手リストの計算書の抜粋（`article`）
+fn excerpts(html: &str) -> Vec<&str> {
+    elements(html, "article")
+}
+
+/// 抜粋の、見出し `caption`（`h3`）の組の表の行ごとのセルの字
+fn excerpt_rows(excerpt: &str, caption: &str) -> Vec<Vec<String>> {
+    let at = excerpt
+        .find(&format!(">{caption}</h3>"))
+        .unwrap_or_else(|| panic!("組「{caption}」が無い: {excerpt}"));
+    rows(element(&excerpt[at..], "table"))
+}
+
+/// 本文の表「継手の性能」（2 つに分けた表）の、番号 `number` の行のセルの字を、分ける前の列の順につないだもの
+/// （後の表の番号の列は除く）
+fn performance_cells(html: &str, number: usize) -> Vec<String> {
+    let at = html.find(">継手の性能</h2>").expect("表「継手の性能」");
+    let start = html[..at].rfind("<section").expect("見出しは section の中");
+    let section = element(&html[start..], "section");
+    let halves: Vec<Vec<String>> = elements(section, "table")
+        .into_iter()
+        .map(|table| {
+            rows(table)
+                .into_iter()
+                .find(|row| row[0] == number.to_string())
+                .unwrap_or_else(|| panic!("{number} 番の行が無い"))
+        })
+        .collect();
+    assert_eq!(halves.len(), 2, "{section}");
+    halves[0].iter().chain(&halves[1][1..]).cloned().collect()
+}
+
+/// 層の本文は、表題と件数・印刷日、表「継手の諸元」「継手の性能」、全継手の抜粋（番号の順）、詳細の印を付けた
+/// 継手の詳細の計算書（番号の順）の順に並ぶ。抜粋の数は件数、詳細の数は印の数
+#[test]
+fn the_list_report_binds_the_tables_the_excerpts_and_the_details_in_order() {
+    let list = five();
+    let html = render_list_report(list.clone(), PRINTED);
+    let titles: Vec<String> = elements(&html, "h1").into_iter().map(text_of).collect();
+    assert_eq!(
+        titles,
+        [
+            "継手リストの計算書",
+            "高力ボルト継手の計算書",
+            "高力ボルト継手の計算書"
+        ]
+    );
+    assert_in_order(
+        &html,
+        &[
+            ">印刷</button>",
+            ">閉じる</button>",
+            "継手リストの計算書",
+            "5 件",
+            "印刷日 2026-12-01",
+            ">継手の諸元</h2>",
+            ">継手の性能</h2>",
+            "<article",
+            "高力ボルト継手の計算書",
+        ],
+    );
+    // 2 つの表は、それぞれ列を 2 つの表に分ける。どちらも番号の列から
+    for (caption, heads) in [
+        (
+            "継手の諸元",
+            [vec!["番号", "継手名称"], vec!["番号", "フランジ"]],
+        ),
+        (
+            "継手の性能",
+            [vec!["番号", "断面"], vec!["番号", "保有耐力接合"]],
+        ),
+    ] {
+        let tables = elements(block(&html, caption), "table");
+        assert_eq!(tables.len(), 2, "{caption}");
+        for (table, heads) in tables.into_iter().zip(heads) {
+            let shown: Vec<String> = elements(table, "th").into_iter().map(text_of).collect();
+            assert_eq!(shown[..2], heads, "{caption}");
+        }
+    }
+    let excerpts = excerpts(&html);
+    assert_eq!(excerpts.len(), 5);
+    let last_excerpt = html.rfind("<article").expect("抜粋");
+    assert!(last_excerpt < html.find("高力ボルト継手の計算書").expect("詳細"));
+    let names: Vec<String> = list
+        .splices()
+        .iter()
+        .map(|splice| {
+            let (inputs, _) = rustruct_web::open(splice);
+            BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default()).joint_name()
+        })
+        .collect();
+    for (at, excerpt) in excerpts.iter().enumerate() {
+        let head = text_of(element(excerpt, "div"));
+        assert!(
+            head.starts_with(&format!("{}{}", at + 1, names[at])),
+            "{head}"
+        );
+    }
+    assert!(text_of(excerpts[1]).contains("2 階 大梁"));
+    // 詳細は 2 番（梁）と 4 番（柱）の順
+    let details = &html[html.find("高力ボルト継手の計算書").expect("詳細")..];
+    assert_in_order(
+        details,
+        &[
+            &names[1],
+            "存在応力は継手の位置の値",
+            "高力ボルト継手の計算書",
+            &names[3],
+        ],
+    );
+    let second = &details[details.rfind("高力ボルト継手の計算書").expect("2 つめ")..];
+    assert_eq!(rows(block(second, "条件"))[0], ["部材", "柱"]);
+}
+
+/// 抜粋は、上の 1 行の後に「条件」（1 行の文）「継手の諸元」「性能」「検定」と姿図。性能と検定の字は表「継手の性能」
+/// と同じで、計算の行（式の欄）は出さない。柱は Ny の行を足す
+#[test]
+fn an_excerpt_shows_the_conditions_specs_performance_and_check_without_calculation_rows() {
+    let list = five();
+    let html = render_list_report(list.clone(), PRINTED);
+    let excerpts = excerpts(&html);
+    let beam = excerpts[1];
+    let heads: Vec<String> = elements(beam, "h3").into_iter().map(text_of).collect();
+    assert_eq!(
+        heads,
+        ["条件", "継手の諸元", "性能", "検定", "継手の姿図（mm）"]
+    );
+    let splice = &list.splices()[1];
+    assert!(
+        text_of(beam).contains(&format!(
+            "梁、400 級、{}、S10T M20",
+            text_of(&performance_cells(&html, 2)[1])
+        )),
+        "{beam}"
+    );
+    assert_eq!(
+        excerpt_rows(beam, "継手の諸元")[0],
+        [
+            "フランジのボルト nF×mF".to_string(),
+            format!("{}×{}", splice.flange.n_f, splice.flange.m_f),
+            String::new()
+        ]
+    );
+    let table = performance_cells(&html, 2);
+    let performance = excerpt_rows(beam, "性能");
+    let names: Vec<&str> = performance.iter().map(|row| row[0].as_str()).collect();
+    assert_eq!(
+        names[..5],
+        [
+            "短期 My（kN·m）",
+            "短期 Qy（kN）",
+            "Mu（kN·m）",
+            "αJ（α 1.2）",
+            "Lq（m）"
+        ]
+    );
+    assert!(names[5].starts_with("伝達の比 最小 "), "{names:?}");
+    let values: Vec<&str> = performance.iter().map(|row| row[1].as_str()).collect();
+    // 表の列: 番号、断面、部材、My、Qy、Ny、Mu、αJ、（NG）、Lq、L1、L2、検定比、（NG）、出どころ
+    assert_eq!(
+        values[..5],
+        [&table[3], &table[4], &table[6], &table[7], &table[9]].map(String::as_str)
+    );
+    assert_eq!(performance[3][2], "OK");
+    let check = excerpt_rows(beam, "検定");
+    assert_eq!(check.len(), 1);
+    assert!(check[0][0].starts_with("最大の検定比（"), "{check:?}");
+    assert_eq!(check[0][1], table[12]);
+    assert!(["OK", "NG"].contains(&check[0][2].as_str()));
+    assert!(!beam.contains(">式</th>"), "{beam}");
+    assert_eq!(elements(beam, "figure").len(), 1);
+    // 存在応力の無い梁は検定の値が「—」で判定は無い
+    assert_eq!(
+        excerpt_rows(excerpts[0], "検定"),
+        [vec!["最大の検定比".to_string(), "—".into(), String::new()]]
+    );
+    // 柱は Ny の行を足す
+    let column = excerpt_rows(excerpts[3], "性能");
+    assert_eq!(column[2][0], "短期 Ny（kN）");
+    assert_eq!(column[2][1], performance_cells(&html, 4)[5]);
+}
+
+/// 計算核が不正とする継手は、表「継手の性能」の注記と抜粋に理由を出し、詳細の印を付けていても詳細は出さない
+#[test]
+fn an_unreadable_splice_shows_why_in_the_table_and_its_excerpt_and_has_no_detail() {
+    let mut list = SpliceList::default();
+    let mut broken = screen_splice(|_| {});
+    broken.flange.n_f = 1;
+    broken.detailed = true;
+    list.add(screen_splice(|_| {}));
+    list.add(broken);
+    let html = render_list_report(list, PRINTED);
+    let reason = "計算できない（フランジの材軸方向の列数 nF: 2 以上にする）";
+    let at = html.find(">継手の性能</h2>").expect("表「継手の性能」");
+    let table_notes = element(&html[at..], "ul");
+    assert!(
+        text_of(table_notes).contains(&format!("2 番は{reason}")),
+        "{table_notes}"
+    );
+    let excerpts = excerpts(&html);
+    assert_eq!(excerpts.len(), 2);
+    let excerpt = text_of(excerpts[1]);
+    assert!(excerpt.contains(reason), "{excerpt}");
+    assert!(!excerpt.contains("検定"), "{excerpt}");
+    assert_eq!(elements(excerpts[1], "figure").len(), 0);
+    assert_eq!(elements(&html, "h1").len(), 1);
+}
+
+/// リストのページの操作の並びの先頭に「印刷」。継手が無いときと、リストがまだ読めていない SSG では押せない。
+/// 層はページに無い（押してから開く）
+#[test]
+fn the_print_action_heads_the_list_actions_and_waits_for_a_splice() {
+    let buttons = |html: &str| -> Vec<(String, bool)> {
+        elements(element(html, "main"), "button")
+            .into_iter()
+            .map(|b| {
+                let disabled = rustruct_web::markup::tags(b)[0].get("disabled") == Some("true");
+                (text_of(b), disabled)
+            })
+            .take(3)
+            .collect()
+    };
+    let html = render_path_with(LIST_PATH, five());
+    assert_eq!(
+        buttons(&html),
+        [
+            ("印刷".to_string(), false),
+            ("書き出す".to_string(), false),
+            ("読み込む".to_string(), false)
+        ]
+    );
+    assert!(!html.contains("継手リストの計算書"), "{html}");
+    for html in [
+        render_path_with(LIST_PATH, SpliceList::default()),
+        render_path(LIST_PATH),
+    ] {
+        assert_eq!(buttons(&html)[0], ("印刷".to_string(), true));
+    }
+}
+
+/// 高さの上限のある姿図は、1 単位の幅と上限の高さの両方に入る。梁せいの大きい梁の姿図は、上限が無ければ上限を
+/// 超え、上限のある図はそれより小さい縮尺で上限の高さちょうどに描く。上限より低い図は上限のあるなしで変わらない
+#[test]
+fn a_figure_within_a_height_scales_down_only_when_it_is_taller() {
+    let deep = outcome(|i| section(i, "H-600×200×11×17"));
+    let splice = deep.splice.as_ref().expect("継手");
+    let layout = deep.solution.as_ref().expect("解").layout();
+    let full = SpliceFigure::new(splice, layout).scene;
+    let limit = full.height - 50.0;
+    let within = SpliceFigure::within(splice, layout, limit).scene;
+    assert!(within.height <= limit, "{} > {limit}", within.height);
+    assert!(within.height > limit - 1.0, "{}", within.height);
+    assert_eq!(within.width, full.width);
+    let shallow = outcome(to_column);
+    let splice = shallow.splice.as_ref().expect("継手");
+    let layout = shallow.solution.as_ref().expect("解").layout();
+    assert_eq!(
+        SpliceFigure::within(splice, layout, f64::MAX),
+        SpliceFigure::new(splice, layout)
     );
 }

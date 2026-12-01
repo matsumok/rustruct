@@ -10,6 +10,8 @@
 #   hydration の後に待つ時間は SCREENSHOT_WAIT（ミリ秒、既定 500）
 #   SCREENSHOT_CLICK に字を渡すと、hydration の後に、その字のボタンを押してから撮る（継手の画面の「計算書」で開く
 #   層のように、押さないと出ないものを撮る）。「|」で区切ると順に押す（「柱|計算書」）
+#   SCREENSHOT_STORAGE に JSON のファイル（{"鍵": "値の文字", …}）を渡すと、開いたページの localStorage にそれを
+#   書いてから開き直して撮る（継手リストのように、ブラウザに保存したものを見せるページを、決まった中身で撮る）
 # 出力: <dir>/<幅>-light.png と <dir>/<幅>-dark.png。--print では <dir>/<幅>-print-light.png、<dir>/<幅>-print-dark.png、
 #   <dir>/print-light.pdf、<dir>/print-dark.pdf
 # 撮るのは scripts/screenshot.ps1（PowerShell）。headless Chrome を DevTools のプロトコルで動かし、幅を Emulation で
@@ -32,6 +34,8 @@ if [ "$#" -gt 2 ]; then shift 2; elif $print; then set -- 703; else set -- 375 8
 height=${SCREENSHOT_HEIGHT:-800}
 wait=${SCREENSHOT_WAIT:-500}
 click=${SCREENSHOT_CLICK:-}
+storage=${SCREENSHOT_STORAGE:-}
+if [ -n "$storage" ]; then storage=$(cd "$(dirname "$storage")" && pwd)/$(basename "$storage"); fi
 mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)
 
@@ -67,8 +71,10 @@ case "$browser" in /mnt/c/*) browser_path=$(wslpath -w "$browser") ;; *) browser
 json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 widths=$(printf '%s,' "$@")
 cfg="$dir/screenshot.json"
-printf '{"browser": "%s", "url": "%s", "dir": "%s", "height": %s, "widths": [%s], "wait": %s, "print": %s, "click": "%s"}\n' \
-  "$(json "$browser_path")" "$(json "$url")" "$(json "$(win "$dir")")" "$height" "${widths%,}" "$wait" "$print" "$(json "$click")" > "$cfg"
+storage_path=
+if [ -n "$storage" ]; then storage_path=$(win "$storage"); fi
+printf '{"browser": "%s", "url": "%s", "dir": "%s", "height": %s, "widths": [%s], "wait": %s, "print": %s, "click": "%s", "storage": "%s"}\n' \
+  "$(json "$browser_path")" "$(json "$url")" "$(json "$(win "$dir")")" "$height" "${widths%,}" "$wait" "$print" "$(json "$click")" "$(json "$storage_path")" > "$cfg"
 
 # WSL のファイル（\\wsl.localhost\...）は Windows からはネットワーク上のスクリプトに見え、実行ポリシー（RemoteSigned）が
 # -File での実行を止める。リポジトリの中のスクリプトなので、中身を読んで scriptblock として実行する
