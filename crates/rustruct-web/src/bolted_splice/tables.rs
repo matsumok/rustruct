@@ -13,7 +13,7 @@ use rustruct_calc::bolted_splice::beam::{
     self, BoltShear, DemandCheck, DemandRatios, FlangePattern, TransferRatios,
 };
 use rustruct_calc::bolted_splice::column::{
-    AxialTransferRatios, ColumnDemandCheck, ColumnDemandRatios, ColumnShown, ShearRatio,
+    ColumnDemandCheck, ColumnDemandRatios, ColumnShown, ShearRatio,
 };
 use rustruct_calc::bolted_splice::{Allowable, BoltLayout, required_alpha};
 use rustruct_types::bolted_splice::{ForceSet, Forces, Splice};
@@ -72,6 +72,13 @@ macro_rules! common {
 }
 
 impl<'a> Shown<'a> {
+    fn of(solution: &'a SpliceSolution) -> Self {
+        match solution {
+            SpliceSolution::Beam(solution) => Self::Beam(&solution.shown),
+            SpliceSolution::Column(solution) => Self::Column(&solution.shown),
+        }
+    }
+
     fn common(self) -> Common {
         match self {
             Self::Beam(s) => common!(s),
@@ -105,16 +112,206 @@ impl BoltedSpliceOutcome {
     /// 読んだ継手と、その解の表示値とボルト配置。解が無ければ無い
     fn solved(&self) -> Option<Solved<'_>> {
         let solution = self.solution.as_ref()?;
-        let shown = match solution {
-            SpliceSolution::Beam(solution) => Shown::Beam(&solution.shown),
-            SpliceSolution::Column(solution) => Shown::Column(&solution.shown),
-        };
         Some(Solved {
             splice: self.splice.as_ref()?,
-            shown,
+            shown: Shown::of(solution),
             layout: solution.layout(),
         })
     }
+}
+
+/// 画面の結果の表に出る量と、計算書で画面と同じ字にする解の表示値。画面の表のセルも計算書の結果の行の値も
+/// [`Readout::text`] から書くので、字（単位と桁）は 1 か所で決まる。記号は計算核の段の行の記号の字（地の文）で、
+/// 計算書はこれで段の行に結び付ける。ρF・ρW・Myy,L は画面の表に出ないが、計算書は表示値の字で書く
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Readout {
+    Dz,
+    Daw,
+    Da,
+    RsFlange,
+    RsWeb,
+    My,
+    MyLong,
+    Qy,
+    QyLong,
+    Ny,
+    NyLong,
+    RhoM,
+    RhoQb,
+    RhoQp,
+    RhoI,
+    RhoA,
+    RhoF,
+    RhoW,
+    RhoNf,
+    RhoNw,
+    Mu,
+    Mp,
+    AlphaJ,
+    Lq,
+    L1,
+    L2,
+    Dzy,
+    Myy,
+    MyyLong,
+}
+
+/// 表示値の書き方
+#[derive(Clone, Copy)]
+enum Format {
+    /// 有効数字の桁数
+    Significant(u32),
+    /// 小数の桁数
+    Places(u32),
+    /// αJ（[`alpha_j_text`]）
+    AlphaJ,
+}
+
+impl Readout {
+    pub(super) const ALL: [Self; 29] = [
+        Self::Dz,
+        Self::Daw,
+        Self::Da,
+        Self::RsFlange,
+        Self::RsWeb,
+        Self::My,
+        Self::MyLong,
+        Self::Qy,
+        Self::QyLong,
+        Self::Ny,
+        Self::NyLong,
+        Self::RhoM,
+        Self::RhoQb,
+        Self::RhoQp,
+        Self::RhoI,
+        Self::RhoA,
+        Self::RhoF,
+        Self::RhoW,
+        Self::RhoNf,
+        Self::RhoNw,
+        Self::Mu,
+        Self::Mp,
+        Self::AlphaJ,
+        Self::Lq,
+        Self::L1,
+        Self::L2,
+        Self::Dzy,
+        Self::Myy,
+        Self::MyyLong,
+    ];
+
+    /// 計算核の段の行の記号の字、画面の表の単位、書き方
+    fn spec(self) -> (&'static str, Option<&'static str>, Format) {
+        use Format::{AlphaJ, Places, Significant};
+        const CM3: Option<&str> = Some("cm³");
+        const CM2: Option<&str> = Some("cm²");
+        const KN: Option<&str> = Some("kN");
+        const KNM: Option<&str> = Some("kN·m");
+        const M: Option<&str> = Some("m");
+        match self {
+            Self::Dz => ("Ze", CM3, Significant(3)),
+            Self::Daw => ("AeW", CM2, Significant(4)),
+            Self::Da => ("Ae", CM2, Significant(4)),
+            Self::RsFlange => ("Rs,F", KN, Significant(3)),
+            Self::RsWeb => ("Rs,W", KN, Significant(3)),
+            Self::My => ("My", KNM, Significant(3)),
+            Self::MyLong => ("My,L", KNM, Significant(3)),
+            Self::Qy => ("Qy", KN, Significant(3)),
+            Self::QyLong => ("Qy,L", KN, Significant(3)),
+            Self::Ny => ("Ny", KN, Significant(3)),
+            Self::NyLong => ("Ny,L", KN, Significant(3)),
+            Self::RhoM => ("ρM", None, Significant(3)),
+            Self::RhoQb => ("ρQb", None, Significant(3)),
+            Self::RhoQp => ("ρQp", None, Significant(3)),
+            Self::RhoI => ("ρI", None, Significant(3)),
+            Self::RhoA => ("ρA", None, Significant(3)),
+            Self::RhoF => ("ρF", None, Significant(3)),
+            Self::RhoW => ("ρW", None, Significant(3)),
+            Self::RhoNf => ("ρNf", None, Significant(3)),
+            Self::RhoNw => ("ρNw", None, Significant(3)),
+            Self::Mu => ("Mu", KNM, Significant(3)),
+            Self::Mp => ("Mp", KNM, Significant(3)),
+            Self::AlphaJ => ("αJ", None, AlphaJ),
+            Self::Lq => ("Lq", M, Places(2)),
+            Self::L1 => ("L1", M, Places(2)),
+            Self::L2 => ("L2", M, Places(2)),
+            Self::Dzy => ("dZy", CM3, Significant(3)),
+            Self::Myy => ("Myy", KNM, Significant(3)),
+            Self::MyyLong => ("Myy,L", KNM, Significant(3)),
+        }
+    }
+
+    /// 計算核の段の行の記号の字（地の文）
+    pub(super) fn symbol(self) -> &'static str {
+        self.spec().0
+    }
+
+    /// 画面の表の単位。比は無し
+    pub(super) fn unit(self) -> Option<&'static str> {
+        self.spec().1
+    }
+
+    /// 解の表示値（画面の表の単位）。部材に無い量（梁の Ny、柱の L1）は無い
+    fn value(self, shown: Shown<'_>) -> Option<f64> {
+        let c = shown.common();
+        let beam = shown.beam();
+        let column = shown.column();
+        match self {
+            Self::Dz => Some(c.dz.as_cm3()),
+            Self::Daw => Some(c.daw.as_cm2()),
+            Self::Da => column.map(|s| s.da.as_cm2()),
+            Self::RsFlange => Some(c.rs.flange.as_kn()),
+            Self::RsWeb => Some(c.rs.web.as_kn()),
+            Self::My => Some(c.my.short_term.as_knm()),
+            Self::MyLong => Some(c.my.long_term.as_knm()),
+            Self::Qy => Some(c.qy.short_term.as_kn()),
+            Self::QyLong => Some(c.qy.long_term.as_kn()),
+            Self::Ny => column.map(|s| s.joint.ny.short_term.as_kn()),
+            Self::NyLong => column.map(|s| s.joint.ny.long_term.as_kn()),
+            Self::RhoM => Some(c.ratios.moment),
+            Self::RhoQb => Some(c.ratios.web_bolt_shear),
+            Self::RhoQp => Some(c.ratios.web_plate_shear),
+            Self::RhoI => Some(c.ratios.second_moment),
+            Self::RhoA => Some(c.ratios.area),
+            Self::RhoF => Some(c.ratios.flange_share),
+            Self::RhoW => Some(c.ratios.web_share),
+            Self::RhoNf => column.map(|s| s.axial_ratios.flange),
+            Self::RhoNw => column.map(|s| s.axial_ratios.web),
+            Self::Mu => Some(c.mu.as_knm()),
+            Self::Mp => Some(c.mp.as_knm()),
+            Self::AlphaJ => Some(c.alpha_j),
+            Self::Lq => Some(c.lq.as_m()),
+            Self::L1 => beam.map(|s| s.l1.as_m()),
+            Self::L2 => beam.map(|s| s.l2.as_m()),
+            Self::Dzy => column.map(|s| s.dzy.as_cm3()),
+            Self::Myy => column.map(|s| s.myy.short_term.as_knm()),
+            Self::MyyLong => column.map(|s| s.myy.long_term.as_knm()),
+        }
+    }
+
+    /// 画面の表の字。部材に無い量は無い
+    fn text(self, shown: Shown<'_>) -> Option<String> {
+        let value = self.value(shown)?;
+        Some(match self.spec().2 {
+            Format::Significant(figures) => significant(value, figures),
+            Format::Places(decimals) => fixed(value, decimals),
+            Format::AlphaJ => alpha_j_text(value, shown.common().alpha_j_holds),
+        })
+    }
+
+    /// 画面の表のセル。解が無いか部材に無い量は「—」
+    fn cell(self, shown: Option<Shown<'_>>) -> Cell {
+        shown.and_then(|s| self.text(s)).into()
+    }
+}
+
+/// 解の、部材にある量の記号と字（計算書の結果の行）
+pub(super) fn readouts(solution: &SpliceSolution) -> Vec<(Readout, String)> {
+    let shown = Shown::of(solution);
+    Readout::ALL
+        .into_iter()
+        .filter_map(|r| r.text(shown).map(|text| (r, text)))
+        .collect()
 }
 
 /// 有効 `figures` 桁の値のセル。解が無ければ「—」
@@ -122,43 +319,33 @@ fn sig(value: Option<f64>, figures: u32) -> Cell {
     value.map(|v| significant(v, figures)).into()
 }
 
-/// 小数 2 桁の値のセル。解が無ければ「—」
-fn two_places(value: Option<f64>) -> Cell {
-    value.map(|v| fixed(v, 2)).into()
-}
-
 /// 長さ（mm）のセル。書き方は親の [`millimetres`]。当たらない（`None`）ときは「—」
 fn mm_cell(length: Option<Length>) -> Cell {
     length.map(millimetres).into()
 }
 
-/// 伝達の比の名と意味。判定するもの（梁継手の 5 つと、柱継手は ρNf・ρNw）を、表示値の順に
-fn judged_ratios(
-    ratios: &TransferRatios,
-    axial: Option<&AxialTransferRatios>,
-) -> Vec<(&'static str, &'static str, f64)> {
-    let mut judged = vec![
-        ("ρM", "曲げ", ratios.moment),
-        ("ρQb", "ウェブのボルトのせん断", ratios.web_bolt_shear),
-        ("ρQp", "ウェブ添板のせん断", ratios.web_plate_shear),
-        ("ρI", "断面二次モーメント", ratios.second_moment),
-        ("ρA", "断面積", ratios.area),
-    ];
-    if let Some(axial) = axial {
-        judged.extend([
-            ("ρNf", "フランジの軸力", axial.flange),
-            ("ρNw", "ウェブの軸力", axial.web),
-        ]);
-    }
-    judged
+/// 判定する伝達の比（梁継手の 5 つと、柱継手は ρNf・ρNw）と意味。表示値の順
+const JUDGED_RATIOS: [(Readout, &str); 7] = [
+    (Readout::RhoM, "曲げ"),
+    (Readout::RhoQb, "ウェブのボルトのせん断"),
+    (Readout::RhoQp, "ウェブ添板のせん断"),
+    (Readout::RhoI, "断面二次モーメント"),
+    (Readout::RhoA, "断面積"),
+    (Readout::RhoNf, "フランジの軸力"),
+    (Readout::RhoNw, "ウェブの軸力"),
+];
+
+/// 部材の判定する伝達の比と意味と値を、表示値の順に
+fn judged_ratios(shown: Shown<'_>) -> Vec<(Readout, &'static str, f64)> {
+    JUDGED_RATIOS
+        .into_iter()
+        .filter_map(|(ratio, meaning)| ratio.value(shown).map(|v| (ratio, meaning, v)))
+        .collect()
 }
 
 /// 伝達の比の、1.00 を下回った比。小さい順（同じ値は表示値の順）
-fn ratios_below_one(
-    ratios: &TransferRatios,
-    axial: Option<&AxialTransferRatios>,
-) -> Vec<(&'static str, &'static str, f64)> {
-    let mut below: Vec<_> = judged_ratios(ratios, axial)
+fn ratios_below_one(shown: Shown<'_>) -> Vec<(Readout, &'static str, f64)> {
+    let mut below: Vec<_> = judged_ratios(shown)
         .into_iter()
         .filter(|(_, _, ratio)| *ratio < 1.0)
         .collect();
@@ -167,8 +354,43 @@ fn ratios_below_one(
 }
 
 /// αJ の書き方。α を満たせば小数 1 桁、満たさなければ小数 2 桁（表示値の丸めの桁）
-fn alpha_j_text(common: &Common) -> String {
-    fixed(common.alpha_j, if common.alpha_j_holds { 1 } else { 2 })
+pub(super) fn alpha_j_text(alpha_j: f64, holds: bool) -> String {
+    fixed(alpha_j, if holds { 1 } else { 2 })
+}
+
+/// 判定のまとめ（計算書）に書く表示値
+pub(super) struct Summary {
+    /// 母材の級
+    pub(super) grade: SteelClass,
+    /// 判定する伝達の比のうち、いちばん小さい比の名と字（同じ値は表示値の順で先のもの）
+    pub(super) lowest_ratio: (&'static str, String),
+    /// 丸めた伝達の比がすべて 1.00 以上
+    pub(super) transfers: bool,
+    /// αJ の字（画面の表と同じ）
+    pub(super) alpha_j_text: String,
+    pub(super) alpha_j_holds: bool,
+    pub(super) base_below_alpha: bool,
+    /// 存在応力の検定: 最大の検定比とその決め手、可否。存在応力が全部空欄なら無い
+    pub(super) demand: Option<(Option<Term>, bool)>,
+}
+
+/// 解のある継手の判定のまとめ。解が無ければ無い
+pub(super) fn summary(outcome: &BoltedSpliceOutcome) -> Option<Summary> {
+    let solved = outcome.solved()?;
+    let shown = solved.shown;
+    let common = shown.common();
+    let (lowest, _, _) = judged_ratios(shown)
+        .into_iter()
+        .reduce(|low, next| if next.2 < low.2 { next } else { low })?;
+    Some(Summary {
+        grade: solved.splice.grade,
+        lowest_ratio: (lowest.symbol(), lowest.text(shown)?),
+        transfers: common.transfers,
+        alpha_j_text: Readout::AlphaJ.text(shown)?,
+        alpha_j_holds: common.alpha_j_holds,
+        base_below_alpha: common.base_below_alpha,
+        demand: demand_check(&solved),
+    })
 }
 
 /// 左の列の、ウェブの組の後に置く継手の性能の表。「設計用断面」「許容耐力」、柱は「弱軸まわり」、「伝達の比」
@@ -181,57 +403,35 @@ pub(super) fn PerformanceTables(outcome: BoltedSpliceOutcome, grade: SteelClass)
     let shown = solved.as_ref().map(|s| s.shown);
     let common = shown.map(Shown::common);
     let common = common.as_ref();
-    let column_shown = shown.and_then(Shown::column);
-    let beam_shown = shown.and_then(Shown::beam);
+    let cell = |readout: Readout| readout.cell(shown);
     let mut design_columns = vec![
         TableColumn::number("dZ").unit("cm³"),
         TableColumn::number("dAw").unit("cm²"),
     ];
-    let mut design = vec![
-        sig(common.map(|c| c.dz.as_cm3()), 3),
-        sig(common.map(|c| c.daw.as_cm2()), 4),
-    ];
+    let mut design = vec![cell(Readout::Dz), cell(Readout::Daw)];
     let mut allowable_columns = vec![
         TableColumn::name(""),
         TableColumn::number("My").unit("kN·m"),
         TableColumn::number("Qy").unit("kN"),
     ];
-    let allowable = |name: &str, pick: fn(&Common) -> (f64, f64), ny: fn(&ColumnShown) -> f64| {
-        let values = common.map(pick);
-        let mut row = vec![
-            name.into(),
-            sig(values.map(|v| v.0), 3),
-            sig(values.map(|v| v.1), 3),
-        ];
+    let allowable = |name: &str, my: Readout, qy: Readout, ny: Readout| {
+        let mut row = vec![name.into(), cell(my), cell(qy)];
         if column {
-            row.push(sig(column_shown.map(ny), 3));
+            row.push(cell(ny));
         }
         row
     };
     if column {
         design_columns.push(TableColumn::number("dA").unit("cm²"));
-        design.push(sig(column_shown.map(|c| c.da.as_cm2()), 4));
+        design.push(cell(Readout::Da));
         allowable_columns.push(TableColumn::number("Ny").unit("kN"));
     }
     let allowable_rows = vec![
-        allowable(
-            "長期",
-            |c| (c.my.long_term.as_knm(), c.qy.long_term.as_kn()),
-            |c| c.joint.ny.long_term.as_kn(),
-        ),
-        allowable(
-            "短期",
-            |c| (c.my.short_term.as_knm(), c.qy.short_term.as_kn()),
-            |c| c.joint.ny.short_term.as_kn(),
-        ),
+        allowable("長期", Readout::MyLong, Readout::QyLong, Readout::NyLong),
+        allowable("短期", Readout::My, Readout::Qy, Readout::Ny),
     ];
-    let weak = vec![
-        sig(column_shown.map(|c| c.dzy.as_cm3()), 3),
-        sig(column_shown.map(|c| c.myy.short_term.as_knm()), 3),
-    ];
-    let below = common
-        .map(|c| ratios_below_one(&c.ratios, column_shown.map(|s| &s.axial_ratios)))
-        .unwrap_or_default();
+    let weak = vec![cell(Readout::Dzy), cell(Readout::Myy)];
+    let below = shown.map(ratios_below_one).unwrap_or_default();
     let lowest = below.first().copied();
     let transfer = vec![
         common
@@ -244,28 +444,29 @@ pub(super) fn PerformanceTables(outcome: BoltedSpliceOutcome, grade: SteelClass)
                 .to_string()
             })
             .into(),
-        lowest.map(|(name, _, _)| name.to_string()).into(),
-        sig(lowest.map(|(_, _, ratio)| ratio), 3),
+        lowest
+            .map(|(ratio, _, _)| ratio.symbol().to_string())
+            .into(),
+        lowest.map_or(Cell::Value(None), |(ratio, _, _)| cell(ratio)),
     ];
     let others: Vec<String> = below
         .iter()
         .skip(1)
-        .map(|(name, _, ratio)| format!("{name} {}", significant(*ratio, 3)))
+        .filter_map(|(ratio, _, _)| {
+            let text = ratio.text(shown?)?;
+            Some(format!("{} {text}", ratio.symbol()))
+        })
         .collect();
     let ductile = vec![
-        sig(common.map(|c| c.mu.as_knm()), 3),
-        sig(common.map(|c| c.mp.as_knm()), 3),
-        common.map(alpha_j_text).into(),
+        cell(Readout::Mu),
+        cell(Readout::Mp),
+        cell(Readout::AlphaJ),
         Cell::Verdict(common.map(|c| c.alpha_j_holds)),
     ];
     let base_below_alpha = common.is_some_and(|c| c.base_below_alpha);
     let alpha = fixed(required_alpha(grade), 1);
-    let lq = two_places(common.map(|c| c.lq.as_m()));
-    let beam_lengths = vec![
-        lq.clone(),
-        two_places(beam_shown.map(|s| s.l1.as_m())),
-        two_places(beam_shown.map(|s| s.l2.as_m())),
-    ];
+    let lq = cell(Readout::Lq);
+    let beam_lengths = vec![lq.clone(), cell(Readout::L1), cell(Readout::L2)];
     rsx! {
         Block {
             Caption { "設計用断面" }
@@ -309,8 +510,8 @@ pub(super) fn PerformanceTables(outcome: BoltedSpliceOutcome, grade: SteelClass)
             }
             Notes {
                 li { "継手の部位が伝えられる力と、母材の有効断面の許容耐力の比" }
-                if let Some((name, meaning, _)) = lowest {
-                    li { "{name} は{meaning}の比" }
+                if let Some((ratio, meaning, _)) = lowest {
+                    li { "{ratio.symbol()} は{meaning}の比" }
                 }
                 if !others.is_empty() {
                     li { "ほかに 1.00 を下回った比: {others.join(\"、\")}" }
@@ -370,19 +571,22 @@ pub(super) fn PerformanceTables(outcome: BoltedSpliceOutcome, grade: SteelClass)
 #[component]
 pub(super) fn BoltTables(outcome: BoltedSpliceOutcome) -> Element {
     let solved = outcome.solved();
-    let bolt_row =
-        |name: &str, count: fn(&Splice) -> u32, rs: fn(&BoltShear) -> Force| -> Vec<Cell> {
-            let solved = solved.as_ref();
-            vec![
-                name.into(),
-                solved.map(|s| count(s.splice).to_string()).into(),
-                mm_cell(solved.map(|s| s.splice.bolt.size.hole_diameter())),
-                sig(solved.map(|s| rs(&s.shown.common().rs).as_kn()), 3),
-            ]
-        };
+    let bolt_row = |name: &str, count: fn(&Splice) -> u32, rs: Readout| -> Vec<Cell> {
+        let solved = solved.as_ref();
+        vec![
+            name.into(),
+            solved.map(|s| count(s.splice).to_string()).into(),
+            mm_cell(solved.map(|s| s.splice.bolt.size.hole_diameter())),
+            rs.cell(solved.map(|s| s.shown)),
+        ]
+    };
     let bolts = vec![
-        bolt_row("フランジ", |s| s.flange.n_f * s.flange.m_f, |rs| rs.flange),
-        bolt_row("ウェブ", |s| s.web.m_w * s.web.n_w, |rs| rs.web),
+        bolt_row(
+            "フランジ",
+            |s| s.flange.n_f * s.flange.m_f,
+            Readout::RsFlange,
+        ),
+        bolt_row("ウェブ", |s| s.web.m_w * s.web.n_w, Readout::RsWeb),
     ];
     // 計算核の検査が、内添板を呼称幅 125 mm 以下では不正にし、ほかでは求めるので、解のある継手の内添板の有無が
     // フランジの摩擦面の数（2 面か 1 面）と食い違わない
@@ -491,7 +695,7 @@ pub(super) fn forces_entered(inputs: &SpliceInputs, member: Member) -> bool {
 }
 
 /// 最大の検定比を決めた項の名と比
-type Term = (&'static str, f64);
+pub(super) type Term = (&'static str, f64);
 
 /// 同じ値なら先の項を残して、最大の検定比の項
 fn largest(terms: impl IntoIterator<Item = (&'static str, Option<f64>)>) -> Option<Term> {
@@ -517,13 +721,111 @@ fn largest_beam_demand(ratios: &Allowable<DemandRatios>) -> Option<Term> {
 /// 「軸力で超過」の文言（n ≥ 1 のせん断の判定）。判定の列（1 単位を 5 つに割った幅）に収まるよう 2 行に割る
 const EXCEEDED_BY_AXIAL: &str = "軸力で\n超過";
 
+/// N を入れたか（柱の n）
+fn axial_entered(set: &ForceSet) -> bool {
+    set.n.is_some()
+}
+
+/// M を入れたか（梁の rM、柱の m）
+fn moment_entered(set: &ForceSet) -> bool {
+    set.m.is_some()
+}
+
+/// Q を入れたか（rQ、柱の q）
+fn shear_entered(set: &ForceSet) -> bool {
+    set.q.is_some()
+}
+
+/// N か M を入れたか（柱の n + m）
+fn axial_or_moment_entered(set: &ForceSet) -> bool {
+    axial_entered(set) || moment_entered(set)
+}
+
+/// 存在応力の検定の段の比の行: 長期と短期の記号の字、値の出る入れた量、検定比の字（小数 2 桁）で書くか。
+/// 計算核は空欄の量を 0 として比を求めるが、画面の検定の表は入れていない量の比を「—」にする。計算書の段の行も
+/// 同じ量で「—」にする
+struct DemandRow {
+    symbols: [&'static str; 2],
+    entered: fn(&ForceSet) -> bool,
+    ratio: bool,
+}
+
+const DEMAND_ROWS: [DemandRow; 6] = [
+    DemandRow {
+        symbols: ["rM,L", "rM,S"],
+        entered: moment_entered,
+        ratio: true,
+    },
+    DemandRow {
+        symbols: ["rQ,L", "rQ,S"],
+        entered: shear_entered,
+        ratio: true,
+    },
+    DemandRow {
+        symbols: ["nL", "nS"],
+        entered: axial_entered,
+        ratio: true,
+    },
+    DemandRow {
+        symbols: ["mL", "mS"],
+        entered: moment_entered,
+        ratio: true,
+    },
+    DemandRow {
+        symbols: ["qL", "qS"],
+        entered: shear_entered,
+        ratio: false,
+    },
+    DemandRow {
+        symbols: ["rNM,L", "rNM,S"],
+        entered: axial_or_moment_entered,
+        ratio: true,
+    },
+];
+
+/// 計算書の存在応力の検定の段の行の、画面での扱い
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DemandShown {
+    /// 入れていない量の比。値は「—」で、判定は出さない
+    Blank,
+    /// 検定比の字（[`demand_ratio_text`]）で書く
+    Ratio,
+    /// 途中の値（柱の q）
+    Intermediate,
+}
+
+/// 記号の字が `symbol` の段の行が存在応力の検定の比なら、入れた存在応力 `forces` での扱い。ほかの行は無い
+pub(super) fn demand_shown(symbol: &str, forces: &Forces) -> Option<DemandShown> {
+    DEMAND_ROWS.iter().find_map(|row| {
+        let at = row.symbols.iter().position(|s| *s == symbol)?;
+        let set = if at == 0 { forces.long } else { forces.short };
+        Some(if !(row.entered)(&set) {
+            DemandShown::Blank
+        } else if row.ratio {
+            DemandShown::Ratio
+        } else {
+            DemandShown::Intermediate
+        })
+    })
+}
+
+/// 検定比（小数 2 桁に切り上げた値）の字
+pub(super) fn demand_ratio_text(rounded: f64) -> String {
+    fixed(rounded, 2)
+}
+
+/// 検定比のセル。当たらなければ「—」
+fn demand_ratio_cell(rounded: Option<f64>) -> Cell {
+    rounded.map(demand_ratio_text).into()
+}
+
 /// 柱継手の検定比を、入れた量に当たるものだけ。軸力と曲げは N か M、せん断は Q を入れたとき
 fn column_terms(set: ForceSet, ratios: Option<ColumnDemandRatios>) -> (Option<f64>, Option<f64>) {
     let axial_bending = ratios
         .map(|r| r.axial_bending)
-        .filter(|_| set.n.is_some() || set.m.is_some());
+        .filter(|_| axial_or_moment_entered(&set));
     let shear = match ratios.map(|r| r.shear) {
-        Some(ShearRatio::Ratio(r)) if set.q.is_some() => Some(r),
+        Some(ShearRatio::Ratio(r)) if shear_entered(&set) => Some(r),
         _ => None,
     };
     (axial_bending, shear)
@@ -558,6 +860,21 @@ fn largest_column_demand(
     }
 }
 
+/// 最大の検定比とその決め手、可否。存在応力が全部空欄なら無い
+fn demand_check(solved: &Solved<'_>) -> Option<(Option<Term>, bool)> {
+    match solved.shown {
+        Shown::Beam(shown) => shown
+            .demand
+            .map(|c: DemandCheck| (largest_beam_demand(&c.ratios), c.ok)),
+        Shown::Column(shown) => shown.demand.map(|c: ColumnDemandCheck| {
+            (
+                largest_column_demand(&c.ratios, &solved.splice.forces),
+                c.ok,
+            )
+        }),
+    }
+}
+
 /// 存在応力の組の下に置く、最大の検定比。存在応力が全部空欄なら「存在応力を入れると検定する」。
 /// 解が無ければ値は「—」で、判定と決め手は出さない
 #[component]
@@ -567,17 +884,9 @@ pub(super) fn DemandSummary(outcome: BoltedSpliceOutcome, entered: bool) -> Elem
             p { class: "text-body text-muted", "存在応力を入れると検定する" }
         };
     }
-    let solved = outcome.solved();
-    let check: Option<(Option<Term>, bool)> = solved.as_ref().and_then(|s| match s.shown {
-        Shown::Beam(shown) => shown
-            .demand
-            .map(|c: DemandCheck| (largest_beam_demand(&c.ratios), c.ok)),
-        Shown::Column(shown) => shown
-            .demand
-            .map(|c: ColumnDemandCheck| (largest_column_demand(&c.ratios, &s.splice.forces), c.ok)),
-    });
+    let check = outcome.solved().as_ref().and_then(demand_check);
     let largest = check.and_then(|(largest, _)| largest);
-    let value = largest.map_or_else(|| NO_VALUE.to_string(), |(_, r)| fixed(r, 2));
+    let value = largest.map_or_else(|| NO_VALUE.to_string(), |(_, r)| demand_ratio_text(r));
     let ok = check.map(|(_, ok)| ok);
     rsx! {
         Block {
@@ -617,53 +926,50 @@ pub(super) fn DemandTables(outcome: BoltedSpliceOutcome, entered: bool) -> Eleme
 /// 梁継手の「曲げの検定」「せん断の検定」
 fn beam_demand_tables(solved: Option<&Solved<'_>>) -> Element {
     let forces = solved.map(|s| s.splice.forces);
-    let shown = solved.and_then(|s| s.shown.beam());
-    let ratios = shown.and_then(|s| s.demand).map(|d| d.ratios);
+    let shown = solved.map(|s| s.shown);
+    let ratios = shown
+        .and_then(Shown::beam)
+        .and_then(|s| s.demand)
+        .map(|d| d.ratios);
     type Pick = fn(&ForceSet) -> Option<f64>;
     let rows = |force: Pick,
-                capacity: fn(&beam::Shown) -> (f64, f64),
+                capacity: [Readout; 2],
                 ratio: fn(&DemandRatios) -> Option<f64>|
      -> Vec<Vec<Cell>> {
-        let term = |name: &str, set: Option<ForceSet>, capacity: Option<f64>, r: Option<f64>| {
+        let term = |name: &str, set: Option<ForceSet>, capacity: Readout, r: Option<f64>| {
             let demand = set.as_ref().and_then(force);
             let r = r.filter(|_| demand.is_some());
             vec![
                 name.into(),
                 demand.map(as_entered).into(),
-                sig(capacity, 3),
-                two_places(r),
+                capacity.cell(shown),
+                demand_ratio_cell(r),
                 Cell::Verdict(r.map(|r| r <= 1.0)),
             ]
         };
-        let capacities = shown.map(capacity);
         vec![
             term(
                 "長期",
                 forces.map(|f| f.long),
-                capacities.map(|c| c.0),
+                capacity[0],
                 ratios.and_then(|r| ratio(&r.long_term)),
             ),
             term(
                 "短期",
                 forces.map(|f| f.short),
-                capacities.map(|c| c.1),
+                capacity[1],
                 ratios.and_then(|r| ratio(&r.short_term)),
             ),
         ]
     };
     let moment = rows(
         |set| set.m.map(|m| m.as_knm()),
-        |s| {
-            (
-                s.joint.my.long_term.as_knm(),
-                s.joint.my.short_term.as_knm(),
-            )
-        },
+        [Readout::MyLong, Readout::My],
         |r| r.moment,
     );
     let shear = rows(
         |set| set.q.map(|q| q.as_kn()),
-        |s| (s.joint.qy.long_term.as_kn(), s.joint.qy.short_term.as_kn()),
+        [Readout::QyLong, Readout::Qy],
         |r| r.shear,
     );
     rsx! {
@@ -711,9 +1017,9 @@ fn column_demand_tables(solved: Option<&Solved<'_>>) -> Element {
         let (axial_bending, shear) = column_terms(set, r);
         let axial_row = vec![
             name.into(),
-            two_places(r.map(|r| r.axial).filter(|_| set.n.is_some())),
-            two_places(r.map(|r| r.moment).filter(|_| set.m.is_some())),
-            two_places(axial_bending),
+            demand_ratio_cell(r.map(|r| r.axial).filter(|_| axial_entered(&set))),
+            demand_ratio_cell(r.map(|r| r.moment).filter(|_| moment_entered(&set))),
+            demand_ratio_cell(axial_bending),
             Cell::Verdict(axial_bending.map(|r| r <= 1.0)),
         ];
         let verdict = match r.map(|r| r.shear) {
@@ -724,7 +1030,7 @@ fn column_demand_tables(solved: Option<&Solved<'_>>) -> Element {
             name.into(),
             set.q.map(|q| as_entered(q.as_kn())).into(),
             sig(r.and_then(|r| r.reduced_shear).map(|q| q.as_kn()), 3),
-            two_places(shear),
+            demand_ratio_cell(shear),
             verdict,
         ];
         (axial_row, shear_row)
@@ -785,4 +1091,95 @@ fn as_entered(value: f64) -> String {
         .split_once('.')
         .map_or(0, |(_, fraction)| fraction.len());
     at_place(magnitude, -i32::try_from(decimals).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{TableState, edit, member_symbol};
+    use super::*;
+    use rustruct_types::report::Row;
+
+    /// 部材 `member` の初期の継手。`forces` なら存在応力を全部入れる
+    fn outcome(member: Member, forces: bool) -> BoltedSpliceOutcome {
+        let mut inputs = SpliceInputs::new();
+        let tables = TableState::default();
+        edit(
+            &mut inputs,
+            SpliceField::Member,
+            member_symbol(member).to_string(),
+            &tables,
+        );
+        if forces {
+            for field in [
+                SpliceField::LongMoment,
+                SpliceField::ShortMoment,
+                SpliceField::LongShear,
+                SpliceField::ShortShear,
+                SpliceField::LongAxial,
+                SpliceField::ShortAxial,
+            ] {
+                edit(&mut inputs, field, "10", &tables);
+            }
+        }
+        BoltedSpliceOutcome::from_inputs(&inputs, &tables)
+    }
+
+    fn solution(outcome: &BoltedSpliceOutcome) -> &SpliceSolution {
+        outcome.solution.as_ref().expect("初期の継手は解ける")
+    }
+
+    /// 解の段の行の記号の字
+    fn step_symbols(solution: &SpliceSolution) -> Vec<String> {
+        let stages = match solution {
+            SpliceSolution::Beam(s) => s.stages(),
+            SpliceSolution::Column(s) => s.stages(),
+        };
+        stages
+            .iter()
+            .flat_map(|stage| &stage.rows)
+            .filter_map(|row| match row {
+                Row::Step(step) => step.symbol().map(|s| s.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 画面の結果の表の量は、部材にあれば計算核の段に同じ記号の行がある（記号が食い違うと、計算書の結果の行が
+    /// 画面の字でなく途中の値の字に戻るので、ここで止める）。どの量もどちらかの部材にある
+    #[test]
+    fn every_readout_names_a_step_of_the_core() {
+        let mut found = Vec::new();
+        for member in [Member::Beam, Member::Column] {
+            let outcome = outcome(member, false);
+            let symbols = step_symbols(solution(&outcome));
+            for (readout, _) in readouts(solution(&outcome)) {
+                assert!(
+                    symbols.iter().any(|s| s == readout.symbol()),
+                    "{member:?} の段に {} の行が無い: {symbols:?}",
+                    readout.symbol()
+                );
+                found.push(readout);
+            }
+        }
+        for readout in Readout::ALL {
+            assert!(found.contains(&readout), "{readout:?} はどの部材にも無い");
+        }
+    }
+
+    /// 存在応力の検定の比の記号は、存在応力を全部入れた梁か柱の段に同じ記号の行がある
+    #[test]
+    fn every_demand_row_names_a_step_of_the_core() {
+        let symbols: Vec<String> = [Member::Beam, Member::Column]
+            .into_iter()
+            .flat_map(|member| step_symbols(solution(&outcome(member, true))))
+            .collect();
+        for row in DEMAND_ROWS {
+            for symbol in row.symbols {
+                assert!(
+                    symbols.iter().any(|s| s == symbol),
+                    "段に {symbol} の行が無い: {symbols:?}"
+                );
+            }
+        }
+    }
 }

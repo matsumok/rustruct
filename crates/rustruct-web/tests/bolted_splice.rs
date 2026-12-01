@@ -488,7 +488,7 @@ fn values_of(group: &str, labels: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// 結果の「継手」の 2 行（継手名称と出どころ）と注記
+/// 結果の「継手」の 2 行（継手名称と出どころ）と注記、ボタン「計算書」
 fn joint_result(change: impl FnOnce(&mut SpliceInputs)) -> String {
     let web = group("ウェブ", change);
     block(&web, "継手").to_string()
@@ -540,18 +540,7 @@ fn the_groups_are_conditions_section_flange_web_and_forces_with_heads_on_the_par
         ],
     );
     let heads: Vec<String> = elements(main, "h2").into_iter().map(text_of).collect();
-    // 左の列の性能の表の後に、右の列の姿図とボルトの表
-    let (left, right) = RESULT_CAPTIONS.split_at(5);
-    assert_eq!(
-        heads,
-        ["フランジ", "ウェブ", "継手"]
-            .iter()
-            .chain(left)
-            .chain(&["継手の姿図（mm）"])
-            .chain(right)
-            .map(|head| head.to_string())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(heads, page_captions(&RESULT_CAPTIONS));
 }
 
 /// 初期値はフランジとウェブの欄を標準の決め方の値で埋め、継手名称と出どころ「標準の決め方」を出す
@@ -710,7 +699,7 @@ fn a_hand_edit_turns_auto_off_and_turning_it_on_again_restores_the_standard() {
     assert_ne!(solution, beam::evaluate(&beam::check(&input).unwrap()));
     assert_eq!(
         text_of(&joint_result(|i| type_in(i, outer, "22"))),
-        "継手H-400×200×8×13　S10T M20入れた継手（検定）リストに足す継手リスト"
+        "継手H-400×200×8×13　S10T M20入れた継手（検定）リストに足す継手リスト計算書"
     );
     // オフの間は断面を変えても埋め直さない
     type_in(&mut inputs, SpliceField::RolledSection, "H-600×200×11×17");
@@ -1438,6 +1427,19 @@ const RESULT_CAPTIONS: [&str; 7] = [
     "ボルト配置の寸法（mm）",
 ];
 
+/// ページの見出しの順: 左の列の「フランジ」「ウェブ」「継手」と性能の表 `tables`（最後の 2 つは右の列のボルトの表）、
+/// 右の列はボルトの表の上に姿図
+fn page_captions(tables: &[&str]) -> Vec<String> {
+    let (left, right) = tables.split_at(tables.len() - 2);
+    ["フランジ", "ウェブ", "継手"]
+        .iter()
+        .chain(left)
+        .chain(&["継手の姿図（mm）"])
+        .chain(right)
+        .map(|s| s.to_string())
+        .collect()
+}
+
 /// 表の列見出しの文字
 fn heads(block: &str) -> Vec<String> {
     elements(element(block, "thead"), "th")
@@ -2100,18 +2102,7 @@ fn the_rank_is_the_column_rank() {
 fn a_column_shows_its_performance_tables() {
     let main = page(to_column);
     let captions: Vec<String> = elements(&main, "h2").into_iter().map(text_of).collect();
-    // 左の列の性能の表の後に、右の列の姿図とボルトの表
-    let (left, right) = COLUMN_CAPTIONS.split_at(6);
-    assert_eq!(
-        captions,
-        ["フランジ", "ウェブ", "継手"]
-            .iter()
-            .chain(left)
-            .chain(&["継手の姿図（mm）"])
-            .chain(right)
-            .map(|head| head.to_string())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(captions, page_captions(&COLUMN_CAPTIONS));
     assert!(!main.contains("梁長さ"), "{main}");
     let s = column_solution(outcome(to_column)).shown;
     let design = block(&main, "設計用断面");
@@ -3229,7 +3220,7 @@ fn an_opened_splice_reads_back_and_rewriting_changes_only_its_row() {
 }
 
 /// 開いた継手の画面は、「リストの N 番を書き換える」（N は今の並び）を「リストに足す」の前に主ボタンで出し、
-/// 「リストに足す」は枠のボタンになる。開いていないか、開いた継手が消されていれば書き換えるボタンは無い
+/// 「リストに足す」は枠のボタンになる（その後は枠のボタン「計算書」）。開いていないか、開いた継手が消されていれば書き換えるボタンは無い
 #[test]
 fn an_opened_splice_offers_rewriting_its_row_first() {
     let list = screen_list();
@@ -3240,6 +3231,7 @@ fn an_opened_splice_offers_rewriting_its_row_first() {
         [
             ("リストの 2 番を書き換える".to_string(), true),
             ("リストに足す".to_string(), false),
+            ("計算書".to_string(), false),
         ]
     );
     assert_eq!(
@@ -3253,9 +3245,21 @@ fn an_opened_splice_offers_rewriting_its_row_first() {
     let mut removed = list.clone();
     removed.change(ListChange::Remove(2));
     let html = render_path_with(SPLICE_PATH, (removed, Opening(second)));
-    assert_eq!(joint_buttons(&html), [("リストに足す".to_string(), true)]);
+    assert_eq!(
+        joint_buttons(&html),
+        [
+            ("リストに足す".to_string(), true),
+            ("計算書".to_string(), false)
+        ]
+    );
     let html = render_path_with(SPLICE_PATH, list);
-    assert_eq!(joint_buttons(&html), [("リストに足す".to_string(), true)]);
+    assert_eq!(
+        joint_buttons(&html),
+        [
+            ("リストに足す".to_string(), true),
+            ("計算書".to_string(), false)
+        ]
+    );
 }
 
 /// 架空の表から埋めて保存した継手を、表なしで開くと、欄・継手名称・出どころは保存した値のままで、今の埋める元
