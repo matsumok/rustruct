@@ -63,7 +63,7 @@ pub(crate) fn SheetHead(
     }
 }
 
-/// 行の増える Sheet の列（ADR site-0025）。見出しと幅
+/// 行の増える Sheet の列（ADR site-0026）。見出しと幅
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RowColumn {
     pub(crate) head: &'static str,
@@ -81,7 +81,7 @@ pub(crate) enum RowWidth {
     Rest,
 }
 
-/// 行の増える Sheet（ADR site-0025）。1 行が 1 つのもの（継手リストの継手、必要スラブ厚さの検討点）で、
+/// 行の増える Sheet（ADR site-0026）。1 行が 1 つのもの（継手リストの継手、必要スラブ厚さの検討点）で、
 /// 上に列見出しの行、下に `children` の行（[`RowSheetRow`]）。列の幅は [`RowWidth`]。
 /// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない
 #[component]

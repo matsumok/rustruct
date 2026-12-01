@@ -4,8 +4,14 @@
 //!
 //! 書き出し・読み込み・表と違う継手の注記（Issue #184）は、ファイルの入出力の手前の、文字 ↔ リストの関数と
 //! リストの操作の関数で見る。
+//!
+//! ブラウザの保存（Issue #183）は、保存先を試験の [`TestStore`] に差し替えて、読み書き・失敗・退避・別のタブを見る。
 
 mod common;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
 use common::markup::{self, elements};
 use common::{assert_in_order, element, text_of};
 use numerus::{fixed, significant};
@@ -25,9 +31,9 @@ use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
-    Differs, ImportStep, ListChange, STANDARD_TABLE_NAME, SpliceListState, TableState,
-    export_file_name, export_json, import, read_list, render_path, render_path_with,
-    replace_question, standard_differs,
+    Differs, ImportStep, LIST_KEY, ListChange, ListStore, STANDARD_TABLE_NAME, SpliceListState,
+    Storage, StoreError, TableState, UNREAD_KEY, Unread, export_file_name, export_json, import,
+    list_json, read_list, render_path, render_path_with, replace_question, standard_differs,
 };
 
 const PATH: &str = "/tools/bolted-splice/list";
@@ -487,10 +493,339 @@ fn the_ssg_html_has_the_heading_and_the_row_actions_only() {
     assert!(text.starts_with("継手リスト"), "{text}");
     assert_in_order(&text, &["上へ", "下へ", "消す"]);
     assert!(!main.contains("<table"), "{main}");
-    for absent in ["まだ無い", "継手の諸元", "継手の性能", "行を選ぶと使える"]
-    {
+    for absent in [
+        "まだ無い",
+        "継手の諸元",
+        "継手の性能",
+        "行を選ぶと使える",
+        "保存できない",
+        "読めなかった",
+    ] {
         assert!(!text.contains(absent), "{absent}: {text}");
     }
+    assert!(text.ends_with(SAVED_NOTE), "{text}");
+}
+
+/// ブラウザに保存するときの、ページの末尾の注記
+const SAVED_NOTE: &str =
+    "継手リストはこのブラウザに保存する。ほかの端末やブラウザへは書き出して読み込む";
+
+/// 保存できないときの警告
+const NOT_SAVED: &str = "! このブラウザには保存できない。閉じる前に書き出す";
+
+/// 試験の保存先。鍵ごとの値を覚える。`refuse_get`・`refuse_set` が立っていれば読み・書きを断る
+#[derive(Default)]
+struct TestStore {
+    values: RefCell<BTreeMap<String, String>>,
+    refuse_get: Cell<bool>,
+    refuse_set: Cell<bool>,
+}
+
+impl TestStore {
+    /// `key` に `value` を入れた保存先
+    fn with(key: &str, value: &str) -> Rc<Self> {
+        let store = Rc::new(Self::default());
+        store
+            .values
+            .borrow_mut()
+            .insert(key.to_owned(), value.to_owned());
+        store
+    }
+
+    fn value(&self, key: &str) -> Option<String> {
+        self.values.borrow().get(key).cloned()
+    }
+}
+
+impl ListStore for TestStore {
+    fn get(&self, key: &str) -> Result<Option<String>, StoreError> {
+        if self.refuse_get.get() {
+            return Err(StoreError);
+        }
+        Ok(self.value(key))
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        if self.refuse_set.get() {
+            return Err(StoreError);
+        }
+        self.values
+            .borrow_mut()
+            .insert(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+}
+
+/// `store` に保存した継手リストを開く
+fn open(store: &Rc<TestStore>) -> SpliceListState {
+    SpliceListState::open(store.clone())
+}
+
+/// 本文の文字
+fn main_text(state: SpliceListState) -> String {
+    text_of(element(&render_path_with(PATH, state), "main"))
+}
+
+/// リストを変える操作のたびに、保存の値がそのときのリストの保存形式の JSON（version 1）になる
+#[test]
+fn every_change_saves_the_list_as_the_file_json() {
+    let store = Rc::new(TestStore::default());
+    let mut list = open(&store);
+    assert_eq!(store.value(LIST_KEY), None, "開いただけでは書かない");
+    let beam = |name: &str| {
+        ListChange::Add(Box::new(splice(
+            Member::Beam,
+            name,
+            true,
+            RULES,
+            Forces::default(),
+        )))
+    };
+    let changes = [
+        beam("H-400×200×8×13"),
+        beam("H-600×200×11×17"),
+        beam("H-300×150×6.5×9"),
+        ListChange::MoveUp(2),
+        ListChange::MoveDown(1),
+        ListChange::Remove(3),
+        ListChange::Undo,
+        ListChange::Remark(2, "2 階 大梁".to_owned()),
+        ListChange::Detailed(1, true),
+        ListChange::Remove(1),
+    ];
+    for change in changes {
+        let name = format!("{change:?}");
+        list.change(change);
+        let saved = store.value(LIST_KEY).expect("変えたら書く");
+        assert_eq!(saved, list_json(list.list()), "{name}");
+        let file: serde_json::Value = serde_json::from_str(&saved).expect("JSON");
+        assert_eq!(file["version"], 1, "{name}");
+        assert_eq!(file["tool"], "bolted-splice", "{name}");
+        let ids: Vec<u64> = file["splices"]
+            .as_array()
+            .expect("継手の並び")
+            .iter()
+            .map(|s| s["id"].as_u64().expect("id"))
+            .collect();
+        assert_eq!(ids, ids_u64(&list), "{name}");
+    }
+    let saved: serde_json::Value =
+        serde_json::from_str(&store.value(LIST_KEY).expect("保存")).expect("JSON");
+    assert_eq!(saved["splices"][0]["remark"], "2 階 大梁");
+    assert_eq!(list.storage(), Storage::Browser);
+}
+
+fn ids_u64(state: &SpliceListState) -> Vec<u64> {
+    ids(state).into_iter().map(u64::from).collect()
+}
+
+/// 保存した値から開き直すと同じリストになり、継手の画面の件数のリンクも合う
+#[test]
+fn reopening_the_saved_value_gives_the_same_list() {
+    let store = Rc::new(TestStore::default());
+    let mut list = open(&store);
+    for splice in three().splices() {
+        list.change(ListChange::Add(Box::new(splice.clone())));
+    }
+    list.change(ListChange::Remark(3, "1 階 柱".to_owned()));
+    list.change(ListChange::MoveUp(3));
+    let reopened = open(&store);
+    assert_eq!(reopened.list(), list.list());
+    assert_eq!(reopened.unread(), None);
+    assert_eq!(reopened.storage(), Storage::Browser);
+    let screen = render_path_with("/tools/bolted-splice", reopened.clone());
+    assert!(screen.contains("継手リスト（3）"), "{screen}");
+    let page = render_path_with(PATH, reopened);
+    let names: Vec<String> = table_rows(&page, "継手の諸元")
+        .into_iter()
+        .map(|row| row[2].clone())
+        .collect();
+    assert_eq!(
+        names,
+        ["H-400×200×8×13", "H-300×300×10×15", "H-600×200×11×17"]
+    );
+    assert!(text_of(element(&page, "main")).ends_with(SAVED_NOTE));
+}
+
+/// 保存を読めないブラウザでも、ページを開いている間は使え、注記の代わりに警告が出る。書きもしない
+#[test]
+fn a_store_that_cannot_be_read_keeps_the_list_on_the_page_and_warns() {
+    let store = TestStore::with(LIST_KEY, &list_json(&three()));
+    store.refuse_get.set(true);
+    let mut list = open(&store);
+    assert_eq!(list.storage(), Storage::PageOnly);
+    assert!(list.is_empty());
+    list.change(ListChange::Add(Box::new(three().splices()[0].clone())));
+    assert_eq!(list.len(), 1);
+    assert_eq!(store.value(LIST_KEY), Some(list_json(&three())), "書かない");
+    let text = main_text(list);
+    assert!(text.ends_with(NOT_SAVED), "{text}");
+    assert!(!text.contains(SAVED_NOTE), "{text}");
+}
+
+/// 書けなくなると、ページを開いている間は覚えて警告を出し、その後は書けるようになっても書かない
+#[test]
+fn a_store_that_cannot_be_written_keeps_the_list_on_the_page_and_warns() {
+    let store = TestStore::with(LIST_KEY, &list_json(&three()));
+    let mut list = open(&store);
+    assert_eq!(list.len(), 3);
+    store.refuse_set.set(true);
+    list.change(ListChange::Remove(1));
+    assert_eq!(ids(&list), [2, 3]);
+    assert_eq!(list.storage(), Storage::PageOnly);
+    store.refuse_set.set(false);
+    list.change(ListChange::Remark(2, "書けない間の備考".to_owned()));
+    assert_eq!(store.value(LIST_KEY), Some(list_json(&three())));
+    let text = main_text(list);
+    assert!(text.ends_with(NOT_SAVED), "{text}");
+    assert!(!text.contains(SAVED_NOTE), "{text}");
+}
+
+/// 読めない値（壊れた JSON、新しい版、継手リストでない）は退避の鍵に移し、空のリストで始めて注記を出す
+#[test]
+fn an_unreadable_value_moves_to_the_unread_key_and_the_list_starts_empty() {
+    for unreadable in [
+        "{\"version\": 1, \"tool\": \"bolted-splice\", \"splices\": [",
+        "{\"version\": 2, \"tool\": \"bolted-splice\", \"splices\": []}",
+        "{\"version\": 1, \"tool\": \"slab-thickness\"}",
+    ] {
+        let store = TestStore::with(LIST_KEY, unreadable);
+        let list = open(&store);
+        assert!(list.is_empty(), "{unreadable}");
+        assert_eq!(list.unread(), Some(Unread::List), "{unreadable}");
+        assert_eq!(list.storage(), Storage::Browser, "{unreadable}");
+        assert_eq!(store.value(UNREAD_KEY).as_deref(), Some(unreadable));
+        assert_eq!(
+            store.value(LIST_KEY),
+            Some(list_json(&SpliceList::default())),
+            "{unreadable}"
+        );
+        let text = main_text(list);
+        assert!(
+            text.contains("保存していた継手リストを読めなかった"),
+            "{text}"
+        );
+        assert!(text.contains("継手はまだ無い"), "{text}");
+        assert!(text.ends_with(SAVED_NOTE), "{text}");
+    }
+}
+
+/// 退避の鍵が別の値で埋まっていれば、番号を足した鍵に移し、前に退避した値は消さない。同じ値は重ねない
+#[test]
+fn an_earlier_unread_value_is_kept() {
+    let store = TestStore::with(UNREAD_KEY, "前に退避した値");
+    store
+        .values
+        .borrow_mut()
+        .insert(LIST_KEY.to_owned(), "{".to_owned());
+    open(&store);
+    assert_eq!(store.value(UNREAD_KEY).as_deref(), Some("前に退避した値"));
+    assert_eq!(
+        store.value(&format!("{UNREAD_KEY}.2")).as_deref(),
+        Some("{")
+    );
+    store
+        .values
+        .borrow_mut()
+        .insert(LIST_KEY.to_owned(), "{".to_owned());
+    open(&store);
+    assert_eq!(store.value(&format!("{UNREAD_KEY}.3")), None);
+}
+
+/// 一部の継手だけ読めない値は、退避の鍵に移して読めた継手で始め、読めなかった数を注記に出す
+#[test]
+fn a_value_with_unreadable_splices_keeps_the_readable_ones() {
+    let saved = list_json(&three()).replacen("H-600×200×11×17", "H-1×1×1×1", 1);
+    let store = TestStore::with(LIST_KEY, &saved);
+    let list = open(&store);
+    assert_eq!(ids(&list), [1, 3]);
+    assert_eq!(list.unread(), Some(Unread::Splices(1)));
+    assert_eq!(store.value(UNREAD_KEY), Some(saved));
+    assert_eq!(store.value(LIST_KEY), Some(list_json(list.list())));
+    let text = main_text(list);
+    assert!(
+        text.contains("保存していた継手リストの 1 件の継手を読めなかった"),
+        "{text}"
+    );
+}
+
+/// 読めない値を退避の鍵に移せなければ、元の値を残して書かず、警告を出す
+#[test]
+fn an_unreadable_value_that_cannot_be_moved_stays() {
+    let store = TestStore::with(LIST_KEY, "{");
+    store.refuse_set.set(true);
+    let mut list = open(&store);
+    assert_eq!(list.storage(), Storage::PageOnly);
+    store.refuse_set.set(false);
+    list.change(ListChange::Add(Box::new(three().splices()[0].clone())));
+    assert_eq!(store.value(LIST_KEY).as_deref(), Some("{"));
+    assert_eq!(store.value(UNREAD_KEY), None);
+    let text = main_text(list);
+    assert!(
+        text.contains("保存していた継手リストを読めなかった"),
+        "{text}"
+    );
+    assert!(text.ends_with(NOT_SAVED), "{text}");
+}
+
+/// 別のタブの変更（`storage` の事件）で読み直す。ほかの鍵は見ず、全消しと鍵の削除は空のリストにする
+#[test]
+fn a_change_in_another_tab_is_read_again() {
+    let store = TestStore::with(LIST_KEY, &list_json(&three()));
+    let mut list = open(&store);
+    list.change(ListChange::Remove(2));
+    assert!(list.can_undo());
+    let other = SpliceList::from_splices(three().splices()[..1].to_vec());
+    let other_json = list_json(&other);
+    list.changed_elsewhere(Some("theme"), Some(&other_json));
+    assert_eq!(ids(&list), [1, 3]);
+    list.changed_elsewhere(Some(LIST_KEY), Some(&other_json));
+    assert_eq!(list.list(), &other);
+    assert!(!list.can_undo(), "読み直すと消した継手を忘れる");
+    assert_eq!(list.storage(), Storage::Browser);
+    list.changed_elsewhere(Some(LIST_KEY), None);
+    assert!(list.is_empty());
+    list.changed_elsewhere(Some(LIST_KEY), Some(&other_json));
+    list.changed_elsewhere(None, None);
+    assert!(list.is_empty());
+}
+
+/// 別のタブが読めない値（新しい版など）を書いたら、覚えているリストのまま、保存をやめて警告を出す
+#[test]
+fn an_unreadable_change_in_another_tab_stops_saving() {
+    let store = TestStore::with(LIST_KEY, &list_json(&three()));
+    let mut list = open(&store);
+    let newer = "{\"version\": 2, \"tool\": \"bolted-splice\", \"splices\": []}";
+    store
+        .values
+        .borrow_mut()
+        .insert(LIST_KEY.to_owned(), newer.to_owned());
+    list.changed_elsewhere(Some(LIST_KEY), Some(newer));
+    assert_eq!(list.list(), &three());
+    assert_eq!(list.storage(), Storage::PageOnly);
+    list.change(ListChange::Remove(1));
+    assert_eq!(store.value(LIST_KEY).as_deref(), Some(newer));
+    list.changed_elsewhere(Some(LIST_KEY), Some(&list_json(&three())));
+    assert_eq!(ids(&list), [2, 3], "保存をやめた後は読み直さない");
+    assert!(main_text(list).ends_with(NOT_SAVED));
+}
+
+/// 別のタブが一部の継手を読めない値を書いても、覚えているリストのまま保存をやめる（読めない継手を落とさない）
+#[test]
+fn a_change_in_another_tab_with_unreadable_splices_stops_saving() {
+    let store = TestStore::with(LIST_KEY, &list_json(&three()));
+    let mut list = open(&store);
+    let partly = list_json(&three()).replacen("H-600×200×11×17", "H-1×1×1×1", 1);
+    list.changed_elsewhere(Some(LIST_KEY), Some(&partly));
+    assert_eq!(list.list(), &three());
+    assert_eq!(list.storage(), Storage::PageOnly);
+}
+
+/// 保存先の無い状態（SSG とテストの描画）は書かず、末尾は保存の注記
+#[test]
+fn a_list_given_to_the_page_ends_with_the_saved_note() {
+    let text = main_text(state());
+    assert!(text.ends_with(SAVED_NOTE), "{text}");
 }
 
 // ---- 書き出し・読み込み（Issue #184）

@@ -72,14 +72,15 @@ mod shell;
 /// ページの中身: トップ、ページの一覧、下層ページの枠、まだ中身の無いページ。
 mod page;
 
-pub use bolted_splice::table_state::{
+pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };
 pub use bolted_splice::{
-    BoltedSpliceOutcome, Differs, Dimension, FlangeField, ImportStep, ListChange, Opened, Opening,
-    STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceInputs, SpliceListState, SpliceSolution,
-    TableState, WebField, add_to_list, edit, export_file_name, export_json, grade_symbol, import,
-    kind_symbol, member, member_symbol, open, origin_label, read_list, replace_question,
+    BoltedSpliceOutcome, Differs, Dimension, FlangeField, ImportStep, LIST_KEY, ListChange,
+    ListStore, Opened, Opening, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure,
+    SpliceInputs, SpliceListState, SpliceSolution, Storage, StoreError, TableState, UNREAD_KEY,
+    Unread, WebField, add_to_list, edit, export_file_name, export_json, grade_symbol, import,
+    kind_symbol, list_json, member, member_symbol, open, origin_label, read_list, replace_question,
     rewrite_in_list, section_kind, size_symbol, standard_differs, tables_read,
 };
 pub use chart::{PointTerm, Pointed, Pointer};

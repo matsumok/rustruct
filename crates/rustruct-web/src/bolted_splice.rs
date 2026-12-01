@@ -1,24 +1,29 @@
 //! Tool「高力ボルト継手」（`/tools/bolted-splice`）。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、
 //! Model は ADR bolted-splice-0001、自動入力は ADR bolted-splice-0003。入力の組（条件・断面・フランジ・ウェブ・
 //! 存在応力）と、結果の「継手」（継手名称と出どころ）、継手の性能の表、右の列のボルトの表、存在応力の検定
-//! （[`tables`]）。姿図は後の Issue で足す。
+//! （[`tables`]）、右の列の頭の継手の姿図（[`figure`]）。
 //!
 //! 部材（梁・柱）は条件の組のいちばん上の切り替えで選ぶ。柱は存在応力の組に N の行を足し、自動入力・幅厚比種別・
-//! 計算核・結果の表を柱のものにする。梁に戻すと N の欄は消えるが、入れた文字は残る。
+//! 計算核・結果の表・姿図を柱のものにする。梁に戻すと N の欄は消えるが、入れた文字は残る。
 //!
 //! 断面は入力の組のいちばん上の切り替えで種類（JIS・SH・BH）を選ぶ。JIS（圧延 H 形鋼）と SH（外法一定 H 形鋼）は
 //! 一覧から選ぶ欄で、寸法・系列・印は選んだ断面から読むだけの欄に出す。BH（溶接組立 H 形鋼）は寸法を入れる。
 //!
 //! 欄を変えるのはページの関数 [`edit`]。自動入力がオンの間は、条件と断面の欄が変わるたびにフランジとウェブの
 //! 欄を標準の継手の表か標準の決め方で埋め直し、フランジかウェブの欄を変えると自動入力をオフにする。
+//! 標準の継手の表は、自動入力がオンのとき部材の表だけをブラウザが読み（[`standard_tables`]、Issue #181）、
+//! 読み終えたらページの関数 [`tables_read`] が埋め直す。
 //!
 //! 結果の「継手」の「リストに足す」は、その時の継手を継手リスト（[`list`]、`/tools/bolted-splice/list`）の末尾に
 //! 足す（ページの関数 [`add_to_list`]）。リストの「開く」で開いた継手は、ページの関数 [`open`] で欄に入れ、
 //! 「リストの N 番を書き換える」（[`rewrite_in_list`]）でリストに戻す（Issue #184）。
-//! 標準の継手の表は、自動入力がオンのとき部材の表だけをブラウザが読み（[`table_state`]、Issue #181）、読み終えたら
-//! ページの関数 [`tables_read`] が埋め直す。
 
 use std::sync::LazyLock;
+
+mod figure;
+mod tables;
+
+pub use figure::SpliceFigure;
 
 use dioxus::prelude::*;
 use numerus::at_place;
@@ -44,10 +49,9 @@ use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::rounding::{CLEAN_FIGURES, Mode, Rounding};
 use rustruct_types::steel::SteelClass;
 
-mod tables;
-
 use self::list::{OpenSlot, use_splice_list};
 use crate::Route;
+use crate::chart;
 use crate::inputs::{
     Candidate, CandidateList, Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout,
     Reading, Row,
@@ -56,19 +60,23 @@ use crate::page::Page;
 use crate::sheet::Switch;
 use crate::table::{Block, Caption, Column, Columns, NO_VALUE, Notes};
 
-mod list;
-pub mod table_state;
+pub mod standard_tables;
 
 #[cfg(target_arch = "wasm32")]
 mod private;
+
+pub use standard_tables::TableState;
+use standard_tables::{PRIVATE_TABLES_PATH, TableStatus};
+
+mod list;
+mod storage;
 
 pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
 pub use list::{
     ImportStep, ListChange, Opening, SpliceListState, export_file_name, export_json, import,
     read_list, replace_question,
 };
-pub use table_state::TableState;
-use table_state::{PRIVATE_TABLES_PATH, TableStatus};
+pub use storage::{LIST_KEY, ListStore, Storage, StoreError, UNREAD_KEY, Unread, list_json};
 
 /// 断面の寸法の名。欄の名前の記号と単位
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1603,6 +1611,13 @@ impl BoltedSpliceOutcome {
             .as_ref()
             .map(|splice| origin_label(&splice.origin))
     }
+
+    /// 継手の姿図。部材は継手の部材で、ボルト配置は計算核の解から取る。理由があれば無い
+    pub fn figure(&self) -> Option<SpliceFigure> {
+        let splice = self.splice.as_ref()?;
+        let solution = self.solution.as_ref()?;
+        Some(SpliceFigure::new(splice, solution.layout()))
+    }
 }
 
 /// 部材の計算核で、検査を通れば解、通らなければ不正な欄
@@ -1808,6 +1823,33 @@ fn AddToList(
     }
 }
 
+/// 右の列の「継手の姿図（mm）」。図と注記、理由があれば図の代わりに「—」
+#[component]
+fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
+    rsx! {
+        Block {
+            Caption { "継手の姿図（mm）" }
+            match figure {
+                Some(figure) => rsx! {
+                    figure {
+                        class: "w-fit",
+                        role: "img",
+                        "aria-label": figure.label,
+                        dangerous_inner_html: chart::svg(&figure.scene),
+                    }
+                    Notes {
+                        li { "破線は見えない線" }
+                        li { "ピッチ・ゲージは表「ボルト配置の寸法」" }
+                    }
+                },
+                None => rsx! {
+                    p { class: "font-mono text-num", {NO_VALUE} }
+                },
+            }
+        }
+    }
+}
+
 /// 自動入力の欄の下の注記に置く、標準の継手の表の状態（Issue #181）。自動入力がオフなら表を使わないので出さない。
 /// 読めたときも出さない。「ログイン」は `/private/bolted-splice/` へのリンク（Access がログインの画面へ送る）
 fn table_note(status: TableStatus, auto: bool) -> Option<Element> {
@@ -1856,9 +1898,9 @@ fn use_table_requests(outcome: Memo<BoltedSpliceOutcome>, inputs: Signal<SpliceI
 
 /// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（部材の切り替えと条件、
 /// 断面、見出し「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の
-/// 検定比、検定の表。右の列に表「ボルト」「ボルト配置の寸法（mm）」（姿図は後の Issue がこの上に置く）。スマホでは
-/// 右の列が検定の後に来る。欄を変えるのはどれもページの関数 [`edit`]。標準の継手の表を読み終えたら（読んでいる
-/// 状態を抜けたら）[`tables_read`] で埋め直す。
+/// 検定比、検定の表。右の列に継手の姿図と、表「ボルト」「ボルト配置の寸法（mm）」。スマホでは右の列が検定の後に
+/// 来る。欄を変えるのはどれもページの関数 [`edit`]。標準の継手の表を読み終えたら（読んでいる状態を抜けたら）
+/// [`tables_read`] で埋め直す。
 ///
 /// リストの「開く」で来たときは（アプリの context の [`OpenSlot`] に継手がある）、その継手を [`open`] で欄に入れて
 /// 始め、開いた継手を覚えて「リストの N 番を書き換える」を出す。開いた継手の諸元は、条件・断面・自動入力・
@@ -1942,6 +1984,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
     }
     let notes = outcome.read().joint_notes();
     let note = table_note(status(), inputs.read().checked(SpliceField::Auto));
+    let figure = use_memo(move || outcome.read().figure());
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
@@ -2023,6 +2066,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                     tables::DemandTables { outcome: result.clone(), entered }
                 }
                 Column {
+                    FigureBlock { figure: figure() }
                     tables::BoltTables { outcome: result }
                 }
             }

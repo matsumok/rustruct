@@ -9,7 +9,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestInit, RequestRedirect, Response, ResponseType};
 
-use super::table_state::{Fetched, TableState, member_tables, read_response, table_path};
+use super::standard_tables::{Fetched, TableState, member_tables, read_response, table_path};
 
 /// 読んだ表の置き場。アプリが閉じるまで持つ
 pub(super) static TABLES: GlobalSignal<TableState> = Signal::global(TableState::default);
