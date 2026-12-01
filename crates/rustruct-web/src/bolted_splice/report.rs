@@ -14,12 +14,12 @@ use dioxus::prelude::*;
 use numerus::{FIGURE_SPACE, fixed, point_pads, significant};
 use rustruct_calc::bolted_splice::beam::FlangePattern;
 use rustruct_calc::bolted_splice::{SectionInput, display, required_alpha};
-use rustruct_types::bolted_splice::{Origin, Splice};
+use rustruct_types::bolted_splice::{Forces, Origin, Splice};
 use rustruct_types::h_section::Member;
 use rustruct_types::quantity::Length;
-use rustruct_types::report::{Check, Row, Stage, Step};
+use rustruct_types::report::{Check, Expr, Row, Stage, Step};
 
-use super::tables::{self, BoltTables, DemandTables};
+use super::tables::{self, BoltTables, DemandShown, DemandTables, Readout};
 use super::{
     BoltedSpliceOutcome, Dimension, FigureBlock, MEMBERS, SpliceField, SpliceSolution, designation,
     millimetres,
@@ -200,8 +200,9 @@ fn ReportBody(outcome: BoltedSpliceOutcome, printed: String) -> Element {
         SpliceSolution::Beam(s) => s.stages(),
         SpliceSolution::Column(s) => s.stages(),
     };
-    let results = results(solution);
+    let results = tables::readouts(solution);
     let entered = forces_entered(splice);
+    let forces = splice.forces;
     rsx! {
         {head}
         Block {
@@ -230,7 +231,7 @@ fn ReportBody(outcome: BoltedSpliceOutcome, printed: String) -> Element {
             }
         }
         for stage in stages {
-            CalcStage { stage, results: results.clone() }
+            CalcStage { stage, results: results.clone(), forces }
         }
         Block {
             Caption { "検定" }
@@ -449,78 +450,6 @@ fn JointSpecs(splice: Splice) -> Element {
     }
 }
 
-/// 結果の行: 記号の字、画面の表と同じ単位（無ければ無し）、画面の表と同じ値の字
-#[derive(Debug, Clone, PartialEq)]
-struct Shown {
-    symbol: &'static str,
-    unit: Option<&'static str>,
-    text: String,
-}
-
-/// 結果の行の並び。値は画面の表と同じく解の表示値（`Shown`・`ColumnShown`）を同じ桁で書く。存在応力の検定比は
-/// 計算核の検定比の丸め（小数 2 桁に切り上げ）で書く
-fn results(solution: &SpliceSolution) -> Vec<Shown> {
-    let shown = |symbol, unit, text| Shown { symbol, unit, text };
-    let three = |v: f64| significant(v, 3);
-    macro_rules! common {
-        ($s:expr) => {{
-            let s = $s;
-            vec![
-                shown("Ze", Some("cm³"), three(s.dz.as_cm3())),
-                shown("AeW", Some("cm²"), significant(s.daw.as_cm2(), 4)),
-                shown("Rs,F", Some("kN"), three(s.rs.flange.as_kn())),
-                shown("Rs,W", Some("kN"), three(s.rs.web.as_kn())),
-                shown("My", Some("kN·m"), three(s.joint.my.short_term.as_knm())),
-                shown("My,L", Some("kN·m"), three(s.joint.my.long_term.as_knm())),
-                shown("Qy", Some("kN"), three(s.joint.qy.short_term.as_kn())),
-                shown("Qy,L", Some("kN"), three(s.joint.qy.long_term.as_kn())),
-                shown("ρM", None, three(s.ratios.moment)),
-                shown("ρQb", None, three(s.ratios.web_bolt_shear)),
-                shown("ρQp", None, three(s.ratios.web_plate_shear)),
-                shown("ρI", None, three(s.ratios.second_moment)),
-                shown("ρA", None, three(s.ratios.area)),
-                shown("ρF", None, three(s.ratios.flange_share)),
-                shown("ρW", None, three(s.ratios.web_share)),
-                shown("Mu", Some("kN·m"), three(s.mu.as_knm())),
-                shown("Mp", Some("kN·m"), three(s.mp.as_knm())),
-                shown("αJ", None, tables::alpha_j_text(s.alpha_j, s.alpha_j_holds)),
-                shown("Lq", Some("m"), fixed(s.lq.as_m(), 2)),
-            ]
-        }};
-    }
-    match solution {
-        SpliceSolution::Beam(solution) => {
-            let s = &solution.shown;
-            let mut results = common!(s);
-            results.extend([
-                shown("L1", Some("m"), fixed(s.l1.as_m(), 2)),
-                shown("L2", Some("m"), fixed(s.l2.as_m(), 2)),
-            ]);
-            results
-        }
-        SpliceSolution::Column(solution) => {
-            let s = &solution.shown;
-            let mut results = common!(s);
-            results.extend([
-                shown("Ae", Some("cm²"), significant(s.da.as_cm2(), 4)),
-                shown("Ny", Some("kN"), three(s.joint.ny.short_term.as_kn())),
-                shown("Ny,L", Some("kN"), three(s.joint.ny.long_term.as_kn())),
-                shown("ρNf", None, three(s.axial_ratios.flange)),
-                shown("ρNw", None, three(s.axial_ratios.web)),
-                shown("Myy", Some("kN·m"), three(s.myy.short_term.as_knm())),
-                shown("Myy,L", Some("kN·m"), three(s.myy.long_term.as_knm())),
-                shown("dZy", Some("cm³"), three(s.dzy.as_cm3())),
-            ]);
-            results
-        }
-    }
-}
-
-/// 存在応力の検定比の記号（梁の rM・rQ、柱の n・m・rNM・rQ の長期と短期）
-const DEMAND_SYMBOLS: [&str; 10] = [
-    "rM,L", "rM,S", "rQ,L", "rQ,S", "nL", "nS", "mL", "mS", "rNM,L", "rNM,S",
-];
-
 /// 計算の行の値の書き方: 有効 4 桁（規則 A）に丸め、小数の末尾の 0 と小数点を落とす。入れた値（400、13）は
 /// 入れたとおりに出る。E の数は仮数の末尾の 0 を落とす
 pub(super) fn report_number(value: f64) -> String {
@@ -559,27 +488,29 @@ enum Value {
 }
 
 impl CalcLine {
-    fn step(step: &Step, results: &[Shown]) -> Self {
+    /// 計算の行。画面の結果の表に出る量は画面の字（`results`）、存在応力の検定の比は画面の検定の表と同じ字で、
+    /// 入れていない量（`forces` の空欄）の比は「—」
+    fn step(step: &Step, results: &[(Readout, String)], forces: &Forces) -> Self {
         let symbol_text = step.symbol().map(|s| s.to_string());
         let result = symbol_text
             .as_deref()
-            .and_then(|symbol| results.iter().find(|r| r.symbol == symbol));
+            .and_then(|symbol| results.iter().find(|(r, _)| r.symbol() == symbol));
         let demand = symbol_text
             .as_deref()
-            .is_some_and(|symbol| DEMAND_SYMBOLS.contains(&symbol));
-        let constant = matches!(step.expr(), rustruct_types::report::Expr::Num(_));
-        let (unit, formula, value) = match result {
-            Some(shown) => (
-                shown.unit,
+            .and_then(|symbol| tables::demand_shown(symbol, forces));
+        let constant = matches!(step.expr(), Expr::Num(_));
+        let expression = || Some(mathml::expression(step, &report_number));
+        let (unit, formula, value) = match (result, demand) {
+            (Some((readout, text)), _) => (
+                readout.unit(),
                 Some(mathml::step(step, &report_number)),
-                shown.text.clone(),
+                text.clone(),
             ),
-            None if demand => (
-                step.unit(),
-                Some(mathml::expression(step, &report_number)),
-                demand_text(step.value()),
-            ),
-            None => (
+            (None, Some(DemandShown::Blank)) => (step.unit(), expression(), NO_VALUE.to_string()),
+            (None, Some(DemandShown::Ratio)) => {
+                (step.unit(), expression(), demand_text(step.value()))
+            }
+            (None, Some(DemandShown::Intermediate) | None) => (
                 step.unit(),
                 (!constant).then(|| mathml::expression(step, &report_number)),
                 report_number(step.value()),
@@ -605,12 +536,22 @@ impl CalcLine {
     }
 }
 
-/// 存在応力の検定比の字（小数 2 桁に切り上げ）。求まらない（軸力で超過）ときは「—」
+/// 存在応力の検定比の字（小数 2 桁に切り上げ、画面の検定の表と同じ字）。求まらない（軸力で超過）ときは「—」
 fn demand_text(ratio: f64) -> String {
     if ratio.is_finite() {
-        fixed(display::DEMAND_RATIO.apply(ratio), 2)
+        tables::demand_ratio_text(display::DEMAND_RATIO.apply(ratio))
     } else {
         NO_VALUE.to_string()
+    }
+}
+
+/// 入れていない量の比の判定か（左辺が存在応力の検定の比で、画面がその比を「—」にする）。その判定の行は出さない
+fn blank_check(check: &Check, forces: &Forces) -> bool {
+    match check.lhs() {
+        Expr::Sym { symbol, .. } => {
+            tables::demand_shown(&symbol.to_string(), forces) == Some(DemandShown::Blank)
+        }
+        _ => false,
     }
 }
 
@@ -620,12 +561,13 @@ fn demand_text(ratio: f64) -> String {
 /// 紙より狭い画面（スマホ）では表だけ横に動く。見出しは次の行と同じ頁に、行は頁をまたがせない。表の見出しの行は
 /// 頁ごとに繰り返す
 #[component]
-fn CalcStage(stage: Stage, results: Vec<Shown>) -> Element {
+fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> Element {
     let lines: Vec<CalcLine> = stage
         .rows
         .iter()
         .filter_map(|row| match row {
-            Row::Step(step) => Some(CalcLine::step(step, &results)),
+            Row::Step(step) => Some(CalcLine::step(step, &results, &forces)),
+            Row::Check(check) if blank_check(check, &forces) => None,
             Row::Check(check) => Some(CalcLine::check(check)),
             Row::Note(_) => None,
         })
@@ -746,7 +688,12 @@ fn Summary(outcome: BoltedSpliceOutcome, entered: bool) -> Element {
         (true, Some((largest, ok))) => vec![
             "検定".into(),
             match largest {
-                Some((name, ratio)) => format!("最大の検定比 {}（{name}）", fixed(ratio, 2)),
+                Some((name, ratio)) => {
+                    format!(
+                        "最大の検定比 {}（{name}）",
+                        tables::demand_ratio_text(ratio)
+                    )
+                }
                 None => NO_VALUE.to_string(),
             }
             .into(),
@@ -756,7 +703,7 @@ fn Summary(outcome: BoltedSpliceOutcome, entered: bool) -> Element {
     let rows = vec![
         vec![
             "伝達の比".into(),
-            format!("最小 {lowest_name} {}", significant(lowest, 3)).into(),
+            format!("最小 {lowest_name} {lowest}").into(),
             Cell::Verdict(Some(summary.transfers)),
         ],
         vec![

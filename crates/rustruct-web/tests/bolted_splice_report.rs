@@ -141,6 +141,29 @@ fn calc_row<'a>(html: &'a str, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("計算の行「{name}」が無い"))
 }
 
+/// 計算書の中で、名前が `name` で始まる計算の行の値の欄の字。小数点を揃える数字幅の空白は除く
+fn value_of(html: &str, name: &str) -> String {
+    text_of(cells(calc_row(html, name))[2]).replace('\u{2007}', "")
+}
+
+/// 計算書の中で、名前の欄がちょうど `name` の行（判定の行）があるか
+fn has_row_named(html: &str, name: &str) -> bool {
+    elements(html, "tr").into_iter().any(|row| {
+        elements(row, "td")
+            .first()
+            .is_some_and(|cell| text_of(cell) == name)
+    })
+}
+
+/// 画面の本文（`main`）
+fn screen(change: impl FnOnce(&mut SpliceInputs)) -> String {
+    element(
+        &render_path_with("/tools/bolted-splice", inputs(change)),
+        "main",
+    )
+    .to_string()
+}
+
 /// 計算の行の 3 つの欄（名前・式・値）の中身
 fn cells(row: &str) -> Vec<&str> {
     elements(row, "td")
@@ -244,6 +267,108 @@ fn a_column_report_with_forces_checks_the_entered_joint() {
     assert!(notes.contains("Mu は軸力 0 の値"), "{notes}");
 }
 
+/// 柱・自動入力・存在応力なし: 梁と同じ並びに柱の段が入り、存在応力の検定の段と検定の表は無い
+#[test]
+fn a_column_report_without_forces_lists_its_parts_and_stages_in_order() {
+    let html = report(to_column);
+    let o = outcome(to_column);
+    let mut expected: Vec<String> = [
+        "条件",
+        "断面",
+        "断面性能",
+        "フランジの諸元",
+        "ウェブの諸元",
+        "ボルト",
+        "ボルト配置の寸法（mm）",
+        "継手の姿図（mm）",
+        "計算",
+    ]
+    .map(String::from)
+    .to_vec();
+    let names: Vec<String> = stages(&o).into_iter().map(|s| s.name).collect();
+    assert!(names.contains(&"弱軸".to_string()), "{names:?}");
+    expected.extend(names);
+    expected.extend(["検定", "判定のまとめ", "注記"].map(String::from));
+    assert_eq!(captions(&html), expected);
+    assert!(!html.contains("存在応力の検定"), "{html}");
+    assert!(
+        text_of(block(&html, "検定")).contains("存在応力は入れていない"),
+        "{html}"
+    );
+    assert_eq!(rows(block(&html, "条件"))[0], ["部材", "柱"]);
+}
+
+/// 柱で入れていない量（長期の N と Q、短期の M）の比は、画面の検定の表と同じ「—」で、その判定の行は無い。
+/// 入れた量の比は画面の表と同じ字
+#[test]
+fn a_column_report_leaves_the_ratios_of_blank_forces_as_on_the_screen() {
+    let change = |i: &mut SpliceInputs| {
+        to_column(i);
+        with_forces(i);
+    };
+    let html = report(change);
+    let screen = screen(change);
+    let axial = rows(block(&screen, "軸力と曲げの検定"));
+    let shear = rows(block(&screen, "せん断の検定"));
+    let stage = block(&html, "存在応力の検定");
+    let value = |name: &str| value_of(stage, name);
+    assert_eq!(value("長期の軸力の比"), "—");
+    assert_eq!(value("長期の軸力の比"), axial[0][1]);
+    assert_eq!(value("長期の曲げの比"), axial[0][2]);
+    assert_eq!(value("長期の軸力と曲げの検定比"), axial[0][3]);
+    assert_eq!(value("長期のせん断の比"), "—");
+    assert_eq!(value("長期のせん断の検定比"), "—");
+    assert_eq!(value("長期のせん断の検定比"), shear[0][3]);
+    assert_eq!(value("短期の軸力の比"), axial[1][1]);
+    assert_eq!(value("短期の曲げの比"), "—");
+    assert_eq!(value("短期の曲げの比"), axial[1][2]);
+    assert_eq!(value("短期の軸力と曲げの検定比"), axial[1][3]);
+    assert_eq!(value("短期のせん断の検定比"), shear[1][3]);
+    assert_ne!(shear[1][3], "—");
+    assert!(!has_row_named(stage, "長期のせん断"), "{stage}");
+    assert!(has_row_named(stage, "長期の軸力と曲げ"), "{stage}");
+    assert!(has_row_named(stage, "短期の軸力と曲げ"), "{stage}");
+    assert!(has_row_named(stage, "短期のせん断"), "{stage}");
+}
+
+/// 梁・存在応力あり: 存在応力の検定の段と梁の検定の表が入り、検定比の行は画面の検定の表と同じ字
+#[test]
+fn a_beam_report_with_forces_checks_the_ratios_as_on_the_screen() {
+    let html = report(with_forces);
+    let screen = screen(with_forces);
+    let heads = captions(&html);
+    assert_in_order(
+        &heads.join("|"),
+        &[
+            "継手の姿図（mm）",
+            "計算",
+            "存在応力の検定",
+            "検定",
+            "曲げの検定",
+            "せん断の検定",
+            "判定のまとめ",
+            "注記",
+        ],
+    );
+    assert!(
+        !heads.contains(&"軸力と曲げの検定".to_string()),
+        "{heads:?}"
+    );
+    let moment = rows(block(&screen, "曲げの検定"));
+    let shear = rows(block(&screen, "せん断の検定"));
+    let stage = block(&html, "存在応力の検定");
+    assert_eq!(value_of(stage, "長期の曲げの検定比"), moment[0][3]);
+    assert_eq!(value_of(stage, "短期のせん断の検定比"), shear[1][3]);
+    assert_ne!(moment[0][3], "—");
+    assert_ne!(shear[1][3], "—");
+    assert!(has_row_named(stage, "長期の曲げ"), "{stage}");
+    assert!(has_row_named(stage, "短期のせん断"), "{stage}");
+    assert_eq!(rows(block(&html, "曲げの検定")), moment);
+    assert_eq!(rows(block(&html, "せん断の検定")), shear);
+    let summary = rows(block(&html, "判定のまとめ"));
+    assert!(summary[2][1].starts_with("最大の検定比 "), "{summary:?}");
+}
+
 /// 計算の行の式は、計算核の段の 1 つの木から書いた記号の式と数値の式（途中の行は値の行なし、結果の行は計算核の
 /// 単位の値の行まで）。値は途中の行が有効 4 桁、結果の行は画面の表の値
 #[test]
@@ -290,13 +415,11 @@ fn result_rows_show_the_screen_values() {
             }
         };
         let html = report(change);
-        let screen = element(
-            &render_path_with("/tools/bolted-splice", inputs(change)),
-            "main",
-        )
-        .to_string();
+        let screen = screen(change);
+        let stages = stages(&outcome(change));
         let screen_rows = |caption: &str| rows(block(&screen, caption));
-        let value = |name: &str| text_of(cells(calc_row(&html, name))[2]).replace('\u{2007}', "");
+        let value = |name: &str| value_of(&html, name);
+        let by_symbol = |symbol: &str| value_of(&html, step(&stages, symbol).name());
         let allowable = screen_rows("許容耐力");
         assert_eq!(value("継手の短期許容曲げモーメント"), allowable[1][1]);
         assert_eq!(value("継手の短期許容せん断力"), allowable[1][2]);
@@ -311,8 +434,10 @@ fn result_rows_show_the_screen_values() {
         assert_eq!(value("ウェブの有効せん断断面積"), design[0][1]);
         let bolts = screen_rows("ボルト");
         assert_eq!(value("フランジのボルト 1 本"), bolts[0][3]);
+        assert_eq!(by_symbol("Rs,W"), bolts[1][3]);
         if column {
             assert_eq!(value("継手の短期許容軸力"), allowable[1][3]);
+            assert_eq!(by_symbol("Ny,L"), allowable[0][3]);
             assert_eq!(value("軸力の有効断面積"), design[0][2]);
             assert_eq!(
                 value("最小せん断スパン長"),
