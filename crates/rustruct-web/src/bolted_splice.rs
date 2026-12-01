@@ -1,6 +1,7 @@
 //! Tool「高力ボルト継手」（`/tools/bolted-splice`）。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、
 //! Model は ADR bolted-splice-0001、自動入力は ADR bolted-splice-0003。今は梁継手の入力の組（条件・断面・
-//! フランジ・ウェブ・存在応力）と結果の「継手」（継手名称と出どころ）だけで、性能の表・姿図・柱は後の Issue で足す。
+//! フランジ・ウェブ・存在応力）と、結果の「継手」（継手名称と出どころ）、継手の性能の表、右の列のボルトの表、
+//! 存在応力の検定（[`tables`]）。姿図・柱は後の Issue で足す。
 //!
 //! 断面は入力の組のいちばん上の切り替えで種類（JIS・SH・BH）を選ぶ。JIS（圧延 H 形鋼）と SH（外法一定 H 形鋼）は
 //! 一覧から選ぶ欄で、寸法・系列・印は選んだ断面から読むだけの欄に出す。BH（溶接組立 H 形鋼）は寸法を入れる。
@@ -30,6 +31,8 @@ use rustruct_types::h_section::{
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
+
+mod tables;
 
 use crate::Route;
 use crate::chart;
@@ -567,6 +570,15 @@ impl SectionKind {
 /// 入力の Sheet の中身
 pub type SpliceInputs = Inputs<SpliceField>;
 
+/// 選んでいる母材の級
+fn grade(inputs: &SpliceInputs) -> SteelClass {
+    from_symbol(
+        &GRADES.map(|(grade, _)| grade),
+        grade_symbol,
+        inputs.choice(SpliceField::Grade),
+    )
+}
+
 /// 選んでいる断面の種類
 pub fn section_kind(inputs: &SpliceInputs) -> SectionKind {
     SectionKind::from_symbol(inputs.choice(SpliceField::SectionKind))
@@ -699,10 +711,14 @@ fn marks(section: ListedHSection) -> Option<String> {
     (!marks.is_empty()).then(|| marks.join("、"))
 }
 
-/// 寸法の欄と呼称の書き方。整数は整数、端数（一覧は 0.5 刻み）は小数 1 桁
+/// 長さ（mm）の書き方。小数 1 桁に四捨五入し、端数が残らなければ整数で書く。一覧の寸法と呼称（0.5 刻み）は
+/// そのまま、ボルト配置の寸法（入れた寸法から導くので 2 桁目の端数が出る）は丸めて書く（ADR bolted-splice-0004 の丸め）
 fn millimetres(length: Length) -> String {
-    let mm = length.as_mm();
-    at_place(mm, if mm.fract() == 0.0 { 0 } else { -1 })
+    let tenths = at_place(length.as_mm(), -1);
+    match tenths.strip_suffix(".0") {
+        Some(whole) => whole.to_string(),
+        None => tenths,
+    }
 }
 
 /// 溶接組立 H 形鋼の断面の名（`BH-600×200×9×19`）。寸法は入れた数のまま（f64 の最短の書き方）
@@ -1297,7 +1313,8 @@ fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
 }
 
 /// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（条件、断面、見出し
-/// 「フランジ」と組、見出し「ウェブ」と組と結果の「継手」、存在応力）、右の列に継手の姿図。
+/// 「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の検定比、検定の
+/// 表。右の列に継手の姿図と、表「ボルト」「ボルト配置の寸法（mm）」。スマホでは右の列が検定の後に来る。
 /// 欄を変えるのはどれもページの関数 [`edit`]
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
@@ -1313,6 +1330,9 @@ pub(crate) fn BoltedSplicePage() -> Element {
     let origin = outcome.read().origin_label();
     let out_of_range = outcome.read().out_of_range.map(|reason| reason.to_string());
     let figure = use_memo(move || outcome.read().figure());
+    let result = outcome.read().clone();
+    let grade = grade(&inputs.read());
+    let entered = tables::forces_entered(&inputs.read());
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
@@ -1370,6 +1390,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             JointBlock { name, origin, out_of_range }
                         }
                     }
+                    tables::PerformanceTables { outcome: result.clone(), grade }
                     InputGroup {
                         inputs,
                         layout: Layout::RowHeads(force_rows()),
@@ -1379,10 +1400,13 @@ pub(crate) fn BoltedSplicePage() -> Element {
                         ],
                         record,
                         onedit,
+                        tables::DemandSummary { outcome: result.clone(), entered }
                     }
+                    tables::DemandTables { outcome: result.clone(), entered }
                 }
                 Column {
                     FigureBlock { figure: figure() }
+                    tables::BoltTables { outcome: result }
                 }
             }
         }
@@ -1400,6 +1424,16 @@ mod tests {
             .filter(|candidate| candidate.matches(query))
             .map(|candidate| candidate.name.clone())
             .collect()
+    }
+
+    /// 長さは小数 1 桁に四捨五入し、端数が残らなければ整数。0.5 刻みの寸法はそのまま
+    #[test]
+    fn a_length_is_rounded_to_one_decimal_place_and_whole_ones_are_integers() {
+        assert_eq!(millimetres(Length::mm(200.0)), "200");
+        assert_eq!(millimetres(Length::mm(9.5)), "9.5");
+        assert_eq!(millimetres(Length::mm(40.25)), "40.3");
+        assert_eq!(millimetres(Length::mm(40.04)), "40");
+        assert_eq!(millimetres(Length::mm(39.96)), "40");
     }
 
     /// `×` は `x`・`X`・`*` と、全角と半角の数字と英字は同じ字。空白は無視する

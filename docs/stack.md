@@ -49,7 +49,7 @@
 - 認証は Cloudflare Access のみ。アプリにログイン実装は持たない（ADR site-0002）
 - 登録者: Access の「Everyone + メールのワンタイム PIN」。無料枠 50 人
 - root: Access の許可リストに自分のメールを入れた `/root/` パス。骨組みでは中身は空
-- 限定データ: `/private/` 配下の静的 JSON を Access で守る。実体は非公開リポジトリ `rustruct-data` に置き、CI がデプロイキーで取得して同梱する
+- 限定データ: `/private/` 配下の静的 JSON を Access で守る。実体は非公開リポジトリ `rustruct-data` に置き、CI がデプロイキーで取得して同梱する。配置の job の中で、Access が `/private/` を守っているのを確かめてから。artifact に入れない（ADR site-0024、`docs/deploy.md`「限定データ（/private/）」）
 
 ## 保存
 

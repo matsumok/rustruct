@@ -83,6 +83,10 @@ pub(crate) fn Notes(children: Element) -> Element {
 /// その位置や上限が無いとき（辺の全体で 0 の値の位置、たわみに効く条件が無い許容たわみ）の両方に使う
 pub(crate) const NO_VALUE: &str = "—";
 
+/// 判定の可と否の字
+pub(crate) const VERDICT_OK: &str = "OK";
+pub(crate) const VERDICT_NG: &str = "NG";
+
 /// 表の列の定義。種類（名前・数値・括弧書き・式）、見出し、単位、まとまり
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TableColumn {
@@ -100,11 +104,13 @@ enum Kind {
     Formula,
 }
 
-/// 表のセルの値。値か無し（`None`、「—」で描く）か、式
+/// 表のセルの値。値か無し（`None`、「—」で描く）か、式か、判定
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Cell {
     Value(Option<String>),
     Formula(Formula),
+    /// 判定。可（`true`）は「OK」を `ink` で、否は「NG」を `ng` で、判定できない（`None`）ときは「—」。名前の列に置く
+    Verdict(Option<bool>),
 }
 
 /// 1単位に収まる列の数。鉄筋の呼び名の表（名前と値 4 つ）が収まり、これを超える表は横にスクロールする
@@ -538,6 +544,13 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
                 }
             }
         },
+        (Kind::Name, Cell::Verdict(verdict)) => rsx! {
+            td {
+                class: "py-2 pl-3 first:pl-0 first:pr-3 text-body error:text-ng",
+                "data-state": (*verdict == Some(false)).then_some("error"),
+                {cell.text()}
+            }
+        },
         (Kind::Name, cell) => rsx! {
             td { class: "py-2 pl-3 first:pl-0 first:pr-3 text-body", {lines(cell.text())} }
         },
@@ -629,11 +642,13 @@ impl TableColumn {
 }
 
 impl Cell {
-    /// 描く文字。値の無いセルは「—」。式は描く形が別なので `Table` が見ない
+    /// 描く文字。値の無いセルと判定できないセルは「—」。式は描く形が別なので `Table` が見ない
     fn text(&self) -> &str {
         match self {
             Self::Value(Some(value)) => value,
-            Self::Value(None) => NO_VALUE,
+            Self::Value(None) | Self::Verdict(None) => NO_VALUE,
+            Self::Verdict(Some(true)) => VERDICT_OK,
+            Self::Verdict(Some(false)) => VERDICT_NG,
             Self::Formula(_) => "",
         }
     }
@@ -739,6 +754,27 @@ mod tests {
         // 「—」は小数部が無いので、列の最も長い小数部（2 桁と小数点）の分を埋める
         assert_eq!(pads, [1, 3, 0, 0, 3, 3, 0], "{html}");
         assert!(text_of(&html).contains(NO_VALUE), "{html}");
+    }
+
+    /// 判定の列は「OK」「NG」「—」で、`ng` の印（`data-state="error"`）は「NG」のセルにだけ付く
+    #[test]
+    fn a_verdict_marks_only_ng_as_an_error() {
+        let html = render(
+            vec![TableColumn::name(""), TableColumn::name("判定")],
+            vec![
+                vec!["長期".into(), Cell::Verdict(Some(true))],
+                vec!["短期".into(), Cell::Verdict(Some(false))],
+                vec!["—".into(), Cell::Verdict(None)],
+            ],
+            true,
+        );
+        assert_eq!(text_of(&html), "判定長期OK短期NG——");
+        let flagged = crate::markup::elements(&html, "td")
+            .into_iter()
+            .filter(|cell| crate::markup::count_tags(cell, "td", &[("data-state", "error")]) == 1)
+            .map(text_of)
+            .collect::<Vec<_>>();
+        assert_eq!(flagged, ["NG"], "{html}");
     }
 
     #[test]
