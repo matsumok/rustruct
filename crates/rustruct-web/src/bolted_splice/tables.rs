@@ -764,7 +764,7 @@ fn column_demand_tables(solved: Option<&Solved<'_>>) -> Element {
                 columns: vec![
                     TableColumn::name(""),
                     TableColumn::number("Q").unit("kN"),
-                    TableColumn::number("Qy√\n(1 − n²)").unit("kN"),
+                    TableColumn::number("Qy\n√(1 − n²)\n").unit("kN"),
                     TableColumn::number("検定比"),
                     TableColumn::name("判定"),
                 ],

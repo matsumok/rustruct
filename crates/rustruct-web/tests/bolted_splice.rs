@@ -1951,3 +1951,45 @@ fn every_column_table_fits_three_number_columns() {
         assert!((1..=3).contains(&numbers), "{caption}: {table:?}");
     }
 }
+
+/// 柱でウェブのボルトを減らした継手（mW = 2）は ρNw が 1.00 を下回り、伝達の比は「伝えない」と ρNw の値。
+/// ほかに下回った比（ρQb・ρM）は注記に
+#[test]
+fn a_column_with_fewer_web_bolts_names_rho_nw() {
+    let fewer = |i: &mut SpliceInputs| {
+        to_column(i);
+        type_in(i, SpliceField::Web(WebField::Rows), "2");
+    };
+    let s = column_solution(outcome(fewer)).shown;
+    let (r, axial) = (s.ratios, s.axial_ratios);
+    assert!(
+        axial.web < r.web_bolt_shear && r.web_bolt_shear < r.moment && r.moment < 1.0,
+        "{r:?} {axial:?}"
+    );
+    assert!(
+        axial.flange >= 1.0 && r.web_plate_shear >= 1.0 && r.second_moment >= 1.0 && r.area >= 1.0,
+        "{r:?} {axial:?}"
+    );
+    let main = page(fewer);
+    let transfer = block(&main, "伝達の比");
+    assert_eq!(
+        rows(transfer),
+        [vec![
+            "伝えない".to_string(),
+            "ρNw".to_string(),
+            sig(axial.web, 3),
+        ]]
+    );
+    assert_eq!(
+        notes(transfer),
+        [
+            "継手の部位が伝えられる力と、母材の有効断面の許容耐力の比".to_string(),
+            "ρNw はウェブの軸力の比".to_string(),
+            format!(
+                "ほかに 1.00 を下回った比: ρQb {}、ρM {}",
+                sig(r.web_bolt_shear, 3),
+                sig(r.moment, 3)
+            ),
+        ]
+    );
+}
