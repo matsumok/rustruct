@@ -110,27 +110,32 @@ runs:
         wranglerVersion: ${{ steps.wrangler-version.outputs.version }}
         command: ${{ inputs.command }}
 
-    # 配置の直後は住所が届くまで間がある。absent の間だけ 10 秒おきに最大 1 分取り直す
-    - id: private-after
-      name: 限定データ - 配置の後にもう一度確かめる
-      if: steps.private.outputs.state == 'absent'
+    # 置くかの答えを 1 つにする（下の step はこの state が access のときだけ置く）。最初の答えが absent なら、上で先に
+    # 配置した後にもう一度確かめる。配置の直後は住所が届くまで間があるので、absent の間だけ 10 秒おきに最大 1 分取り直す
+    - id: place
+      name: 限定データ - 置くかを決める (配置先がまだ無かったときは、配置の後にもう一度確かめる)
+      if: inputs.site == 'true'
       shell: sh
       env:
+        FIRST: ${{ steps.private.outputs.state }}
         PROBE_URL: ${{ inputs.private-probe-url }}
       run: |
-        state=$(sh scripts/private-data.sh probe "$PROBE_URL")
-        tries=0
-        while [ "$state" = absent ] && [ "$tries" -lt 6 ]; do
-          sleep 10
-          tries=$((tries + 1))
+        state=$FIRST
+        if [ "$state" = absent ]; then
           state=$(sh scripts/private-data.sh probe "$PROBE_URL")
-        done
+          tries=0
+          while [ "$state" = absent ] && [ "$tries" -lt 6 ]; do
+            sleep 10
+            tries=$((tries + 1))
+            state=$(sh scripts/private-data.sh probe "$PROBE_URL")
+          done
+          [ "$state" = access ] || echo "::notice title=限定データ::Access が /private/ に無いので限定データを置かない"
+        fi
         echo "state=$state" >>"$GITHUB_OUTPUT"
-        [ "$state" = access ] || echo "::notice title=限定データ::Access が /private/ に無いので限定データを置かない"
 
     # 鍵が誤っていれば、ここで job が落ちる（wrangler の前なので、本番は前の配置のまま）
     - name: 限定データ - rustruct-data を取る
-      if: steps.private.outputs.state == 'access' || steps.private-after.outputs.state == 'access'
+      if: steps.place.outputs.state == 'access'
       uses: actions/checkout@v7
       with:
         repository: matsumok/rustruct-data
@@ -142,7 +147,7 @@ runs:
     # bolted-splice/ の *.json と index.html だけを target/deploy/private/bolted-splice/ に。どの JSON も schema が 1
     # でなければ何も写さずに落ちる。ログに出すのはファイルの数と大きさだけ（中身を出さない）
     - name: 限定データ - 配信用ディレクトリに足す
-      if: steps.private.outputs.state == 'access' || steps.private-after.outputs.state == 'access'
+      if: steps.place.outputs.state == 'access'
       shell: sh
       run: |
         msg=$(sh scripts/private-data.sh add .private-data target/deploy) || { echo "$msg"; exit 1; }
@@ -150,7 +155,7 @@ runs:
 
     # 先に配置して、その後も Access が確かめられなかったときは、同じ中身を置き直さない
     - id: wrangler
-      if: steps.private.outputs.state != 'absent' || steps.private-after.outputs.state == 'access'
+      if: steps.private.outputs.state != 'absent' || steps.place.outputs.state == 'access'
       uses: cloudflare/wrangler-action@v4.1.3
       with:
         apiToken: ${{ inputs.api-token }}
