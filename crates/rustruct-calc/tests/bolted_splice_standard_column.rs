@@ -248,6 +248,57 @@ fn decided_splices_transfer_the_design_stress() {
     assert!(decided_count > 1000, "決まった継手 {decided_count}");
 }
 
+/// 継手の片側のボルトの総数 2·nF·mF + mW·nW
+fn bolt_count(decided: &Decided) -> u32 {
+    2 * decided.0.n_f * decided.0.m_f + decided.1.m_w * decided.1.n_w
+}
+
+/// 単調: 同じ断面・級・呼び径で F8T のボルトの総数は S10T 以上、同じ断面・種類・呼び径で 490 級は 400 級以上。
+/// 両方が範囲内の組で比べ、除く組は無い。弱い側は強い側の nF とウェブのボルトの本数を下限にして決める（梁継手と
+/// 同じ）
+#[test]
+fn weaker_bolts_and_stronger_steel_need_no_fewer_bolts() {
+    let sections: Vec<_> = built_up_sections()
+        .into_iter()
+        .chain(listed_sections())
+        .collect();
+    let mut compared = 0;
+    let mut compare =
+        |section: SectionInput, weak: (SteelClass, BoltSpec), strong: (SteelClass, BoltSpec)| {
+            let (Ok(weak_decided), Ok(strong_decided)) = (
+                decide(section, weak.0, weak.1),
+                decide(section, strong.0, strong.1),
+            ) else {
+                return;
+            };
+            compared += 1;
+            assert!(
+                bolt_count(&weak_decided) >= bolt_count(&strong_decided),
+                "{:?} 弱い側 {weak:?} {weak_decided:?} 強い側 {strong:?} {strong_decided:?}",
+                section.dimensions()
+            );
+        };
+    for &(_, section) in &sections {
+        for size in SIZES {
+            for grade in GRADES {
+                compare(
+                    section,
+                    (grade, bolt(BoltKind::F8T, size)),
+                    (grade, bolt(BoltKind::S10T, size)),
+                );
+            }
+            for kind in KINDS {
+                compare(
+                    section,
+                    (SteelClass::C490, bolt(kind, size)),
+                    (SteelClass::C400, bolt(kind, size)),
+                );
+            }
+        }
+    }
+    assert!(compared > 1000, "比べた組 {compared}");
+}
+
 fn s10t_m20() -> BoltSpec {
     bolt(BoltKind::S10T, BoltSize::M20)
 }

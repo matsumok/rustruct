@@ -1,6 +1,7 @@
 name: publish
 description: >-
-  配信物（check job の artifact「site」）を落とし、wrangler で Cloudflare に置き、その URL を、落とした配信物（target/deploy）と照らして check-live.sh で見る。
+  配信物（check job の artifact「site」）を落とし、Access が /private/ を守っていれば限定データを足し、wrangler で Cloudflare に置き、
+  その URL を、配信物（target/deploy）と照らして check-live.sh で見る。
   deploy・preview・cleanup の job が呼び、wrangler の呼び方（版と認証）はここ 1 か所に置く（Issue #99）。
   site を false にすると wrangler だけを回す（cleanup の preview delete）。配置の手順と秘密は docs/deploy.md
 
@@ -30,6 +31,14 @@ inputs:
     description: 配信物を落として置き、live を見る。false は配信物を使わないコマンド（preview delete）で、wrangler だけを回す
     required: false
     default: "true"
+  data-deploy-key:
+    description: 非公開の matsumok/rustruct-data を読む deploy key（secrets.RUSTRUCT_DATA_DEPLOY_KEY）。空なら限定データを置かない（fork の PR、Secret が無い）
+    required: false
+    default: ""
+  private-probe-url:
+    description: 限定データを置く前に資格なしで取る住所（<配置先>/private/）。site が true で data-deploy-key があるなら要る
+    required: false
+    default: ""
 
 outputs:
   url:
@@ -59,21 +68,106 @@ runs:
         path: target/deploy
 
     # wrangler は npm から落として使うだけ。リポジトリに JS も package.json も持たない。
-    # 版を上げるのはここ 1 か所。preview コマンドと preview-url 出力は wrangler 4.136.3 以上、
-    # wrangler-action v4.1.3 以上（wrangler-action の action.yml の記述）
-    - id: wrangler
+    # 版を上げるのはここ 1 か所（下の 2 つの wrangler の step が読む）。preview コマンドと preview-url 出力は
+    # wrangler 4.136.3 以上、wrangler-action v4.1.3 以上（wrangler-action の action.yml の記述）
+    - id: wrangler-version
+      shell: sh
+      run: echo "version=4.168.0" >>"$GITHUB_OUTPUT"
+
+    # 限定データ（/private/。ADR site-0024、docs/deploy.md「限定データ（/private/）」）。check job と artifact には入れず
+    # （公開リポジトリの artifact は誰でも落とせる）、ここで配信用ディレクトリに足して、そのまま wrangler に渡す。
+    # Access が /private/ を守っているのを資格なしの取得で確かめてから置く。state は scripts/private-data.sh probe の答え
+    # （access・absent・open）か、鍵が無ければ nokey。鍵そのものはこの step に渡さない
+    - id: private
+      name: 限定データ - Access が /private/ を守っているか (資格なしで取る)
+      if: inputs.site == 'true'
+      shell: sh
+      env:
+        HAS_KEY: ${{ inputs.data-deploy-key != '' }}
+        PROBE_URL: ${{ inputs.private-probe-url }}
+      run: |
+        if [ "$HAS_KEY" != true ]; then
+          echo "::notice title=限定データ::鍵が無いので限定データを置かない"
+          echo "state=nokey" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        test -n "$PROBE_URL" || { echo "private-probe-url が空（data-deploy-key を渡すなら要る）"; exit 1; }
+        state=$(sh scripts/private-data.sh probe "$PROBE_URL")
+        echo "state=$state" >>"$GITHUB_OUTPUT"
+        case "$state" in
+          absent) echo "配置先がまだ無い（プレビューの最初の配置）。限定データを置かずに配置し、配置の後にもう一度確かめる" ;;
+          open) echo "::notice title=限定データ::Access が /private/ に無いので限定データを置かない" ;;
+        esac
+
+    # 配置先がまだ無いとき（absent）は、限定データを置かずに先に配置し、住所ができてからもう一度確かめる
+    - id: wrangler-first
+      name: 限定データを置かずに先に配置する (配置先がまだ無い)
+      if: steps.private.outputs.state == 'absent'
       uses: cloudflare/wrangler-action@v4.1.3
       with:
         apiToken: ${{ inputs.api-token }}
         accountId: ${{ inputs.account-id }}
-        wranglerVersion: "4.168.0"
+        wranglerVersion: ${{ steps.wrangler-version.outputs.version }}
+        command: ${{ inputs.command }}
+
+    # 置くかの答えを 1 つにする（下の step はこの state が access のときだけ置く）。最初の答えが absent なら、上で先に
+    # 配置した後にもう一度確かめる。配置の直後は住所が届くまで間があるので、absent の間だけ 10 秒おきに最大 1 分取り直す
+    - id: place
+      name: 限定データ - 置くかを決める (配置先がまだ無かったときは、配置の後にもう一度確かめる)
+      if: inputs.site == 'true'
+      shell: sh
+      env:
+        FIRST: ${{ steps.private.outputs.state }}
+        PROBE_URL: ${{ inputs.private-probe-url }}
+      run: |
+        state=$FIRST
+        if [ "$state" = absent ]; then
+          state=$(sh scripts/private-data.sh probe "$PROBE_URL")
+          tries=0
+          while [ "$state" = absent ] && [ "$tries" -lt 6 ]; do
+            sleep 10
+            tries=$((tries + 1))
+            state=$(sh scripts/private-data.sh probe "$PROBE_URL")
+          done
+          [ "$state" = access ] || echo "::notice title=限定データ::Access が /private/ に無いので限定データを置かない"
+        fi
+        echo "state=$state" >>"$GITHUB_OUTPUT"
+
+    # 鍵が誤っていれば、ここで job が落ちる（wrangler の前なので、本番は前の配置のまま）
+    - name: 限定データ - rustruct-data を取る
+      if: steps.place.outputs.state == 'access'
+      uses: actions/checkout@v7
+      with:
+        repository: matsumok/rustruct-data
+        ref: main
+        ssh-key: ${{ inputs.data-deploy-key }}
+        persist-credentials: false
+        path: .private-data
+
+    # bolted-splice/ の *.json と index.html だけを target/deploy/private/bolted-splice/ に。どの JSON も schema が 1
+    # でなければ何も写さずに落ちる。ログに出すのはファイルの数と大きさだけ（中身を出さない）
+    - name: 限定データ - 配信用ディレクトリに足す
+      if: steps.place.outputs.state == 'access'
+      shell: sh
+      run: |
+        msg=$(sh scripts/private-data.sh add .private-data target/deploy) || { echo "$msg"; exit 1; }
+        echo "::notice title=限定データ::$msg"
+
+    # 先に配置して、その後も Access が確かめられなかったときは、同じ中身を置き直さない
+    - id: wrangler
+      if: steps.private.outputs.state != 'absent' || steps.place.outputs.state == 'access'
+      uses: cloudflare/wrangler-action@v4.1.3
+      with:
+        apiToken: ${{ inputs.api-token }}
+        accountId: ${{ inputs.account-id }}
+        wranglerVersion: ${{ steps.wrangler-version.outputs.version }}
         command: ${{ inputs.command }}
 
     - id: url
       if: inputs.site == 'true'
       shell: sh
       env:
-        URL: ${{ inputs.url || steps.wrangler.outputs.preview-url }}
+        URL: ${{ inputs.url || steps.wrangler.outputs.preview-url || steps.wrangler-first.outputs.preview-url }}
       run: |
         test -n "$URL" || { echo "URL が無い（url を渡さず、wrangler も preview-url を返さなかった）"; exit 1; }
         echo "url=$URL" >>"$GITHUB_OUTPUT"
