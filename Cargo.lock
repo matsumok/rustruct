@@ -3037,6 +3037,8 @@ dependencies = [
  "rustruct-calc",
  "rustruct-types",
  "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

@@ -16,6 +16,8 @@ dioxus.workspace = true
 # 開け閉めやダイアログの振る舞い（Esc・外を押して閉じる・フォーカス・読み上げ）。見た目は付けず Tailwind で書く（#28）。
 # crates.io にはまだ出ていないので、git の版を固定する
 dioxus-primitives = { git = "https://github.com/DioxusLabs/components", rev = "9a758255", default-features = false }
+# 標準の継手の表（/private/bolted-splice/*.json）を読む。応答から状態を決めるところはネイティブのテストも通る（#181）
+serde_json.workspace = true
 
 # 継ぎ目 A（パス → HTML 文字列、src/prerender.rs）はネイティブだけ。ブラウザの WASM には入れない
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -23,9 +25,11 @@ dioxus-ssr.workspace = true
 
 # tokens.json → @theme の生成器（src/theme.rs）は build.rs と test だけが使う。配信物には入らない
 # 選択の欄のリストを閉じたとき、フォーカスをボタンに戻し、一覧から選ぶ欄の一覧で指した行を見せる（src/sheet.rs）。
-# ブラウザの WASM だけ
+# 標準の継手の表を fetch で取る（src/bolted_splice/private.rs）。ブラウザの WASM だけ
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "NodeList", "ScrollIntoViewOptions", "ScrollLogicalPosition", "Window"] }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "NodeList", "Request", "RequestInit", "RequestRedirect", "Response", "ResponseType", "ScrollIntoViewOptions", "ScrollLogicalPosition", "Window"] }
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
 
 [build-dependencies]
 serde_json.workspace = true
@@ -33,7 +37,6 @@ katex.workspace = true
 pulldown-cmark.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 katex.workspace = true
 pulldown-cmark.workspace = true
 
