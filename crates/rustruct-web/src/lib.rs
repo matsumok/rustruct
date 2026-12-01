@@ -22,7 +22,7 @@ pub mod markup;
 #[cfg(not(target_arch = "wasm32"))]
 mod prerender;
 #[cfg(not(target_arch = "wasm32"))]
-pub use prerender::{render_path, render_path_with};
+pub use prerender::{RootContexts, render_path, render_path_with};
 
 /// SSG: 書き出す住所の列挙と、書く場所の設定。書き出したものを読む検査。
 mod ssg;
@@ -72,11 +72,14 @@ mod shell;
 /// ページの中身: トップ、ページの一覧、下層ページの枠、まだ中身の無いページ。
 mod page;
 
+pub use bolted_splice::standard_tables::{
+    Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
+};
 pub use bolted_splice::{
     BoltedSpliceOutcome, Dimension, FlangeField, LIST_KEY, ListChange, ListStore,
     STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState,
     Storage, StoreError, TableState, UNREAD_KEY, Unread, WebField, add_to_list, edit, grade_symbol,
-    kind_symbol, list_json, origin_label, section_kind, size_symbol,
+    kind_symbol, list_json, origin_label, section_kind, size_symbol, tables_read,
 };
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};

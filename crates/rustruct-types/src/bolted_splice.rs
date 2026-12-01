@@ -17,8 +17,8 @@ use crate::steel::SteelClass;
 
 pub use file::SpliceListFile;
 pub use standard::{
-    FixedOuterMarks, SectionDims, SpliceKey, StandardSpliceRow, StandardSpliceTable, rules_origin,
-    standard_splice,
+    FixedOuterMarks, SectionDims, SpliceKey, StandardSpliceRow, StandardSpliceTable,
+    TABLE_CLEARANCE, clearance_shift, rules_origin, standard_row, standard_splice,
 };
 
 /// 母材の断面。一覧の断面は一覧の行を指し、保存するのは一覧の種類と断面の名だけ
