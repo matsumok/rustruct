@@ -803,7 +803,8 @@ pub(super) fn Excerpt(
         splice.bolt.size.symbol()
     );
     let notes = outcome.joint_notes();
-    let figure = outcome.figure_within(EXCERPT_FIGURE_HEIGHT);
+    let figure =
+        outcome.figure_within(EXCERPT_FIGURE_HEIGHT - EXCERPT_NOTE_HEIGHT * notes.len() as f64);
     let performance = outcome
         .solution
         .as_ref()
@@ -873,8 +874,13 @@ pub(super) fn Excerpt(
 }
 
 /// 抜粋の計算書の姿図の高さの上限。抜粋が A4 縦の頁に 2 つ入るよう、半頁から上の 1 行と姿図の見出しを引いて
-/// 余りを残した高さ（梁せいの大きい梁の姿図は 1 単位の幅で描くとこれを超える）
+/// 余りを残した高さ（梁せいの大きい梁の姿図は 1 単位の幅で描くとこれを超える）。継手の注記があれば、1 つにつき
+/// [`EXCERPT_NOTE_HEIGHT`] だけ低くする
 const EXCERPT_FIGURE_HEIGHT: f64 = 400.0;
+
+/// 抜粋の計算書の継手の注記 1 行ぶんの高さ（`label` の行の高さ 16 と間を足して丸めたもの）。注記のある抜粋は姿図の
+/// 高さの上限をこれだけ下げ、上限に掛かる姿図の抜粋が注記 3 つでも頁に 2 つ入る
+const EXCERPT_NOTE_HEIGHT: f64 = 20.0;
 
 /// 抜粋の計算書の 1 つの組: 見出し（`label` の `muted`）と中身
 #[component]

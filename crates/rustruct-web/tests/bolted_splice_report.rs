@@ -7,13 +7,13 @@
 
 mod common;
 use common::assert_in_order;
-use common::markup::{count_tags, element, elements, text_of};
+use common::markup::{self, count_tags, element, elements, text_of};
 use rustruct_calc::bolted_splice::display;
 use rustruct_types::bolted_splice::{
     FixedOuterMarks, Origin, SectionDims, Splice, SpliceList, StandardSpliceRow,
     StandardSpliceTable, StandardTable,
 };
-use rustruct_types::h_section::{HSectionList, Member};
+use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::quantity::Length;
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
@@ -1087,5 +1087,66 @@ fn the_list_report_tells_the_notes_decided_with_the_tables_read_now() {
             }
         }
         assert!(details.next().is_none());
+    }
+}
+
+/// 抜粋の姿図の `svg` の高さ
+fn figure_height(excerpt: &str) -> f64 {
+    let svg = element(excerpt, "svg");
+    markup::tags(svg)[0]
+        .get("height")
+        .expect("姿図の高さ")
+        .parse()
+        .expect("高さは数")
+}
+
+/// 抜粋の姿図の高さの上限（400）は、注記 1 つにつき 1 行ぶん（20）低くなり、注記のある抜粋も頁に 2 つ入る。
+/// 上限に掛かるいちばん梁せいの大きい外法一定 H 形鋼の梁で、注記の無い継手、表の諸元を保存して今の標準の決め方と違う
+/// 継手（注記 1 つ）、それを c = 15 mm で埋めた継手（注記 2 つ）
+#[test]
+fn an_excerpt_lowers_its_figure_by_a_line_for_each_note() {
+    let deepest = ListedHSection::all(HSectionList::FixedOuter)
+        .max_by(|a, b| {
+            a.dimensions()
+                .h()
+                .as_mm()
+                .total_cmp(&b.dimensions().h().as_mm())
+        })
+        .expect("一覧の断面")
+        .designation();
+    let deep = |i: &mut SpliceInputs| {
+        type_in(i, SpliceField::SectionKind, "S");
+        type_in(i, SpliceField::FixedOuterSection, &deepest);
+    };
+    let from_table = |c: &str| {
+        let filled = screen_splice(|i| {
+            deep(i);
+            type_in(i, SpliceField::Clearance, c);
+        });
+        let mut flange = filled.flange;
+        flange.outer.t = Length::mm(flange.outer.t.as_mm() + 3.0);
+        Splice {
+            origin: Origin::Standard {
+                table: StandardTable::FixedOuterBeam,
+                name: None,
+            },
+            flange,
+            ..filled
+        }
+    };
+    let list = SpliceList::from_splices(vec![
+        screen_splice(deep),
+        from_table("10"),
+        from_table("15"),
+    ]);
+    let html = render_list_report_with(list, &missing_tables(), PRINTED);
+    for (notes, excerpt) in excerpts(&html).into_iter().enumerate() {
+        assert_eq!(excerpt_notes(excerpt).len(), notes, "{excerpt}");
+        let cap = 400.0 - 20.0 * notes as f64;
+        let height = figure_height(excerpt);
+        assert!(
+            height <= cap && height > cap - 1.0,
+            "注記 {notes}: {height}"
+        );
     }
 }
