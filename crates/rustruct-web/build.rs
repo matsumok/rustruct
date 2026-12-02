@@ -3,7 +3,7 @@
 //! - `theme.css`（Tailwind v4 の `@theme`）: `tailwind.css` が `@import` し、`dx` 内蔵の Tailwind CLI
 //!   が読む。リポジトリに入れる生成物なので、内容が変わらないときは書き込まない（書くと dx の
 //!   監視が無駄に走る）
-//! - `$OUT_DIR/fonts.rs`（Google Fonts の URL と、図の座標の幅にする本文の1単位）: `lib.rs` が `include!` する
+//! - `$OUT_DIR/fonts.rs`（Google Fonts の URL と、図の座標の幅にする本文の1単位、注記 1 行ぶんの高さ）: `lib.rs` が `include!` する
 //! - `$OUT_DIR/chart_theme.rs`（図の色の役割名・ライト・ダークの表と書体）: `chart.rs` が `include!` して
 //!   `charta::Theme` を作る。tokens.json を読むのはこのクレートだけ（charta は値を受け取る）
 //! - `$OUT_DIR/content.rs`（`content/` の Markdown を HTML にしたものと、その住所）: `prose.rs` が `include!` する。
@@ -45,11 +45,14 @@ fn main() {
 
     let url = theme::google_fonts_url(&tokens).unwrap_or_else(|e| panic!("{e}"));
     let column = theme::column_width(&tokens).unwrap_or_else(|e| panic!("{e}"));
+    let note_line = theme::note_line_height(&tokens).unwrap_or_else(|e| panic!("{e}"));
     let fonts_rs = format!(
         "/// Google Fonts の CSS。tokens.json の families と文字スタイルの太さから build.rs が導いた。\n\
          const GOOGLE_FONTS_CSS: &str = {url:?};\n\
          /// 本文の1単位（tokens.json の `width-column`）。図の座標の幅。\n\
-         pub(crate) const COLUMN_WIDTH: f64 = {column}.0;\n"
+         pub(crate) const COLUMN_WIDTH: f64 = {column}.0;\n\
+         /// 縦に積む注記 1 行ぶんの高さ（tokens.json の文字スタイル `label` の行送りと `space-1` の和）。\n\
+         pub const NOTE_LINE_HEIGHT: f64 = {note_line}.0;\n"
     );
     std::fs::write(&fonts_path, fonts_rs)
         .unwrap_or_else(|e| panic!("{} を書けない: {e}", fonts_path.display()));

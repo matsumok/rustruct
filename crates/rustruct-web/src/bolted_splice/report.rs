@@ -24,10 +24,10 @@ use super::{
     BoltedSpliceOutcome, Dimension, FigureBlock, MEMBERS, SpliceField, SpliceSolution, designation,
     millimetres,
 };
-use crate::mathml;
 use crate::table::{
     Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn, VERDICT_NG, VERDICT_OK,
 };
+use crate::{NOTE_LINE_HEIGHT, mathml};
 
 /// 計算書の表題
 const TITLE: &str = "高力ボルト継手の計算書";
@@ -184,9 +184,8 @@ pub(super) fn Layer(onclose: EventHandler<()>, children: Element) -> Element {
     }
 }
 
-/// 計算書の本文。頭は表題の下に継手名称・出どころ、出どころの下に画面の結果「継手」と同じ注記
-/// （[`BoltedSpliceOutcome::joint_notes`]。1 つ 1 行）、印刷日。解が無い（読めない欄がある）ときは頭と
-/// 「読めない欄がある」だけ
+/// 計算書の本文。頭は表題の下に継手名称・出どころ、出どころの下に継手の注記（[`JointNotes`]）、印刷日。解が無い
+/// （読めない欄がある）ときは頭と「読めない欄がある」だけ
 #[component]
 pub(super) fn ReportBody(outcome: BoltedSpliceOutcome, printed: String) -> Element {
     let name = outcome.joint_name();
@@ -199,9 +198,7 @@ pub(super) fn ReportBody(outcome: BoltedSpliceOutcome, printed: String) -> Eleme
             if let Some(origin) = origin {
                 p { class: "text-label text-muted", {origin} }
             }
-            for note in notes {
-                p { class: "text-label text-muted", {note} }
-            }
+            JointNotes { notes }
             p { class: "text-label text-muted", "印刷日 {printed}" }
         }
     };
@@ -777,7 +774,7 @@ fn FinalNotes(outcome: BoltedSpliceOutcome) -> Element {
 
 /// 抜粋の計算書（継手リストの計算書、Issue #187）: 1 つの継手を半頁ほどに。上の 1 行に番号・継手名称
 /// （`heading`）・出どころ（`label` の `muted`）・備考（`label`）、その下に継手の注記
-/// （[`BoltedSpliceOutcome::joint_notes`]。`label` の `muted` で 1 つ 1 行）。その下を 1 単位の 2 列（間は `space-4`）に分け、
+/// （[`JointNotes`]）。その下を 1 単位の 2 列（間は `space-4`）に分け、
 /// 左に「条件」（1 行の文）「継手の諸元」「性能」「検定」、右に姿図。スマホでは 1 列。計算の行は出さず、頁を
 /// またがない。名前と出どころはリストの継手のもの。計算できない継手（`unsolved` にその理由）は、性能と検定の代わりに
 /// 理由を出し、姿図は「—」
@@ -804,7 +801,7 @@ pub(super) fn Excerpt(
     );
     let notes = outcome.joint_notes();
     let figure =
-        outcome.figure_within(EXCERPT_FIGURE_HEIGHT - EXCERPT_NOTE_HEIGHT * notes.len() as f64);
+        outcome.figure_within(EXCERPT_FIGURE_HEIGHT - NOTE_LINE_HEIGHT * notes.len() as f64);
     let performance = outcome
         .solution
         .as_ref()
@@ -827,9 +824,7 @@ pub(super) fn Excerpt(
                         span { class: "text-label", {splice.remark.clone()} }
                     }
                 }
-                for note in notes {
-                    p { class: "text-label text-muted", {note} }
-                }
+                JointNotes { notes }
             }
             div { class: "flex flex-col gap-4 md:flex-row print:flex-row",
                 div { class: "flex w-full min-w-0 flex-col gap-3 md:w-column print:w-column",
@@ -875,12 +870,26 @@ pub(super) fn Excerpt(
 
 /// 抜粋の計算書の姿図の高さの上限。抜粋が A4 縦の頁に 2 つ入るよう、半頁から上の 1 行と姿図の見出しを引いて
 /// 余りを残した高さ（梁せいの大きい梁の姿図は 1 単位の幅で描くとこれを超える）。継手の注記があれば、1 つにつき
-/// [`EXCERPT_NOTE_HEIGHT`] だけ低くする
+/// [`NOTE_LINE_HEIGHT`]（`label` の行送りと `space-1` の和）だけ低くする。注記の箇条は上の 1 行との間に `space-1`
+/// を 1 つと注記ごとに `label` の 1 行を取るので、下げる高さは注記の箇条の高さ以上で、上限に掛かる姿図の抜粋も
+/// 注記 3 つまで頁に 2 つ入る
 const EXCERPT_FIGURE_HEIGHT: f64 = 400.0;
 
-/// 抜粋の計算書の継手の注記 1 行ぶんの高さ（`label` の行の高さ 16 と間を足して丸めたもの）。注記のある抜粋は姿図の
-/// 高さの上限をこれだけ下げ、上限に掛かる姿図の抜粋が注記 3 つでも頁に 2 つ入る
-const EXCERPT_NOTE_HEIGHT: f64 = 20.0;
+/// 計算書の継手の注記（[`BoltedSpliceOutcome::joint_notes`]）。画面の結果「継手」と同じ箇条（[`Notes`]、`label` の
+/// `muted`）で、同じ文を同じ順に 1 つ 1 項。注記が無ければ何も描かない
+#[component]
+fn JointNotes(notes: Vec<String>) -> Element {
+    if notes.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        Notes {
+            for note in notes {
+                li { {note} }
+            }
+        }
+    }
+}
 
 /// 抜粋の計算書の 1 つの組: 見出し（`label` の `muted`）と中身
 #[component]
@@ -1040,18 +1049,20 @@ fn Preview(outcome: BoltedSpliceOutcome, printed: String) -> Element {
 /// 読めていない。ネイティブだけ
 #[cfg(not(target_arch = "wasm32"))]
 pub fn render_report(inputs: super::SpliceInputs, printed: &str) -> String {
-    render_report_with(inputs, &super::TableState::default(), printed)
+    render_report_with(inputs, &super::TableState::default(), None, printed)
 }
 
 /// 標準の継手の表の状態 `tables` で読んだ、入力 `inputs` の継手の計算書の層を開いた状態の HTML（`main`）。
+/// `opened` は継手の画面で開いた継手（継手リストから開いたとき。[`BoltedSpliceOutcome::from_opened`]）。
 /// `printed` は印刷日の字。ネイティブだけ
 #[cfg(not(target_arch = "wasm32"))]
 pub fn render_report_with(
     inputs: super::SpliceInputs,
     tables: &super::TableState,
+    opened: Option<&super::Opened>,
     printed: &str,
 ) -> String {
-    let outcome = BoltedSpliceOutcome::from_inputs(&inputs, tables);
+    let outcome = BoltedSpliceOutcome::from_opened(&inputs, tables, opened);
     let mut dom = VirtualDom::new_with_props(
         Preview,
         PreviewProps {

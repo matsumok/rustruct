@@ -17,10 +17,10 @@ use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::quantity::Length;
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
-    BoltedSpliceOutcome, SpliceField, SpliceFigure, SpliceInputs, SpliceSolution, TableState,
-    TableStatus, edit, mathml, member_symbol, member_tables, render_list_report,
-    render_list_report_with, render_path, render_path_with, render_report, render_report_with,
-    standard_differs, tables_read,
+    BoltedSpliceOutcome, NOTE_LINE_HEIGHT, Opening, SpliceField, SpliceFigure, SpliceInputs,
+    SpliceSolution, TableState, TableStatus, edit, mathml, member_symbol, member_tables,
+    render_list_report, render_list_report_with, render_path, render_path_with, render_report,
+    render_report_with, standard_differs, tables_read,
 };
 
 /// 計算書を開いた日として渡す字
@@ -931,19 +931,23 @@ fn screen_joint_notes(inputs: SpliceInputs, tables: &TableState) -> Vec<String> 
         .collect()
 }
 
-/// 詳細の計算書の頭（表題 `h1` の組）の、表題の下の行の字。`html` の初めの詳細の計算書のもの
+/// 詳細の計算書の頭（表題 `h1` の組）の、表題の下の行（`p`）と注記の箇条（`li`）の字を並びの順に。`html` の
+/// 初めの詳細の計算書のもの
 fn head_lines(html: &str) -> Vec<String> {
     let at = html.find("<h1").expect("表題");
     let start = html[..at].rfind("<div").expect("表題は組の中");
-    elements(element(&html[start..], "div"), "p")
+    let head = element(&html[start..], "div");
+    let mut lines: Vec<&str> = elements(head, "p")
         .into_iter()
-        .map(text_of)
-        .collect()
+        .chain(elements(head, "li"))
+        .collect();
+    lines.sort_by_key(|line| line.as_ptr() as usize);
+    lines.into_iter().map(text_of).collect()
 }
 
-/// 抜粋の、上の 1 行の下の注記の字
+/// 抜粋の、上の 1 行の下の注記の箇条の字
 fn excerpt_notes(excerpt: &str) -> Vec<String> {
-    elements(element(excerpt, "div"), "p")
+    elements(element(excerpt, "div"), "li")
         .into_iter()
         .map(text_of)
         .collect()
@@ -980,7 +984,7 @@ fn the_report_head_tells_the_joint_notes_of_the_screen_under_the_origin() {
         let o = BoltedSpliceOutcome::from_inputs(&inputs, &tables);
         assert_eq!(o.joint_notes(), notes);
         assert_eq!(screen_joint_notes(inputs.clone(), &tables), notes);
-        let html = render_report_with(inputs, &tables, PRINTED);
+        let html = render_report_with(inputs, &tables, None, PRINTED);
         let expected: Vec<String> = [o.joint_name(), o.origin_label().expect("出どころ")]
             .into_iter()
             .chain(notes)
@@ -988,6 +992,34 @@ fn the_report_head_tells_the_joint_notes_of_the_screen_under_the_origin() {
             .collect();
         assert_eq!(head_lines(&html), expected);
     }
+}
+
+/// 継手リストから継手の画面に開いた継手の詳細の計算書も、出どころの下に画面と同じ注記を出す。標準の決め方で埋めて
+/// 保存した継手は、表を読めてその行が違えば「標準の継手の表と違う」
+#[test]
+fn a_report_opened_from_the_list_tells_that_the_joint_differs_from_the_table() {
+    let tables = fake_tables();
+    let splice = screen_splice(|_| {});
+    let (inputs, opened) = rustruct_web::open(&splice);
+    let o = BoltedSpliceOutcome::from_opened(&inputs, &tables, Some(&opened));
+    let notes = ["標準の継手の表と違う".to_string()];
+    assert_eq!(o.joint_notes(), notes);
+    let screen = render_path_with("/tools/bolted-splice", (Opening(splice), tables.clone()));
+    let shown: Vec<String> = elements(block(&screen, "継手"), "li")
+        .into_iter()
+        .map(text_of)
+        .collect();
+    assert_eq!(shown, notes);
+    let html = render_report_with(inputs, &tables, Some(&opened), PRINTED);
+    assert_eq!(
+        head_lines(&html),
+        [
+            o.joint_name(),
+            "標準の決め方".to_string(),
+            notes[0].clone(),
+            format!("印刷日 {PRINTED}")
+        ]
+    );
 }
 
 /// 注記の無い継手の計算書の頭は、継手名称・出どころ・印刷日の 3 行だけ。表を読めなくても、表の行のままでも
@@ -998,7 +1030,7 @@ fn a_joint_without_notes_heads_its_report_with_three_lines() {
         let o = BoltedSpliceOutcome::from_inputs(&inputs, &tables);
         assert_eq!(o.joint_notes(), Vec::<String>::new());
         assert_eq!(
-            head_lines(&render_report_with(inputs, &tables, PRINTED)),
+            head_lines(&render_report_with(inputs, &tables, None, PRINTED)),
             [
                 o.joint_name(),
                 o.origin_label().expect("出どころ"),
@@ -1100,7 +1132,8 @@ fn figure_height(excerpt: &str) -> f64 {
         .expect("高さは数")
 }
 
-/// 抜粋の姿図の高さの上限（400）は、注記 1 つにつき 1 行ぶん（20）低くなり、注記のある抜粋も頁に 2 つ入る。
+/// 抜粋の姿図の高さの上限（400）は、注記 1 つにつき注記 1 行ぶん（`NOTE_LINE_HEIGHT`）低くなり、注記のある抜粋も
+/// 頁に 2 つ入る。
 /// 上限に掛かるいちばん梁せいの大きい外法一定 H 形鋼の梁で、注記の無い継手、表の諸元を保存して今の標準の決め方と違う
 /// 継手（注記 1 つ）、それを c = 15 mm で埋めた継手（注記 2 つ）
 #[test]
@@ -1142,7 +1175,7 @@ fn an_excerpt_lowers_its_figure_by_a_line_for_each_note() {
     let html = render_list_report_with(list, &missing_tables(), PRINTED);
     for (notes, excerpt) in excerpts(&html).into_iter().enumerate() {
         assert_eq!(excerpt_notes(excerpt).len(), notes, "{excerpt}");
-        let cap = 400.0 - 20.0 * notes as f64;
+        let cap = 400.0 - NOTE_LINE_HEIGHT * notes as f64;
         let height = figure_height(excerpt);
         assert!(
             height <= cap && height > cap - 1.0,
