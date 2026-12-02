@@ -219,16 +219,26 @@ impl ShearRatio {
 /// 長期か短期の存在応力の検定比。n = |N|/Ny、m = |M|/My、q = |Q|/Qy（空欄は 0）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnDemandRatios {
+    /// 軸力の比 n
+    pub axial: f64,
+    /// 曲げの比 m
+    pub moment: f64,
     /// 軸力と曲げ n + m
     pub axial_bending: f64,
+    /// 軸力で下げたせん断の許容耐力 Qy·√(1 − n²)。n ≥ 1 なら無い
+    pub reduced_shear: Option<Force>,
     /// せん断 q/√(1 − n²)
     pub shear: ShearRatio,
 }
 
 impl ColumnDemandRatios {
+    /// 表示値。比は小数 2 桁に切り上げ、Qy·√(1 − n²) は許容耐力と同じく有効 3 桁に切り捨て
     fn rounded(self) -> Self {
         Self {
+            axial: display::DEMAND_RATIO.apply(self.axial),
+            moment: display::DEMAND_RATIO.apply(self.moment),
             axial_bending: display::DEMAND_RATIO.apply(self.axial_bending),
+            reduced_shear: self.reduced_shear.map(cap_force),
             shear: self.shear.rounded(),
         }
     }
@@ -906,11 +916,20 @@ fn term_ratios(
     };
     rows.extend([
         Row::Step(n.clone()),
-        Row::Step(m),
+        Row::Step(m.clone()),
         Row::Step(q.clone()),
         Row::Step(axial_bending.clone()),
         check(format!("{name}の軸力と曲げ"), &axial_bending),
     ]);
+    let reduced_shear = (n.value() < 1.0).then(|| {
+        let qy = shown.qy.short_term.as_kn();
+        let qy = if term.long {
+            qy / LONG_OVER_SHORT_DIVISOR
+        } else {
+            qy
+        };
+        Force::kn(qy * (1.0 - n.value().powi(2)).sqrt())
+    });
     let shear = if n.value() < 1.0 {
         let ratio = ratio_step(
             format!("{name}のせん断の検定比"),
@@ -927,7 +946,10 @@ fn term_ratios(
         ShearRatio::ExceededByAxial
     };
     Some(ColumnDemandRatios {
+        axial: n.value(),
+        moment: m.value(),
         axial_bending: axial_bending.value(),
+        reduced_shear,
         shear,
     })
 }

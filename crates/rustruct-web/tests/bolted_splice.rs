@@ -8,9 +8,11 @@ use common::{
     Said, assert_in_order, element, flagged_heads, input_groups, paragraphs, said, text_of,
 };
 use rustruct_calc::bolted_splice::SectionInput;
-use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput};
-use rustruct_calc::bolted_splice::column::{self, ColumnSpliceInput};
-use rustruct_calc::bolted_splice::standard::standard_beam_splice;
+use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput, BeamSpliceSolution};
+use rustruct_calc::bolted_splice::column::{
+    self, ColumnSpliceInput, ColumnSpliceSolution, ShearRatio,
+};
+use rustruct_calc::bolted_splice::standard::{standard_beam_splice, standard_column_splice};
 use rustruct_types::bolted_splice::SpliceList;
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, Forces, Origin, SectionDims, SectionRef, Splice,
@@ -22,9 +24,10 @@ use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
     BoltedSpliceOutcome, Dimension, Fetched, FlangeField, PRIVATE_TABLES_PATH, STANDARD_TABLE_NAME,
-    SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState, TableState, TableStatus,
-    WebField, add_to_list, edit, grade_symbol, kind_symbol, member_tables, origin_label,
-    read_response, render_path, render_path_with, size_symbol, table_path, tables_read,
+    SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState, SpliceSolution,
+    TableState, TableStatus, WebField, add_to_list, edit, grade_symbol, kind_symbol, member_symbol,
+    member_tables, origin_label, read_response, render_path, render_path_with, size_symbol,
+    table_path, tables_read,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -125,6 +128,23 @@ fn outcome(change: impl FnOnce(&mut SpliceInputs)) -> BoltedSpliceOutcome {
     BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default())
 }
 
+/// 押されている切り替えのボタンの文字（ページの順）
+fn pressed(main: &str) -> Vec<String> {
+    elements(main, "button")
+        .into_iter()
+        .filter(|button| markup::count_tags(button, "button", &[("aria-pressed", "true")]) == 1)
+        .map(text_of)
+        .collect()
+}
+
+/// 梁継手の解。無いか柱継手の解なら止まる
+fn beam_solution(outcome: BoltedSpliceOutcome) -> BeamSpliceSolution {
+    match outcome.solution {
+        Some(SpliceSolution::Beam(solution)) => *solution,
+        other => panic!("梁継手の解が無い: {other:?}"),
+    }
+}
+
 fn choose(inputs: &mut SpliceInputs, kind: SectionKind) {
     inputs.set(SpliceField::SectionKind, kind.symbol());
 }
@@ -137,13 +157,8 @@ fn the_section_opens_on_the_rolled_h_400_200_with_its_dimensions_series_and_mark
         &text_of(main),
         &["JIS", "SH", "BH", "断面", "H（mm）", "B（mm）"],
     );
-    // 押されているのは JIS だけ
-    let pressed: Vec<String> = elements(main, "button")
-        .into_iter()
-        .filter(|button| markup::count_tags(button, "button", &[("aria-pressed", "true")]) == 1)
-        .map(text_of)
-        .collect();
-    assert_eq!(pressed, ["JIS"]);
+    // 断面の種類で押されているのは JIS だけ（ほかに押されているのは部材の切り替えの梁）
+    assert_eq!(pressed(main), ["梁", "JIS"]);
     let group = section_group(|_| {});
     assert_eq!(
         field_values(&group),
@@ -608,7 +623,7 @@ fn the_outcome_holds_the_beam_the_splice_and_its_solution() {
         forces: Forces::default(),
     };
     let expected = beam::evaluate(&beam::check(&input).expect("標準の継手は検査を通る"));
-    assert_eq!(o.solution, Some(expected));
+    assert_eq!(o.solution, Some(SpliceSolution::Beam(Box::new(expected))));
 }
 
 /// 断面・級・ボルト・呼び径を変えると埋め直す
@@ -676,10 +691,10 @@ fn a_hand_edit_turns_auto_off_and_turning_it_on_again_restores_the_standard() {
     assert!(!inputs.checked(SpliceField::Auto));
     let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
     assert_eq!(o.origin_label().as_deref(), Some("入れた継手（検定）"));
-    let splice = o.splice.expect("継手を読む");
+    let splice = o.splice.clone().expect("継手を読む");
     assert_eq!(splice.flange.outer.t, Length::mm(22.0));
     assert!(!splice.auto);
-    let solution = o.solution.expect("解を持つ");
+    let solution = beam_solution(o);
     let mut input = BeamSpliceInput {
         section: SectionInput::from(splice.section),
         grade: SteelClass::C400,
@@ -871,11 +886,11 @@ fn the_forces_take_blanks_and_negative_numbers() {
         type_in(i, SpliceField::ShortShear, "-120");
     });
     assert_eq!(said(&o.record).reasons, []);
-    let splice = o.splice.expect("継手を読む");
+    let splice = o.splice.clone().expect("継手を読む");
     assert_eq!(splice.forces.long.m, Some(Moment::knm(-50.0)));
     assert_eq!(splice.forces.long.q, None);
     assert_eq!(splice.forces.short.q, Some(Force::kn(-120.0)));
-    assert!(o.solution.expect("解を持つ").demand.is_some());
+    assert!(beam_solution(o).demand.is_some());
 }
 
 /// 出どころの 5 つの文言。標準の継手の表の呼び名は 1 か所の定数
@@ -2144,7 +2159,7 @@ fn the_page_opens_with_the_performance_and_bolt_tables_of_the_outcome() {
         ],
     );
     let o = outcome(|_| {});
-    let solution = o.solution.clone().expect("解を持つ");
+    let solution = beam_solution(o.clone());
     let s = solution.shown;
     let design = block(&main, "設計用断面");
     assert_eq!(heads(design), ["dZ（cm³）", "dAw（cm²）"]);
@@ -2308,7 +2323,7 @@ fn entering_forces_checks_them_with_the_largest_ratio_on_top() {
     let main = page(enter);
     assert!(!main.contains("存在応力を入れると検定する"), "{main}");
     let o = outcome(enter);
-    let s = o.solution.expect("解を持つ").shown;
+    let s = beam_solution(o).shown;
     let ratios = s.demand.expect("検定する").ratios;
     let short_m = ratios.short_term.moment.expect("短期 M");
     let long_q = ratios.long_term.shear.expect("長期 Q");
@@ -2407,7 +2422,7 @@ fn a_ratio_over_one_is_ng() {
 #[test]
 fn fewer_web_bolts_do_not_transfer_and_name_the_ratios_below_one() {
     let fewer = |i: &mut SpliceInputs| type_in(i, SpliceField::Web(WebField::Rows), "2");
-    let r = outcome(fewer).solution.expect("解を持つ").shown.ratios;
+    let r = beam_solution(outcome(fewer)).shown.ratios;
     assert!(r.web_bolt_shear < r.moment && r.moment < 1.0, "{r:?}");
     assert!(r.web_plate_shear >= 1.0 && r.second_moment >= 1.0 && r.area >= 1.0);
     let main = page(fewer);
@@ -2435,7 +2450,7 @@ fn fewer_web_bolts_do_not_transfer_and_name_the_ratios_below_one() {
 #[test]
 fn an_alpha_j_below_alpha_is_ng() {
     let fewer = |i: &mut SpliceInputs| type_in(i, SpliceField::Flange(FlangeField::Columns), "2");
-    let s = outcome(fewer).solution.expect("解を持つ").shown;
+    let s = beam_solution(outcome(fewer)).shown;
     assert!(!s.alpha_j_holds && !s.base_below_alpha);
     let main = page(fewer);
     let ductile = block(&main, "保有耐力接合");
@@ -2465,7 +2480,7 @@ fn a_narrow_section_has_one_friction_plane_and_may_fail_on_its_base() {
     let o = outcome(narrow);
     let splice = o.splice.clone().expect("継手を読む");
     assert_eq!(splice.flange.inner, None);
-    let s = o.solution.expect("解を持つ").shown;
+    let s = beam_solution(o).shown;
     assert!(s.base_below_alpha && !s.alpha_j_holds);
     let main = page(narrow);
     let ductile = block(&main, "保有耐力接合");
@@ -2502,7 +2517,7 @@ fn a_staggered_flange_is_noted_under_the_layout() {
     let o = outcome(staggered);
     let flange = o.splice.clone().expect("継手を読む").flange;
     assert_eq!((flange.m_f, flange.g2.is_some()), (2, true));
-    let l = o.solution.expect("解を持つ").layout;
+    let l = beam_solution(o).layout;
     let main = page(staggered);
     let layout = block(&main, "ボルト配置の寸法（mm）");
     assert_eq!(notes(layout)[0], "千鳥。材軸方向のピッチは千鳥の向きの間隔");
@@ -2606,4 +2621,541 @@ fn every_table_fits_three_number_columns() {
             .count();
         assert!((1..=3).contains(&numbers), "{caption}: {table:?}");
     }
+}
+
+// 柱継手（Issue #182）
+
+/// 部材を柱にする（ページの関数で）
+fn to_column(inputs: &mut SpliceInputs) {
+    type_in(
+        inputs,
+        SpliceField::Member,
+        &member_symbol(Member::Column).to_string(),
+    );
+}
+
+/// 部材を梁にする（ページの関数で）
+fn to_beam(inputs: &mut SpliceInputs) {
+    type_in(
+        inputs,
+        SpliceField::Member,
+        &member_symbol(Member::Beam).to_string(),
+    );
+}
+
+/// 柱継手の解。無いか梁継手の解なら止まる
+fn column_solution(outcome: BoltedSpliceOutcome) -> ColumnSpliceSolution {
+    match outcome.solution {
+        Some(SpliceSolution::Column(solution)) => *solution,
+        other => panic!("柱継手の解が無い: {other:?}"),
+    }
+}
+
+/// 柱継手の標準の決め方の継手の諸元。クリアランスは 10 mm
+fn column_rules(
+    section: SectionRef,
+    grade: SteelClass,
+    bolt: BoltSpec,
+) -> (FlangeSplice, WebSplice) {
+    let (flange, web, _) =
+        standard_column_splice(&SectionInput::from(section), grade, bolt, Length::mm(10.0))
+            .expect("標準の決め方の範囲");
+    (flange, web)
+}
+
+/// 柱にした初期の画面の、柱の結果の表の見出しの順（存在応力が空欄のとき）
+const COLUMN_CAPTIONS: [&str; 8] = [
+    "設計用断面",
+    "許容耐力",
+    "弱軸まわり",
+    "伝達の比",
+    "保有耐力接合",
+    "柱長さ（m）",
+    "ボルト",
+    "ボルト配置の寸法（mm）",
+];
+
+/// 部材の切り替えは条件の組のいちばん上で、梁・柱の順。初期は梁
+#[test]
+fn the_member_switch_heads_the_conditions_and_opens_on_beam() {
+    let main = page(|_| {});
+    assert_in_order(&text_of(&main), &["梁", "柱", "母材の級", "JIS"]);
+    assert_eq!(pressed(&main), ["梁", "JIS"]);
+    let column = page(to_column);
+    assert_eq!(pressed(&column), ["柱", "JIS"]);
+}
+
+/// 柱にすると、自動入力が柱の標準の決め方で埋め直し、Outcome は部材（柱）と柱継手の解を持つ
+#[test]
+fn switching_to_column_fills_with_the_column_rules_and_solves_the_column() {
+    let section = listed(HSectionList::Rolled, "H-400×200×8×13");
+    let s10t = bolt(BoltKind::S10T, BoltSize::M20);
+    let (flange, web) = column_rules(section, SteelClass::C400, s10t);
+    assert_ne!(
+        (flange, web),
+        initial_rules(),
+        "初期の断面は柱と梁で標準の継手が違う"
+    );
+    let mut inputs = SpliceInputs::new();
+    to_column(&mut inputs);
+    assert_eq!(joint_fields(&inputs), joint_text(&flange, &web));
+    let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+    assert_eq!(o.member, Member::Column);
+    let splice = o.splice.clone().expect("継手を読む");
+    assert_eq!(splice.member, Member::Column);
+    assert_eq!((splice.flange, splice.web), (flange, web));
+    assert_eq!(o.origin_label().as_deref(), Some("標準の決め方"));
+    let input = ColumnSpliceInput {
+        section: SectionInput::from(section),
+        grade: SteelClass::C400,
+        bolt: s10t,
+        clearance: Length::mm(10.0),
+        flange,
+        web,
+        forces: Forces::default(),
+    };
+    let expected = column::evaluate(&column::check(&input).expect("標準の継手は検査を通る"));
+    assert_eq!(column_solution(o), expected);
+    // 梁に戻すと梁の標準の決め方で埋め直す
+    to_beam(&mut inputs);
+    let (beam_texts, shifted) = joint_text(&initial_rules().0, &initial_rules().1);
+    assert_eq!(joint_fields(&inputs), (beam_texts, shifted));
+}
+
+/// 柱の幅厚比種別は柱の値（初期の断面は梁と柱で違う）
+#[test]
+fn the_rank_is_the_column_rank() {
+    let dimensions = ListedHSection::find(HSectionList::Rolled, "H-400×200×8×13")
+        .expect("一覧の断面")
+        .dimensions();
+    let rank = |member| {
+        dimensions
+            .width_thickness_rank(member, SteelClass::C400)
+            .expect("種別がある")
+            .symbol()
+            .to_string()
+    };
+    assert_ne!(rank(Member::Column), rank(Member::Beam));
+    assert_eq!(
+        values_of(&section_group(|_| {}), &["幅厚比種別"]),
+        [rank(Member::Beam)]
+    );
+    assert_eq!(
+        values_of(&section_group(to_column), &["幅厚比種別"]),
+        [rank(Member::Column)]
+    );
+}
+
+/// 柱の結果の表。設計用断面に dA、許容耐力に Ny、弱軸まわり（dZy・Myy）、伝達の比、保有耐力接合（Mu は軸力 0 の
+/// 値）、柱長さ（Lq）。梁長さは出さない。値は Outcome の柱継手の解の表示値と同じ字
+#[test]
+fn a_column_shows_its_performance_tables() {
+    let main = page(to_column);
+    let captions: Vec<String> = elements(&main, "h2").into_iter().map(text_of).collect();
+    // 左の列の性能の表の後に、右の列の姿図とボルトの表
+    let (left, right) = COLUMN_CAPTIONS.split_at(COLUMN_CAPTIONS.len() - 2);
+    assert_eq!(
+        captions,
+        ["フランジ", "ウェブ", "継手"]
+            .iter()
+            .chain(left)
+            .chain(&["継手の姿図（mm）"])
+            .chain(right)
+            .map(|head| head.to_string())
+            .collect::<Vec<_>>()
+    );
+    assert!(!main.contains("梁長さ"), "{main}");
+    let s = column_solution(outcome(to_column)).shown;
+    let design = block(&main, "設計用断面");
+    assert_eq!(heads(design), ["dZ（cm³）", "dAw（cm²）", "dA（cm²）"]);
+    assert_eq!(
+        rows(design),
+        [vec![
+            sig(s.dz.as_cm3(), 3),
+            sig(s.daw.as_cm2(), 4),
+            sig(s.da.as_cm2(), 4)
+        ]]
+    );
+    let allowable = block(&main, "許容耐力");
+    assert_eq!(heads(allowable), ["", "My（kN·m）", "Qy（kN）", "Ny（kN）"]);
+    let j = s.joint;
+    assert_eq!(
+        rows(allowable),
+        [
+            vec![
+                "長期".to_string(),
+                sig(j.my.long_term.as_knm(), 3),
+                sig(j.qy.long_term.as_kn(), 3),
+                sig(j.ny.long_term.as_kn(), 3),
+            ],
+            vec![
+                "短期".to_string(),
+                sig(j.my.short_term.as_knm(), 3),
+                sig(j.qy.short_term.as_kn(), 3),
+                sig(j.ny.short_term.as_kn(), 3),
+            ],
+        ]
+    );
+    assert_eq!(notes(allowable), ["圧縮の座屈と横座屈は部材の検定で見る"]);
+    let weak = block(&main, "弱軸まわり");
+    assert_eq!(heads(weak), ["dZy（cm³）", "Myy（kN·m）"]);
+    assert_eq!(
+        rows(weak),
+        [vec![
+            sig(s.dzy.as_cm3(), 3),
+            sig(s.myy.short_term.as_knm(), 3)
+        ]]
+    );
+    assert_eq!(notes(weak), ["Myy は短期"]);
+    let transfer = block(&main, "伝達の比");
+    assert!(s.transfers);
+    assert_eq!(rows(transfer), [strings(&["伝える", "—", "—"])]);
+    let ductile = block(&main, "保有耐力接合");
+    assert_eq!(
+        notes(ductile),
+        [
+            "Mp は母材の全塑性モーメント",
+            "Mu は軸力 0 の値",
+            "判定は αJ ≧ α（この級で 1.2）"
+        ]
+    );
+    let lengths = block(&main, "柱長さ（m）");
+    assert_eq!(heads(lengths), ["Lq"]);
+    assert_eq!(rows(lengths), [vec![numerus::fixed(s.lq.as_m(), 2)]]);
+    assert_eq!(
+        notes(lengths),
+        ["Lq はせん断に対して保有耐力接合となる最小の柱の長さ"]
+    );
+}
+
+/// 柱にすると存在応力の組に 3 行目「長期 N｜短期 N」と注記。ほかの欄の場所は動かない
+#[test]
+fn a_column_adds_the_axial_row_to_the_forces() {
+    let labels = |group: &str| -> Vec<String> {
+        field_values(group)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect()
+    };
+    let beam = group("存在応力", |_| {});
+    let column = group("存在応力", to_column);
+    assert_eq!(
+        labels(&beam),
+        [
+            "長期 M（kN·m）",
+            "短期 M（kN·m）",
+            "長期 Q（kN）",
+            "短期 Q（kN）"
+        ]
+    );
+    assert_eq!(
+        labels(&column),
+        [
+            "長期 M（kN·m）",
+            "短期 M（kN·m）",
+            "長期 Q（kN）",
+            "短期 Q（kN）",
+            "長期 N（kN）",
+            "短期 N（kN）"
+        ]
+    );
+    assert!(
+        text_of(&column).contains("N は圧縮を正で入れる"),
+        "{column}"
+    );
+    assert!(!text_of(&beam).contains("N は"), "{beam}");
+}
+
+/// 梁と柱を行き来しても、ほかの欄の場所と値は動かず（自動入力が埋めるフランジとウェブと、部材で決まる
+/// 幅厚比種別を除く）、入れた N の文字は梁の間も残って、柱に戻すと出る。梁では N を読まず、検定もしない
+#[test]
+fn going_between_beam_and_column_keeps_the_other_fields_and_the_axial_text() {
+    let base = |i: &mut SpliceInputs| {
+        type_in(i, SpliceField::Clearance, "12");
+        type_in(i, SpliceField::ShortMoment, "80");
+    };
+    let others = |group: &str| -> Vec<(String, String)> {
+        field_values(group)
+            .into_iter()
+            .filter(|(label, _)| label != "幅厚比種別" && !label.contains(" N（"))
+            .collect()
+    };
+    let at = |change: &dyn Fn(&mut SpliceInputs), name: &str| {
+        let mut inputs = SpliceInputs::new();
+        base(&mut inputs);
+        change(&mut inputs);
+        group(name, |i| *i = inputs)
+    };
+    let beam_first = |_: &mut SpliceInputs| {};
+    let to_column_with_n = |i: &mut SpliceInputs| {
+        to_column(i);
+        type_in(i, SpliceField::LongAxial, "1200");
+    };
+    let and_back = |i: &mut SpliceInputs| {
+        to_column_with_n(i);
+        to_beam(i);
+    };
+    let and_column_again = |i: &mut SpliceInputs| {
+        and_back(i);
+        to_column(i);
+    };
+    for name in ["条件", "断面", "存在応力"] {
+        let before = others(&at(&beam_first, name));
+        assert_eq!(others(&at(&to_column_with_n, name)), before, "{name}");
+        assert_eq!(others(&at(&and_back, name)), before, "{name}");
+    }
+    let mut inputs = SpliceInputs::new();
+    base(&mut inputs);
+    and_back(&mut inputs);
+    assert_eq!(inputs.value(SpliceField::LongAxial), "1200");
+    let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+    assert_eq!(o.splice.expect("継手を読む").forces.long.n, None);
+    assert!(!at(&and_back, "存在応力").contains("長期 N"));
+    assert_eq!(
+        values_of(&at(&and_column_again, "存在応力"), &["長期 N（kN）"]),
+        ["1200"]
+    );
+}
+
+/// 柱に存在応力を入れると「軸力と曲げの検定」（n・m・検定比）と「せん断の検定」（Q・Qy√(1 − n²)・検定比）。
+/// 空欄の量は「—」で、N も M も空欄の側は軸力と曲げの行が「—」
+#[test]
+fn entering_column_forces_checks_axial_and_bending_and_the_reduced_shear() {
+    let enter = |i: &mut SpliceInputs| {
+        to_column(i);
+        type_in(i, SpliceField::LongAxial, "500");
+        type_in(i, SpliceField::LongMoment, "-50");
+        type_in(i, SpliceField::ShortShear, "30.5");
+    };
+    let main = page(enter);
+    assert!(!main.contains(">曲げの検定</h2>"), "梁の表は出さない");
+    let s = column_solution(outcome(enter)).shown;
+    let ratios = s.demand.expect("検定する").ratios;
+    let long = ratios.long_term.expect("長期");
+    let short = ratios.short_term.expect("短期");
+    let axial = block(&main, "軸力と曲げの検定");
+    assert_eq!(heads(axial), ["", "n", "m", "検定比", "判定"]);
+    assert_eq!(
+        rows(axial),
+        [
+            vec![
+                "長期".to_string(),
+                numerus::fixed(long.axial, 2),
+                numerus::fixed(long.moment, 2),
+                numerus::fixed(long.axial_bending, 2),
+                "OK".to_string(),
+            ],
+            strings(&["短期", "—", "—", "—", "—"]),
+        ]
+    );
+    assert_eq!(notes(axial), ["n = N/Ny、m = M/My"]);
+    let shear = block(&main, "せん断の検定");
+    assert_eq!(
+        heads(shear),
+        ["", "Q（kN）", "Qy√(1 − n²)（kN）", "検定比", "判定"]
+    );
+    let ShearRatio::Ratio(short_q) = short.shear else {
+        panic!("n < 1")
+    };
+    let reduced = |r: rustruct_calc::bolted_splice::column::ColumnDemandRatios| {
+        sig(r.reduced_shear.expect("n < 1").as_kn(), 3)
+    };
+    assert_eq!(
+        rows(shear),
+        [
+            vec![
+                "長期".to_string(),
+                "—".to_string(),
+                reduced(long),
+                "—".to_string(),
+                "—".to_string(),
+            ],
+            vec![
+                "短期".to_string(),
+                "30.5".to_string(),
+                reduced(short),
+                numerus::fixed(short_q, 2),
+                "OK".to_string(),
+            ],
+        ]
+    );
+    assert_eq!(notes(shear), ["Qy√(1 − n²) は軸力で低減した Qy"]);
+    let largest = long.axial_bending.max(short_q);
+    let by = if long.axial_bending >= short_q {
+        "長期 軸力と曲げ"
+    } else {
+        "短期 せん断"
+    };
+    assert_eq!(
+        paragraphs(block(&main, "最大の検定比")),
+        [numerus::fixed(largest, 2), "OK".to_string(), by.to_string()]
+    );
+    assert_in_order(
+        &text_of(&main),
+        &[
+            "N は圧縮を正で入れる",
+            "最大の検定比",
+            "軸力と曲げの検定",
+            "せん断の検定",
+            "ボルト",
+        ],
+    );
+}
+
+/// N だけを入れても柱は検定する（梁は N の文字を見ない）
+#[test]
+fn an_axial_force_alone_is_checked_on_a_column_only() {
+    let n_only = |i: &mut SpliceInputs| {
+        type_in(i, SpliceField::ShortAxial, "300");
+    };
+    assert!(page(n_only).contains("存在応力を入れると検定する"));
+    let column = page(|i| {
+        to_column(i);
+        n_only(i);
+    });
+    assert!(!column.contains("存在応力を入れると検定する"), "{column}");
+    assert_eq!(rows(block(&column, "軸力と曲げの検定"))[1][4], "OK");
+}
+
+/// n ≥ 1 は、せん断の判定が「軸力で超過」（`ng`）で、Qy√(1 − n²) と検定比は「—」。最大の検定比は NG で、
+/// 決め手は「短期 軸力で超過」
+#[test]
+fn an_axial_force_over_ny_is_told_exceeded_by_axial() {
+    let enter = |i: &mut SpliceInputs| {
+        to_column(i);
+        type_in(i, SpliceField::ShortAxial, "100000");
+        type_in(i, SpliceField::ShortShear, "10");
+    };
+    let main = page(enter);
+    let shear = block(&main, "せん断の検定");
+    assert_eq!(
+        rows(shear)[1],
+        strings(&["短期", "10", "—", "—", "軸力で超過"])
+    );
+    assert_eq!(
+        markup::count_tags(shear, "td", &[("data-state", "error")]),
+        1
+    );
+    let axial = block(&main, "軸力と曲げの検定");
+    assert_eq!(rows(axial)[1][4], "NG");
+    let summary = paragraphs(block(&main, "最大の検定比"));
+    assert_eq!(summary[1..], ["NG", "短期 軸力で超過"]);
+    let s = column_solution(outcome(enter)).shown;
+    let short = s.demand.expect("検定する").ratios.short_term.expect("短期");
+    assert_eq!(summary[0], numerus::fixed(short.axial_bending, 2));
+}
+
+/// 自動入力で埋まった柱継手は、自動入力をオフにしても（欄の値は同じ）性能の表の字が変わらない
+#[test]
+fn turning_auto_off_keeps_the_tables_of_the_filled_column() {
+    let on = page(to_column);
+    let off = page(|i| {
+        to_column(i);
+        type_in(i, SpliceField::Auto, "false");
+    });
+    assert!(off.contains("入れた継手（検定）"), "自動入力がオフでない");
+    assert_eq!(results_text(&off), results_text(&on));
+}
+
+/// 不正な欄（nF = 1）があると、柱の表の値もどれも「—」
+#[test]
+fn an_invalid_field_leaves_the_column_tables_with_dashes() {
+    let main = page(|i| {
+        to_column(i);
+        type_in(i, SpliceField::Flange(FlangeField::Columns), "1");
+        type_in(i, SpliceField::ShortAxial, "100");
+        type_in(i, SpliceField::ShortShear, "100");
+    });
+    for caption in ["許容耐力", "軸力と曲げの検定", "せん断の検定"] {
+        let found = block(&main, caption);
+        assert!(
+            values(found).iter().all(|v| v == "—" || v == "100"),
+            "{caption}: {:?}",
+            rows(found)
+        );
+    }
+    for caption in ["設計用断面", "弱軸まわり", "柱長さ（m）"] {
+        let found = block(&main, caption);
+        assert!(
+            rows(found).concat().iter().all(|v| v == "—"),
+            "{caption}: {:?}",
+            rows(found)
+        );
+    }
+    assert_eq!(paragraphs(block(&main, "最大の検定比")), ["—"]);
+}
+
+/// 柱の表も、どれも数の列が 3 つまで（ADR site-0006）。伝達の比が 1.00 を下回り、存在応力を 6 つとも入れた柱継手で
+#[test]
+fn every_column_table_fits_three_number_columns() {
+    let main = page(|i| {
+        to_column(i);
+        type_in(i, SpliceField::Web(WebField::Rows), "2");
+        for field in [
+            SpliceField::LongMoment,
+            SpliceField::ShortMoment,
+            SpliceField::LongShear,
+            SpliceField::ShortShear,
+            SpliceField::LongAxial,
+            SpliceField::ShortAxial,
+        ] {
+            type_in(i, field, "50");
+        }
+    });
+    let is_number = |text: &str| text.replace(',', "").parse::<f64>().is_ok();
+    for caption in COLUMN_CAPTIONS
+        .iter()
+        .chain(&["軸力と曲げの検定", "せん断の検定"])
+    {
+        let table = rows(block(&main, caption));
+        let numbers = (0..table[0].len())
+            .filter(|&c| {
+                table.iter().all(|row| is_number(&row[c]) || row[c] == "—")
+                    && table.iter().any(|row| is_number(&row[c]))
+            })
+            .count();
+        assert!((1..=3).contains(&numbers), "{caption}: {table:?}");
+    }
+}
+
+/// 柱でウェブのボルトを減らした継手（mW = 2）は ρNw が 1.00 を下回り、伝達の比は「伝えない」と ρNw の値。
+/// ほかに下回った比（ρQb・ρM）は注記に
+#[test]
+fn a_column_with_fewer_web_bolts_names_rho_nw() {
+    let fewer = |i: &mut SpliceInputs| {
+        to_column(i);
+        type_in(i, SpliceField::Web(WebField::Rows), "2");
+    };
+    let s = column_solution(outcome(fewer)).shown;
+    let (r, axial) = (s.ratios, s.axial_ratios);
+    assert!(
+        axial.web < r.web_bolt_shear && r.web_bolt_shear < r.moment && r.moment < 1.0,
+        "{r:?} {axial:?}"
+    );
+    assert!(
+        axial.flange >= 1.0 && r.web_plate_shear >= 1.0 && r.second_moment >= 1.0 && r.area >= 1.0,
+        "{r:?} {axial:?}"
+    );
+    let main = page(fewer);
+    let transfer = block(&main, "伝達の比");
+    assert_eq!(
+        rows(transfer),
+        [vec![
+            "伝えない".to_string(),
+            "ρNw".to_string(),
+            sig(axial.web, 3),
+        ]]
+    );
+    assert_eq!(
+        notes(transfer),
+        [
+            "継手の部位が伝えられる力と、母材の有効断面の許容耐力の比".to_string(),
+            "ρNw はウェブの軸力の比".to_string(),
+            format!(
+                "ほかに 1.00 を下回った比: ρQb {}、ρM {}",
+                sig(r.web_bolt_shear, 3),
+                sig(r.moment, 3)
+            ),
+        ]
+    );
 }

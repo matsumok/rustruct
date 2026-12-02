@@ -78,8 +78,9 @@ pub use bolted_splice::standard_tables::{
 pub use bolted_splice::{
     BoltedSpliceOutcome, Dimension, FlangeField, LIST_KEY, ListChange, ListStore,
     STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState,
-    Storage, StoreError, TableState, UNREAD_KEY, Unread, WebField, add_to_list, edit, grade_symbol,
-    kind_symbol, list_json, origin_label, section_kind, size_symbol, tables_read,
+    SpliceSolution, Storage, StoreError, TableState, UNREAD_KEY, Unread, WebField, add_to_list,
+    edit, grade_symbol, kind_symbol, list_json, member, member_symbol, origin_label, section_kind,
+    size_symbol, tables_read,
 };
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};
