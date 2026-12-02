@@ -8,7 +8,7 @@
 mod common;
 use common::assert_in_order;
 use common::markup::{self, count_tags, element, elements, text_of};
-use rustruct_calc::bolted_splice::display;
+use rustruct_calc::bolted_splice::rounding;
 use rustruct_types::bolted_splice::{
     FixedOuterMarks, Origin, SectionDims, Splice, SpliceList, StandardSpliceRow,
     StandardSpliceTable, StandardTable,
@@ -115,7 +115,7 @@ fn rows(block: &str) -> Vec<Vec<String>> {
 /// 計算の行の値の書き方（手で決めた規則）: 有効 4 桁（規則 A）に丸め、小数の末尾の 0 と小数点を落とす。
 /// 入れた値（400、13）は入れたとおりに出る
 fn four(value: f64) -> String {
-    let text = numerus::significant(display::REPORT_VALUE.apply(value), 4);
+    let text = numerus::significant(rounding::REPORT_VALUE.apply(value), 4);
     let (mantissa, exponent) = match text.find('E') {
         Some(at) => text.split_at(at),
         None => (text.as_str(), ""),

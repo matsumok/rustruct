@@ -4,7 +4,7 @@
 //!
 //! 計算の段は計算核の `stages()` をそのまま書き、ページで計算し直さない。計算の行は名前（記号・単位）・式・値の
 //! 3 つの欄で、式は同じ式の木（`Expr`）から記号の式と数値の式を MathML に書く（[`crate::mathml`]）。式の中の値と
-//! 途中の行の値は有効 4 桁（`display::REPORT_VALUE`）で、末尾の 0 を落とす（入れた値は入れたとおりに出る）。
+//! 途中の行の値は有効 4 桁（`rounding::REPORT_VALUE`）で、末尾の 0 を落とす（入れた値は入れたとおりに出る）。
 //! 画面の結果の表に出る量（結果の行）は、値の欄に画面の表と同じ単位と字を書き、計算核の単位の値は式の最後の行に
 //! 書く。単位は名前の欄に括弧で書き、数に付けない（ADR site-0006 の例外）。
 //!
@@ -13,7 +13,7 @@
 use dioxus::prelude::*;
 use numerus::{FIGURE_SPACE, fixed, point_pads, significant};
 use rustruct_calc::bolted_splice::beam::FlangePattern;
-use rustruct_calc::bolted_splice::{SectionInput, display, required_alpha};
+use rustruct_calc::bolted_splice::{SectionInput, required_alpha, rounding};
 use rustruct_types::bolted_splice::{Forces, Origin, Splice};
 use rustruct_types::h_section::Member;
 use rustruct_types::quantity::Length;
@@ -323,8 +323,8 @@ fn SectionProperties(outcome: BoltedSpliceOutcome) -> Element {
     let (Some(section), Some(solution)) = (outcome.section, outcome.solution.as_ref()) else {
         return rsx! {};
     };
-    let three = |v: f64| significant(display::SECTION_PROPERTY.apply(v), 3);
-    let four = |v: f64| significant(display::SECTION_AREA.apply(v), 4);
+    let three = |v: f64| significant(rounding::SECTION_PROPERTY.apply(v), 3);
+    let four = |v: f64| significant(rounding::SECTION_AREA.apply(v), 4);
     let (full, effective, zpe, area_e) = match solution {
         SpliceSolution::Beam(s) => (s.full, s.effective, s.ultimate.zpe, None),
         SpliceSolution::Column(s) => (s.full, s.effective, s.ultimate.zpe, Some(s.axial.ae)),
@@ -466,7 +466,7 @@ fn JointSpecs(splice: Splice) -> Element {
 /// 計算の行の値の書き方: 有効 4 桁（規則 A）に丸め、小数の末尾の 0 と小数点を落とす。入れた値（400、13）は
 /// 入れたとおりに出る。E の数は仮数の末尾の 0 を落とす
 pub(super) fn report_number(value: f64) -> String {
-    let text = significant(display::REPORT_VALUE.apply(value), 4);
+    let text = significant(rounding::REPORT_VALUE.apply(value), 4);
     let (mantissa, exponent) = match text.find('E') {
         Some(at) => text.split_at(at),
         None => (text.as_str(), ""),
@@ -552,7 +552,7 @@ impl CalcLine {
 /// 存在応力の検定比の字（小数 2 桁に切り上げ、画面の検定の表と同じ字）。求まらない（軸力で超過）ときは「—」
 fn demand_text(ratio: f64) -> String {
     if ratio.is_finite() {
-        tables::demand_ratio_text(display::DEMAND_RATIO.apply(ratio))
+        tables::demand_ratio_text(rounding::DEMAND_RATIO.apply(ratio))
     } else {
         NO_VALUE.to_string()
     }
