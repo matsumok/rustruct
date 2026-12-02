@@ -7,14 +7,14 @@ use common::markup::{self, elements};
 use common::{
     Said, assert_in_order, element, flagged_heads, input_groups, paragraphs, said, text_of,
 };
-use rustruct_calc::bolted_splice::SectionInput;
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput, BeamSpliceSolution};
 use rustruct_calc::bolted_splice::column::{
     self, ColumnSpliceInput, ColumnSpliceSolution, ShearRatio,
 };
 use rustruct_calc::bolted_splice::standard::{standard_beam_splice, standard_column_splice};
+use rustruct_calc::bolted_splice::{Readings, SectionInput};
 use rustruct_types::bolted_splice::{
-    BoltSpec, FixedOuterMarks, FlangeSplice, Forces, Origin, SectionDims, SectionRef,
+    BoltSpec, FixedOuterMarks, FlangeSplice, Forces, Method, Origin, SectionDims, SectionRef,
     StandardSpliceRow, StandardSpliceTable, StandardTable, WebSplice,
 };
 use rustruct_types::bolted_splice::{Splice, SpliceList};
@@ -3017,6 +3017,28 @@ fn a_fixed_outer_beam_table_joint_is_named_by_its_section_with_its_marks_as_note
         edit(i, SpliceField::Flange(FlangeField::OuterThickness), "25", t);
     });
     assert_eq!(o.joint_notes(), Vec::<String>::new());
+}
+
+/// 画面は計算方法の既定（表に合わせる）で、継手の出どころの表に合わせて解く。梁継手の表の継手は標準の継手の表の
+/// 規則、外法一定 H 形鋼の梁継手の表の継手はその表の規則、標準の決め方の継手は式どおり（ADR bolted-splice-0006）
+#[test]
+fn the_page_solves_by_the_default_method_for_the_origin_table() {
+    let state = ready(fake_beam_tables());
+    let (o, _) = outcome_with(&state, |_, _| {});
+    assert_eq!(o.joint_name(), "TEST-1");
+    assert_eq!(
+        beam_solution(o).readings,
+        Readings::new(Method::MATCH_TABLE, Some(StandardTable::Beam))
+    );
+    let (o, _) = outcome_with(&state, |i, t| {
+        edit(i, SpliceField::SectionKind, "S", t);
+        edit(i, SpliceField::FixedOuterSection, FIXED_OUTER_ROW, t);
+    });
+    assert_eq!(
+        beam_solution(o).readings,
+        Readings::new(Method::MATCH_TABLE, Some(StandardTable::FixedOuterBeam))
+    );
+    assert_eq!(beam_solution(outcome(|_| {})).readings, Readings::FORMULA);
 }
 
 /// 表を読み終えたとき、自動入力がオンなら表の値で埋め直し、オフなら欄を変えない。読めなかったときも、オンなら
