@@ -14,7 +14,7 @@ use rustruct_calc::bolted_splice::{
 };
 use rustruct_types::bolted_splice::{
     BoltSpec, BracingRounding, Choice, FlangeSplice, ForceSet, Forces, InnerPlate, Method,
-    OuterPlate, SectionRef, StandardTable, UltimateOrder, WebPlate, WebSplice,
+    OuterPlate, SectionRef, StandardTable, UltimateOrder, WebMomentShare, WebPlate, WebSplice,
 };
 use rustruct_types::h_section::HSection;
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize, FrictionPlanes, allowable_shear};
@@ -2066,4 +2066,174 @@ fn a_chosen_table_reading_off_the_tables_names_only_the_reading() {
         stage_notes(&s.stages(), "横補剛")
             .contains(&"L1・L2 の丸め: 標準の継手の表の規則。m で小数 2 桁に切り上げ".to_string())
     );
+}
+
+fn share(value: f64) -> WebMomentShare {
+    WebMomentShare::new(value).expect("0 以上 1 以下")
+}
+
+fn solve_with_share(input: &BeamSpliceInput, value: f64) -> BeamSpliceSolution {
+    let method = Method {
+        web_share: share(value),
+        ..Method::MATCH_TABLE
+    };
+    evaluate_with(
+        &check(input).expect("検査を通る継手"),
+        Readings::new(method, None),
+    )
+}
+
+/// η を 0.5 にしても、計算方法の既定でも、継手の性能は変わらない
+#[test]
+fn half_share_is_the_default() {
+    for input in [case_1(), case_2()] {
+        let default = solve(&input);
+        let chosen = solve_with_share(&input, 0.5);
+        assert_eq!(chosen.shares, default.shares);
+        assert_eq!(chosen.parts, default.parts);
+        assert_eq!(chosen.shown, default.shown);
+        assert_eq!(chosen.stages(), default.stages());
+    }
+    assert_eq!(Method::MATCH_TABLE.web_share, WebMomentShare::STANDARD);
+    assert_eq!(Method::UNROUNDED.web_share, WebMomentShare::STANDARD);
+    assert_eq!(
+        Readings::new(Method::MATCH_TABLE, None).web_share,
+        WebMomentShare::STANDARD
+    );
+}
+
+/// MW は η に比例し、MF = MyB − MW（η = 0 でウェブは曲げを持たず、η = 1 で Iw/I0 の分だけ持つ）
+#[test]
+fn web_moment_is_proportional_to_share_and_balances() {
+    for input in [case_1(), case_2()] {
+        let at_half = solve_with_share(&input, 0.5);
+        for eta in [0.0, 0.1, 0.25, 0.75, 1.0] {
+            let s = solve_with_share(&input, eta);
+            assert_relative(
+                s.shares.web_moment.as_nmm(),
+                at_half.shares.web_moment.as_nmm() * eta / 0.5,
+                REL,
+                "MW は η に比例",
+            );
+            assert_relative(
+                s.shares.flange_moment.as_nmm() + s.shares.web_moment.as_nmm(),
+                s.base.my.as_nmm(),
+                REL,
+                "MF + MW = MyB",
+            );
+            assert_eq!(s.base.my, at_half.base.my);
+        }
+    }
+}
+
+/// 範囲は 0 以上 1 以下。境は入り、境のすぐ外と数でない値は理由つきで不正
+#[test]
+fn web_share_range_boundaries() {
+    assert_eq!(WebMomentShare::new(0.0).map(WebMomentShare::get), Ok(0.0));
+    assert_eq!(WebMomentShare::new(1.0).map(WebMomentShare::get), Ok(1.0));
+    for out in [
+        -f64::EPSILON,
+        1.0 + f64::EPSILON,
+        -1.0,
+        2.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
+        let error = WebMomentShare::new(out).expect_err("範囲の外");
+        assert_eq!(error.to_string(), "0 以上 1 以下にする");
+    }
+    assert_eq!(WebMomentShare::new(-0.0), WebMomentShare::new(0.0));
+}
+
+fn share_notes(solution: &BeamSpliceSolution) -> Vec<String> {
+    let stages = solution.stages();
+    let stage = stages
+        .iter()
+        .find(|stage| stage.name == "分担")
+        .expect("分担の段");
+    stage
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Note(note) => Some(note.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// η を 0.5 から変えたときだけ、分担の段に変えたことの注記が出る
+#[test]
+fn share_note_appears_only_when_changed() {
+    let input = case_1();
+    assert!(share_notes(&solve(&input)).is_empty());
+    assert!(share_notes(&solve_with_share(&input, 0.5)).is_empty());
+    assert_eq!(
+        share_notes(&solve_with_share(&input, 0.25)),
+        ["ウェブの曲げ負担率 η を計算方法で 0.5 から 0.25 に変えた"]
+    );
+}
+
+/// η = 0 ではウェブが負担する曲げが無く、ウェブの分担に対する比 ρW は求めない（値なし）。
+/// 計算書に ρW の行は無く、判定する比は有限で、伝達の判定は変わらない
+#[test]
+fn zero_share_has_no_web_share_ratio() {
+    for input in [case_1(), case_2()] {
+        let s = solve_with_share(&input, 0.0);
+        assert_eq!(s.shares.web_moment.as_nmm(), 0.0);
+        assert_eq!(s.shown.ratios.web_share, None);
+        assert!(s.shown.ratios.flange_share.is_finite());
+        assert!(s.shown.ratios.moment.is_finite());
+        let has_rho_w = s.stages().iter().flat_map(|stage| &stage.rows).any(
+            |row| matches!(row, Row::Step(step) if step.symbol().is_some_and(|x| x.to_string() == "ρW")),
+        );
+        assert!(!has_rho_w);
+        assert!(
+            solve_with_share(&input, 0.5)
+                .shown
+                .ratios
+                .web_share
+                .is_some()
+        );
+    }
+}
+
+/// 注記の η は rounding の規則（小数 3 桁）で書く
+#[test]
+fn share_note_rounds_the_share() {
+    assert_eq!(
+        share_notes(&solve_with_share(&case_1(), 1.0 / 3.0)),
+        ["ウェブの曲げ負担率 η を計算方法で 0.5 から 0.333 に変えた"]
+    );
+}
+
+/// 標準の継手の表から入れた継手（出どころの表が梁・柱）も、性能は選んだ η で求まる。
+/// 表の規則の読みは η と別で、MW は η に比例し MF = MyB − MW
+#[test]
+fn table_origin_joint_uses_the_chosen_share() {
+    for table in [StandardTable::Beam, StandardTable::Column] {
+        let input = case_1();
+        let checked = check(&input).expect("検査を通る継手");
+        let at = |eta: f64| {
+            let method = Method {
+                web_share: share(eta),
+                ..Method::MATCH_TABLE
+            };
+            evaluate_with(&checked, Readings::new(method, Some(table)))
+        };
+        let (half, quarter) = (at(0.5), at(0.25));
+        assert_eq!(half.shares, solve(&input).shares.clone());
+        assert_relative(
+            quarter.shares.web_moment.as_nmm(),
+            half.shares.web_moment.as_nmm() / 2.0,
+            REL,
+            "表から入れた継手の MW は η に比例",
+        );
+        assert_relative(
+            quarter.shares.flange_moment.as_nmm() + quarter.shares.web_moment.as_nmm(),
+            quarter.base.my.as_nmm(),
+            REL,
+            "MF + MW = MyB",
+        );
+    }
 }

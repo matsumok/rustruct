@@ -4,12 +4,15 @@
 //! 書く。
 
 use rustruct_calc::bolted_splice::column::{
-    ColumnSpliceInput, ColumnSpliceSolution, check, evaluate,
+    ColumnSpliceInput, ColumnSpliceSolution, check, evaluate, evaluate_with,
 };
-use rustruct_calc::bolted_splice::standard::{OutOfRange, StandardNote, standard_column_splice};
-use rustruct_calc::bolted_splice::{Field, InvalidInput, Reason, SectionInput, Warning};
+use rustruct_calc::bolted_splice::standard::{
+    OutOfRange, StandardNote, standard_column_splice, standard_column_splice_with,
+};
+use rustruct_calc::bolted_splice::{Field, InvalidInput, Readings, Reason, SectionInput, Warning};
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, Forces, InnerPlate, OuterPlate, SectionRef, WebPlate, WebSplice,
+    BoltSpec, FlangeSplice, Forces, InnerPlate, OuterPlate, SectionRef, WebMomentShare, WebPlate,
+    WebSplice,
 };
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -402,4 +405,52 @@ fn shallow_section_widens_the_rows_and_shifts() {
     assert!(web.shifted);
     let l3_min = 2.0 * (40.0 + 60.0 * f64::from(web.n_w - 1) + 40.0) + CLEARANCE;
     assert_eq!(web.plate.length, mm(l3_min + 60.0));
+}
+
+/// η = 0.5 の柱継手の標準の決め方は既存の入口と同じ。η を変えた決め方は、その η で性能を計算して
+/// 伝達の比がすべて 1.00 以上で、η = 0 と 0.5 と 1 で決め方が変わる
+#[test]
+fn share_passes_through_the_column_decision() {
+    let bolt = bolt(BoltKind::S10T, BoltSize::M22);
+    let section = built_up(500.0, 250.0, 12.0, 22.0);
+    let grade = SteelClass::C490;
+    assert_eq!(
+        standard_column_splice_with(
+            &section,
+            grade,
+            bolt,
+            mm(CLEARANCE),
+            WebMomentShare::STANDARD
+        ),
+        decide(section, grade, bolt)
+    );
+    let mut decisions = Vec::new();
+    for eta in [0.0, 0.5, 1.0] {
+        let share = WebMomentShare::new(eta).unwrap();
+        let decided = standard_column_splice_with(&section, grade, bolt, mm(CLEARANCE), share)
+            .expect("決まる");
+        let input = ColumnSpliceInput {
+            section,
+            grade,
+            bolt,
+            clearance: mm(CLEARANCE),
+            flange: decided.0,
+            web: decided.1,
+            forces: Forces::default(),
+        };
+        let checked = check(&input).expect("検査を通る");
+        let readings = Readings {
+            web_share: share,
+            ..Readings::FORMULA
+        };
+        let solution = evaluate_with(&checked, readings);
+        assert!(
+            solution.shown.transfers,
+            "η = {eta}: {:?}",
+            solution.shown.ratios
+        );
+        decisions.push(decided);
+    }
+    assert_ne!(decisions[0], decisions[1]);
+    assert_ne!(decisions[1], decisions[2]);
 }

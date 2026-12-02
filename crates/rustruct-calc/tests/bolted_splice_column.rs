@@ -16,8 +16,8 @@ use rustruct_calc::bolted_splice::{Field, Readings, Reason, SectionInput};
 use rustruct_types::bolted_splice::{
     BoltSpec, Choice, FlangeForceRounding, FlangeSplice, ForceSet, Forces, InnerPlate, Method,
     Origin, OuterPlate, SectionDims, SectionRef, StandardSpliceRow, StandardSpliceTable,
-    StandardTable, TABLE_CLEARANCE, TableException, TableGoverns, WeakAxisHoles, WebPlate,
-    WebSplice,
+    StandardTable, TABLE_CLEARANCE, TableException, TableGoverns, WeakAxisHoles, WebMomentShare,
+    WebPlate, WebSplice,
 };
 use rustruct_types::h_section::HSection;
 use rustruct_types::h_section::HSectionList;
@@ -1409,4 +1409,35 @@ fn the_exception_can_be_left_unused_alone() {
         solve_from(&input, unused, &marked),
         solve_from(&input, Method::MATCH_TABLE, &unmarked)
     );
+}
+
+/// η = 0 の柱継手: ウェブが負担する曲げが無く、ウェブの分担に対する比 ρW は求めない（値なし）。
+/// 軸力の伝達の行は ρF の次に続き、判定する比は有限
+#[test]
+fn zero_share_has_no_web_share_ratio_in_a_column() {
+    let input = case();
+    let checked = check(&input).expect("検査を通る継手");
+    let method = Method {
+        web_share: WebMomentShare::new(0.0).unwrap(),
+        ..Method::MATCH_TABLE
+    };
+    let s = evaluate_with(&checked, Readings::new(method, None));
+    assert_eq!(s.shown.ratios.web_share, None);
+    assert!(s.shown.ratios.moment.is_finite());
+    let stages = s.stages();
+    let transfer = stage(&stages, "伝達の比");
+    let symbols: Vec<String> = transfer
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Step(step) => step.symbol().map(|x| x.to_string()),
+            _ => None,
+        })
+        .collect();
+    let at = |name: &str| symbols.iter().position(|x| x == name).unwrap();
+    assert!(!symbols.iter().any(|x| x == "ρW"));
+    assert_eq!(at("ρNf"), at("ρF") + 1);
+    assert_eq!(at("ρNw"), at("ρNf") + 1);
+    let at_half = solve(&input);
+    assert!(at_half.shown.ratios.web_share.is_some());
 }

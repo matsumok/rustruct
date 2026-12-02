@@ -13,9 +13,11 @@ use rustruct_types::quantity::{
 use rustruct_types::report::{Check, Expr, Relation, Row, Stage, Step, Symbol};
 use rustruct_types::steel::{SteelClass, SteelGrade};
 
+use rustruct_types::bolted_splice::WebMomentShare;
+
 use super::standard::{
     CLEARANCE_MAX, END_DISTANCE, FLANGE_PITCH, FLANGE_PITCH_STAGGERED, OUTER_PLATE_ONLY_WIDTH,
-    SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_MOMENT_SHARE, WEB_PITCH,
+    SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_PITCH,
 };
 use super::{
     Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Readings,
@@ -752,8 +754,8 @@ pub struct TransferRatios {
     pub area: f64,
     /// 参考: η どおりの分担に対するフランジの比 MF,cap/MF
     pub flange_share: f64,
-    /// 参考: η どおりの分担に対するウェブの比 MW,cap/MW
-    pub web_share: f64,
+    /// 参考: η どおりの分担に対するウェブの比 MW,cap/MW。ウェブが負担する曲げが無い（η = 0）ときは `None`
+    pub web_share: Option<f64>,
 }
 
 impl TransferRatios {
@@ -777,7 +779,7 @@ impl TransferRatios {
             second_moment: r(self.second_moment),
             area: r(self.area),
             flange_share: r(self.flange_share),
-            web_share: r(self.web_share),
+            web_share: self.web_share.map(r),
         }
     }
 }
@@ -1198,6 +1200,16 @@ impl CommonStages {
     }
 }
 
+/// ウェブの曲げ負担率 η を既定の 0.5 から変えているときの、計算書の分担の段の注記
+fn web_share_note(share: WebMomentShare) -> Option<String> {
+    (share != WebMomentShare::STANDARD).then(|| {
+        format!(
+            "ウェブの曲げ負担率 η を計算方法で 0.5 から {} に変えた",
+            rounding::WEB_SHARE_NOTE.apply(share.get())
+        )
+    })
+}
+
 /// 梁継手と柱継手に共通の性能。柱継手は梁継手と同じ欄の入力をこの形で渡す。`readings` は Mu・αJ の丸めの順だけを使う
 pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> Common {
     let section = input.section.dimensions();
@@ -1458,7 +1470,7 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
         "ウェブの曲げの分担",
         sym::MW,
         "N·mm",
-        inp(sym::ETA, WEB_MOMENT_SHARE) * (leaf(&iw) / leaf(&i0)) * leaf(&my_b),
+        inp(sym::ETA, readings.web_share.get()) * (leaf(&iw) / leaf(&i0)) * leaf(&my_b),
     );
     let mf = step(
         "フランジの曲げの分担",
@@ -1467,14 +1479,15 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
         leaf(&my_b) - leaf(&mw),
     );
     let qw = step("ウェブのせん断の分担", sym::QW, "N", leaf(&qy_b));
-    let share_stage = Stage::new(
-        "分担",
-        vec![
-            Row::Step(mw.clone()),
-            Row::Step(mf.clone()),
-            Row::Step(qw.clone()),
-        ],
-    );
+    let mut share_rows = vec![
+        Row::Step(mw.clone()),
+        Row::Step(mf.clone()),
+        Row::Step(qw.clone()),
+    ];
+    if let Some(note) = web_share_note(readings.web_share) {
+        share_rows.push(Row::Note(note));
+    }
+    let share_stage = Stage::new("分担", share_rows);
 
     let b1_leaf = || inp(sym::B1, b1);
     let t1_leaf = || inp(sym::T1, t1);
@@ -1752,11 +1765,14 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
         sym::RHO_F,
         leaf(&mf_cap) / leaf(&mf),
     );
-    let rho_w = ratio_step(
-        "ウェブの分担に対する比（参考）",
-        sym::RHO_W,
-        leaf(&mw_cap) / leaf(&mw),
-    );
+    let web_carries_moment = mw.value() > 0.0;
+    let rho_w = web_carries_moment.then(|| {
+        ratio_step(
+            "ウェブの分担に対する比（参考）",
+            sym::RHO_W,
+            leaf(&mw_cap) / leaf(&mw),
+        )
+    });
     let ratio_check = |name: &str, ratio: &Step| {
         Row::Check(Check::new(
             name,
@@ -1767,27 +1783,32 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
             Expr::num(1.0),
         ))
     };
-    let transfer_stage = Stage::new(
-        "伝達の比",
-        vec![
-            Row::Step(pl_if),
-            Row::Step(pl_iw),
-            Row::Step(pl_af),
-            Row::Step(pl_aw),
-            Row::Step(rho_m.clone()),
-            Row::Step(rho_qb.clone()),
-            Row::Step(rho_qp.clone()),
-            Row::Step(rho_i.clone()),
-            Row::Step(rho_a.clone()),
-            Row::Step(rho_f.clone()),
-            Row::Step(rho_w.clone()),
-            ratio_check("曲げ", &rho_m),
-            ratio_check("ウェブのボルトのせん断", &rho_qb),
-            ratio_check("ウェブ添板のせん断", &rho_qp),
-            ratio_check("断面二次モーメント", &rho_i),
-            ratio_check("断面積", &rho_a),
-        ],
-    );
+    let mut transfer_rows = vec![
+        Row::Step(pl_if),
+        Row::Step(pl_iw),
+        Row::Step(pl_af),
+        Row::Step(pl_aw),
+        Row::Step(rho_m.clone()),
+        Row::Step(rho_qb.clone()),
+        Row::Step(rho_qp.clone()),
+        Row::Step(rho_i.clone()),
+        Row::Step(rho_a.clone()),
+        Row::Step(rho_f.clone()),
+    ];
+    transfer_rows.extend(rho_w.iter().cloned().map(Row::Step));
+    transfer_rows.extend([
+        ratio_check("曲げ", &rho_m),
+        ratio_check("ウェブのボルトのせん断", &rho_qb),
+        ratio_check("ウェブ添板のせん断", &rho_qp),
+        ratio_check("断面二次モーメント", &rho_i),
+        ratio_check("断面積", &rho_a),
+    ]);
+    if !web_carries_moment {
+        transfer_rows.push(Row::Note(
+            "ウェブが負担する曲げが無い（η = 0）ので、ウェブの分担に対する比 ρW は求めない".into(),
+        ));
+    }
+    let transfer_stage = Stage::new("伝達の比", transfer_rows);
 
     let limits = ductility(input.grade);
     let sigma_u_leaf = || leaf(&sigma_u);
@@ -2118,7 +2139,7 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
         second_moment: rho_i.value(),
         area: rho_a.value(),
         flange_share: rho_f.value(),
-        web_share: rho_w.value(),
+        web_share: rho_w.as_ref().map(Step::value),
     };
     let layout = layout(input, pattern);
     let warnings = warnings(input, &layout);

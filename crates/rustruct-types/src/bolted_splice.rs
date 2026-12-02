@@ -221,6 +221,9 @@ pub struct Method {
     pub flange_forces: Choice<FlangeForceRounding>,
     /// 表の値を正とする例外（表の行の印 [`TableGoverns`]）
     pub table_exception: Choice<TableException>,
+    /// ウェブの曲げ負担率 η。標準の継手の表に規則が無いので、表に合わせる組も丸めない組も 0.5
+    /// （[`WebMomentShare::STANDARD`]）
+    pub web_share: WebMomentShare,
 }
 
 impl Method {
@@ -231,6 +234,7 @@ impl Method {
         weak_holes: Choice::MatchTable,
         flange_forces: Choice::MatchTable,
         table_exception: Choice::MatchTable,
+        web_share: WebMomentShare::STANDARD,
     };
 
     /// 丸めない: どの継手も、どの項目も式どおり
@@ -240,6 +244,7 @@ impl Method {
         weak_holes: Choice::Always(WeakAxisHoles::Deduct),
         flange_forces: Choice::Always(FlangeForceRounding::Unrounded),
         table_exception: Choice::Always(TableException::Unused),
+        web_share: WebMomentShare::STANDARD,
     };
 }
 
@@ -303,6 +308,50 @@ pub enum FlangeForceRounding {
 pub enum TableException {
     /// 使わない: 印のある継手も計算どおり
     Unused,
+}
+
+/// ウェブの曲げ負担率 η。0 以上 1 以下で、範囲の外は作れない。標準の決め方と継手の性能の
+/// MW = η·(Iw/I0)·MyB に使う。表から入れた継手の諸元は η で変わらない
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WebMomentShare(f64);
+
+/// η が 0 以上 1 以下の数でない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WebMomentShareOutOfRange;
+
+impl fmt::Display for WebMomentShareOutOfRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("0 以上 1 以下にする")
+    }
+}
+
+impl std::error::Error for WebMomentShareOutOfRange {}
+
+impl WebMomentShare {
+    /// 既定の η = 0.5
+    pub const STANDARD: Self = Self(0.5);
+
+    /// 0 以上 1 以下の数から作る。NaN と範囲の外は [`WebMomentShareOutOfRange`]
+    pub fn new(value: f64) -> Result<Self, WebMomentShareOutOfRange> {
+        if (0.0..=1.0).contains(&value) {
+            // -0.0 を 0.0 にそろえ、等しい値は同じ Hash になる
+            Ok(Self(value + 0.0))
+        } else {
+            Err(WebMomentShareOutOfRange)
+        }
+    }
+
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl Eq for WebMomentShare {}
+
+impl std::hash::Hash for WebMomentShare {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.to_bits().hash(state);
+    }
 }
 
 /// 存在応力の長期と短期の組。

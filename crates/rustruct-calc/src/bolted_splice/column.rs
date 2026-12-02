@@ -393,10 +393,14 @@ fn inner_line_factor(pattern: FlangePattern) -> Option<f64> {
 /// 計算書の行の位置。共通の段の記号 `symbol` の行の次。柱の行はこの行に続けて置くので、共通の段から
 /// この行が無くなれば、黙って位置を変えずに止まる
 fn after_symbol(rows: &[Row], symbol: Symbol) -> usize {
-    rows.iter()
-        .position(|row| matches!(row, Row::Step(step) if step.symbol() == Some(symbol)))
+    position_of_symbol(rows, symbol)
         .map(|i| i + 1)
         .unwrap_or_else(|| panic!("共通の段に記号 {symbol} の行が無い"))
+}
+
+fn position_of_symbol(rows: &[Row], symbol: Symbol) -> Option<usize> {
+    rows.iter()
+        .position(|row| matches!(row, Row::Step(step) if step.symbol() == Some(symbol)))
 }
 
 /// 検査を通った柱継手の性能。標準の継手の表に無い継手として、どの項目も式どおりに求める
@@ -554,7 +558,9 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
         sym::RHO_NW,
         leaf(&nw_cap) / leaf(&nw),
     );
-    let at = after_symbol(&common.transfer.rows, bsym::RHO_W);
+    let web_ratio_row =
+        position_of_symbol(&common.transfer.rows, bsym::RHO_W).map_or(bsym::RHO_F, |_| bsym::RHO_W);
+    let at = after_symbol(&common.transfer.rows, web_ratio_row);
     common.transfer.rows.splice(
         at..at,
         [Row::Step(rho_nf.clone()), Row::Step(rho_nw.clone())],

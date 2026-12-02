@@ -6,7 +6,7 @@
 use std::fmt;
 
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, Forces, InnerPlate, OuterPlate, WebPlate, WebSplice,
+    BoltSpec, FlangeSplice, Forces, InnerPlate, OuterPlate, WebMomentShare, WebPlate, WebSplice,
 };
 use rustruct_types::high_strength_bolt::{BoltKind, FrictionPlanes, allowable_shear};
 use rustruct_types::quantity::Length;
@@ -14,7 +14,7 @@ use rustruct_types::steel::SteelClass;
 
 use super::beam::{self, BeamSpliceInput, FlangePattern, UltimateMoment};
 use super::column::{self, ColumnSpliceInput};
-use super::{InvalidInput, SectionInput, min_edge_distance, rounding};
+use super::{InvalidInput, Readings, SectionInput, min_edge_distance, rounding};
 
 /// フランジの材軸方向のピッチ p（2 列・4 列）
 pub const FLANGE_PITCH: Length = Length::mm(60.0);
@@ -24,8 +24,6 @@ pub const FLANGE_PITCH_STAGGERED: Length = Length::mm(45.0);
 pub const WEB_PITCH: Length = Length::mm(60.0);
 /// はしあき e。母材の端から第 1 ボルト、添板の端から最後のボルトとも
 pub const END_DISTANCE: Length = Length::mm(40.0);
-/// ウェブの曲げ負担率 η
-pub const WEB_MOMENT_SHARE: f64 = 0.5;
 /// 半ピッチずらしでウェブ添板の長さの最小に足す長さ
 pub const SHIFT_EXTRA_LENGTH: Length = Length::mm(60.0);
 /// クリアランスの上限
@@ -204,6 +202,22 @@ pub fn standard_beam_splice(
     bolt: BoltSpec,
     clearance: Length,
 ) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
+    standard_beam_splice_with(section, grade, bolt, clearance, WebMomentShare::STANDARD)
+}
+
+/// [`standard_beam_splice`] を、ウェブの曲げ負担率 `web_share`（η）で決める。
+/// η は決めるときの分担 ZeF = (1 − η·Iw/I0)·Ze、ZeW = η·(Iw/I0)·Ze と、決めた継手の性能の判定に使う
+pub fn standard_beam_splice_with(
+    section: &SectionInput,
+    grade: SteelClass,
+    bolt: BoltSpec,
+    clearance: Length,
+    web_share: WebMomentShare,
+) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
+    let readings = Readings {
+        web_share,
+        ..Readings::FORMULA
+    };
     let judge = |grade, bolt, flange, web| {
         let input = BeamSpliceInput {
             section: *section,
@@ -215,7 +229,7 @@ pub fn standard_beam_splice(
             forces: Forces::default(),
         };
         let checked = beam::check(&input).map_err(|invalid| OutOfRange::Rule(invalid[0]))?;
-        let solution = beam::evaluate(&checked);
+        let solution = beam::evaluate_with(&checked, readings);
         let shown = &solution.shown;
         Ok(Verdict {
             alpha_j_holds: shown.alpha_j_holds,
@@ -224,7 +238,15 @@ pub fn standard_beam_splice(
             plates_break_first: plates_break_first(&solution.ultimate),
         })
     };
-    standard_splice(Member::Beam, section, grade, bolt, clearance, &judge)
+    standard_splice(
+        Member::Beam,
+        section,
+        grade,
+        bolt,
+        clearance,
+        web_share,
+        &judge,
+    )
 }
 
 /// 柱継手の諸元を標準の決め方で決める。決めた継手は [`column::check`] を通り、[`column::evaluate`] の
@@ -241,6 +263,21 @@ pub fn standard_column_splice(
     bolt: BoltSpec,
     clearance: Length,
 ) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
+    standard_column_splice_with(section, grade, bolt, clearance, WebMomentShare::STANDARD)
+}
+
+/// [`standard_column_splice`] を、ウェブの曲げ負担率 `web_share`（η）で決める
+pub fn standard_column_splice_with(
+    section: &SectionInput,
+    grade: SteelClass,
+    bolt: BoltSpec,
+    clearance: Length,
+    web_share: WebMomentShare,
+) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
+    let readings = Readings {
+        web_share,
+        ..Readings::FORMULA
+    };
     let judge = |grade, bolt, flange, web| {
         let input = ColumnSpliceInput {
             section: *section,
@@ -252,7 +289,7 @@ pub fn standard_column_splice(
             forces: Forces::default(),
         };
         let checked = column::check(&input).map_err(|invalid| OutOfRange::Rule(invalid[0]))?;
-        let solution = column::evaluate(&checked);
+        let solution = column::evaluate_with(&checked, readings);
         let shown = &solution.shown;
         Ok(Verdict {
             alpha_j_holds: shown.alpha_j_holds,
@@ -261,7 +298,15 @@ pub fn standard_column_splice(
             plates_break_first: plates_break_first(&solution.ultimate),
         })
     };
-    standard_splice(Member::Column, section, grade, bolt, clearance, &judge)
+    standard_splice(
+        Member::Column,
+        section,
+        grade,
+        bolt,
+        clearance,
+        web_share,
+        &judge,
+    )
 }
 
 /// 梁継手と柱継手の標準の決め方の共通の筋。弱い側（F8T、490 級）は、同じ部位・断面・呼び径の強い側の継手を
@@ -273,12 +318,13 @@ fn standard_splice(
     grade: SteelClass,
     bolt: BoltSpec,
     clearance: Length,
+    web_share: WebMomentShare,
     judge: &impl Fn(SteelClass, BoltSpec, FlangeSplice, WebSplice) -> Result<Verdict, OutOfRange>,
 ) -> Result<(FlangeSplice, WebSplice, StandardNote), OutOfRange> {
-    let rules = Rules::new(member, *section, grade, bolt, clearance)?;
+    let rules = Rules::new(member, *section, grade, bolt, clearance, web_share)?;
     let bounds = stronger_sides(grade, bolt)
         .filter_map(|(grade, bolt)| {
-            standard_splice(member, section, grade, bolt, clearance, judge).ok()
+            standard_splice(member, section, grade, bolt, clearance, web_share, judge).ok()
         })
         .fold(Bounds::FIRST, |bounds, (flange, web, _)| Bounds {
             n_f: bounds.n_f.max(flange.n_f),
@@ -426,6 +472,8 @@ struct Rules {
     rs_web: f64,
     /// クリアランス c [mm]
     clearance: f64,
+    /// ウェブの曲げ負担率 η
+    web_share: f64,
 }
 
 impl Rules {
@@ -436,6 +484,7 @@ impl Rules {
         grade: SteelClass,
         bolt: BoltSpec,
         clearance: Length,
+        web_share: WebMomentShare,
     ) -> Result<Self, OutOfRange> {
         let width = section.nominal_width();
         let row = width_row(section).ok_or(if section.is_built_up() {
@@ -490,6 +539,7 @@ impl Rules {
             rs_flange: rs(flange_planes),
             rs_web: rs(FrictionPlanes::Two),
             clearance: clearance.as_mm(),
+            web_share: web_share.get(),
         })
     }
 
@@ -593,7 +643,7 @@ impl Rules {
         bounds: Bounds,
         previous: Option<&Decided>,
     ) -> Result<Decided, OutOfRange> {
-        let web_share = WEB_MOMENT_SHARE * self.iw / self.i0;
+        let web_share = self.web_share * self.iw / self.i0;
         let ze_f = (1.0 - web_share) * ze;
         let ze_w = web_share * ze;
         let arm = self.hh - self.tf;
