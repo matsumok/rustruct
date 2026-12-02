@@ -17,16 +17,17 @@ use dioxus::prelude::*;
 
 use rustruct_types::bolted_splice::SpliceList;
 
+use crate::App;
 use crate::inputs::{Field, Inputs};
-use crate::{App, SpliceListState, TableState};
+use crate::{Opening, SpliceListState, TableState};
 
 /// `path`（`/tools` など）を開いたときのページ全体の HTML。
 pub fn render_path(path: &str) -> String {
     render_path_with(path, ())
 }
 
-/// 描く前に根の context に置くもの。値の置き場（`SlabInputs` など）、高力ボルト継手の標準の継手の表の状態、
-/// 継手リスト（`SpliceList` か `SpliceListState`）、その組（`(inputs, tables)`）。`()` は何も置かない
+/// 描く前に根の context に置くもの。値の置き場（`SlabInputs` など）、高力ボルト継手の標準の継手の表の状態と
+/// 継手リスト（リストかその状態）と継手の画面で開く継手、その組（`(inputs, tables)`）。`()` は何も置かない
 pub trait RootContexts {
     fn provide(self, dom: &VirtualDom);
 }
@@ -54,6 +55,12 @@ impl RootContexts for SpliceList {
 }
 
 impl RootContexts for SpliceListState {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
+impl RootContexts for Opening {
     fn provide(self, dom: &VirtualDom) {
         dom.provide_root_context(self);
     }

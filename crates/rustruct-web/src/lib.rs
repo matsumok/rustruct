@@ -79,11 +79,12 @@ pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };
 pub use bolted_splice::{
-    BoltedSpliceOutcome, Dimension, FlangeField, LIST_KEY, ListChange, ListStore,
-    STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState,
-    SpliceSolution, Storage, StoreError, TableState, UNREAD_KEY, Unread, WebField, add_to_list,
-    edit, grade_symbol, kind_symbol, list_json, member, member_symbol, origin_label, section_kind,
-    size_symbol, tables_read,
+    BoltedSpliceOutcome, Differs, Dimension, FlangeField, ImportStep, LIST_KEY, ListChange,
+    ListStore, Opened, Opening, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure,
+    SpliceInputs, SpliceListState, SpliceSolution, Storage, StoreError, TableState, UNREAD_KEY,
+    Unread, WebField, add_to_list, edit, export_file_name, export_json, grade_symbol, import,
+    kind_symbol, list_json, member, member_symbol, open, origin_label, read_list, replace_question,
+    rewrite_in_list, section_kind, size_symbol, standard_differs, tables_read,
 };
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};

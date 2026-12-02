@@ -7,20 +7,31 @@
 //! から読む。行・表・「まだ無い」もそれから描く。
 //!
 //! 継手の性能は保存せず、描くたびに計算核で計算する（導出できる値は保存しない）。
+//!
+//! リストは保存形式の JSON（ADR bolted-splice-0001）のファイルに書き出し（[`export_json`]）、読み込んで置き換える
+//! （[`import`]、Issue #184）。行の「開く」は継手を継手の画面へ渡し（[`OpenSlot`]。住所には載せない）、継手の画面が
+//! その継手を書き換える（[`ListChange::Rewrite`]）。
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
+use dioxus_primitives::alert_dialog::{
+    AlertDialogAction, AlertDialogActions, AlertDialogCancel, AlertDialogContent,
+    AlertDialogDescription, AlertDialogRoot, AlertDialogTitle,
+};
 use numerus::{fixed, significant};
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput};
 use rustruct_calc::bolted_splice::column::{self, ColumnSpliceInput, ShearRatio};
 use rustruct_calc::bolted_splice::{InvalidInput, SectionInput};
-use rustruct_types::bolted_splice::{Origin, Splice, SpliceList, StandardTable};
+use rustruct_types::bolted_splice::{
+    FileError, Loaded, Origin, Rejected, Splice, SpliceList, SpliceListFile, StandardTable,
+};
 use rustruct_types::h_section::Member;
 use rustruct_types::quantity::Length;
 
 use super::storage::{ListStore, Saving, Storage, Unread};
-use super::{designation, joint_name, millimetres, origin_label};
+use super::{designation, joint_name, millimetres, origin_label, standard_differs, use_tables};
 use crate::Route;
 use crate::page::Page;
 use crate::sheet::{
@@ -28,6 +39,9 @@ use crate::sheet::{
 };
 use crate::sheet::{SheetCheck, SheetInput};
 use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
+
+#[cfg(target_arch = "wasm32")]
+mod browser;
 
 /// リストを変える操作。どれも [`SpliceListState::change`] を通す（そこで保存する）
 #[derive(Debug, Clone, PartialEq)]
@@ -46,23 +60,31 @@ pub enum ListChange {
     Remark(u32, String),
     /// id の継手の「詳細を印刷する」の印を替える
     Detailed(u32, bool),
+    /// 読み込んだファイルでリストを置き換える。読めなかった継手は理由と一緒に覚える（Issue #184）
+    Replace(Box<Loaded>),
+    /// id の継手を、継手の画面で開いて直した継手に書き換える。id・備考・詳細の印は今のリストのまま（Issue #184）
+    Rewrite(u32, Box<Splice>),
 }
 
-/// 継手リストの状態。リストと、直前に消した継手（元に戻すための、消した位置と継手）と、保存先の様子
+/// 継手リストの状態。リストと、直前に消した継手（元に戻すための、消した位置と継手）と、保存先の様子と、最後に
+/// 読み込んだファイルで読めなかった継手
 #[derive(Debug, Clone, Default)]
 pub struct SpliceListState {
     list: SpliceList,
     removed: Option<(usize, Splice)>,
     saving: Saving,
+    rejected: Vec<Rejected>,
 }
 
-/// リスト・消した継手・保存先の様子（どこに覚えているか、読めなかった保存）で比べる。保存先そのものは比べない
+/// リスト・消した継手・保存先の様子（どこに覚えているか、読めなかった保存）・読み込んだファイルで読めなかった継手で
+/// 比べる。保存先そのものは比べない
 impl PartialEq for SpliceListState {
     fn eq(&self, other: &Self) -> bool {
         self.list == other.list
             && self.removed == other.removed
             && self.storage() == other.storage()
             && self.unread() == other.unread()
+            && self.rejected == other.rejected
     }
 }
 
@@ -73,6 +95,7 @@ impl SpliceListState {
             list,
             removed: None,
             saving: Saving::default(),
+            rejected: Vec::new(),
         }
     }
 
@@ -85,6 +108,7 @@ impl SpliceListState {
             list: opened.list,
             removed: None,
             saving: opened.saving,
+            rejected: Vec::new(),
         }
     }
 
@@ -136,7 +160,13 @@ impl SpliceListState {
         self.removed.is_some()
     }
 
-    /// リストを変える 1 つの入口。変えたら保存する。足した継手と戻した継手は、その id を返す（ほかは `None`）。
+    /// 最後に読み込んだファイルで読めなかった継手。ファイルの中の順。次に読み込むまで残す
+    pub fn rejected(&self) -> &[Rejected] {
+        &self.rejected
+    }
+
+    /// リストを変える 1 つの入口。変えたら保存する。足した継手と戻した継手と書き換えた継手は、その id を返す
+    /// （ほかは `None`。書き換える id が無ければ何もせず `None`）。
     /// 消すと消した継手を覚え、元に戻す以外のどの操作でも忘れる（戻せるのは次の操作までの直前の 1 回だけ）
     pub fn change(&mut self, change: ListChange) -> Option<u32> {
         let changed = self.apply(change);
@@ -165,18 +195,110 @@ impl SpliceListState {
             ListChange::Detailed(id, detailed) => {
                 self.list.set_detailed(id, detailed);
             }
+            ListChange::Replace(loaded) => {
+                let Loaded { list, rejected } = *loaded;
+                self.list = list;
+                self.rejected = rejected;
+            }
+            ListChange::Rewrite(id, splice) => return self.rewrite(id, *splice),
         }
         None
     }
+
+    /// id の継手を `splice` に書き換え、id を返す。id・備考・詳細の印は今の継手のもの。無い id なら `None`
+    fn rewrite(&mut self, id: u32, splice: Splice) -> Option<u32> {
+        let mut splices = self.list.splices().to_vec();
+        let at = splices.iter().position(|s| s.id == id)?;
+        let current = &splices[at];
+        splices[at] = Splice {
+            id,
+            remark: current.remark.clone(),
+            detailed: current.detailed,
+            ..splice
+        };
+        self.list = SpliceList::from_splices(splices);
+        Some(id)
+    }
 }
+
+/// 書き出す JSON。保存形式（version 1）を 2 字下げで整形した文字
+pub fn export_json(list: &SpliceList) -> String {
+    serde_json::to_string_pretty(list).expect("継手リストは JSON に書ける")
+}
+
+/// 書き出すファイルの名。書き出した日（`year` 年 `month` 月 `day` 日）で `bolted-splice-list-YYYYMMDD.json`
+pub fn export_file_name(year: u32, month: u32, day: u32) -> String {
+    format!("bolted-splice-list-{year:04}{month:02}{day:02}.json")
+}
+
+/// 読み込んだファイルの文字を継手リストにする。読めなければリスト全体を読めない理由。一部の継手だけ読めなければ、
+/// 読めた継手のリストと読めなかった継手（[`Loaded`]）
+pub fn read_list(text: &str) -> Result<Loaded, FileError> {
+    SpliceList::read(serde_json::from_str::<SpliceListFile>(text))
+}
+
+/// 読み込みの次の段
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImportStep {
+    /// 今のリストが空だったので、すぐ置き換えた
+    Replaced,
+    /// 今のリストが空でないので、置き換える前に確かめる（[`replace_question`]）。確かめたら
+    /// [`ListChange::Replace`] で置き換え、やめたら捨てる（リストは変わらない）
+    Confirm(Box<Loaded>),
+}
+
+/// 読み込む（ページの関数、Issue #184）。足し合わせはせず、今のリストを置き換える。読めないファイルなら理由を返し、
+/// リストは変えない
+pub fn import(state: &mut SpliceListState, text: &str) -> Result<ImportStep, FileError> {
+    let loaded = read_list(text)?;
+    if state.is_empty() {
+        state.change(ListChange::Replace(Box::new(loaded)));
+        Ok(ImportStep::Replaced)
+    } else {
+        Ok(ImportStep::Confirm(Box::new(loaded)))
+    }
+}
+
+/// 置き換える前の確かめの文。今の件数 `current` と読み込んだ件数 `incoming`（読めた継手の数）
+pub fn replace_question(current: usize, incoming: usize) -> String {
+    format!("今の継手リスト（{current} 件）を、読み込んだ {incoming} 件に置き換える")
+}
+
+/// 継手の画面で開く継手。行の「開く」が置き、継手の画面が作られるときに 1 回だけ受け取る。アプリの context に
+/// 1 つ置く（住所の query は使わない）
+#[derive(Clone, Default)]
+pub(crate) struct OpenSlot(Rc<RefCell<Option<Splice>>>);
+
+impl OpenSlot {
+    /// 開く継手を置く
+    fn put(&self, splice: Splice) {
+        *self.0.borrow_mut() = Some(splice);
+    }
+
+    /// 置いた継手を受け取る（置き場は空になる）
+    pub(crate) fn take(&self) -> Option<Splice> {
+        self.0.borrow_mut().take()
+    }
+}
+
+/// 継手の画面で開く継手を、描く前に根の context に置く（テストの `render_path_with`）。アプリでは行の「開く」が置く
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opening(pub Splice);
 
 /// アプリの 1 か所に置く継手リストの状態。`None` は WASM が起きる前（SSG）で、件数がまだ分からない
 pub(crate) type ListSignal = Signal<Option<SpliceListState>>;
 
-/// アプリの根（`App`）で継手リストの状態を置く。描く前に根の context に [`SpliceListState`] か [`SpliceList`]
-/// があれば（テストの `render_path_with`）それで始め、無ければ WASM が起きてからブラウザの保存を開き
-/// （ADR site-0001）、別のタブの変更を `storage` の事件で受ける
+/// アプリの根（`App`）で継手リストの状態と、継手の画面で開く継手の置き場を置く。描く前に根の context に
+/// [`SpliceListState`] か [`SpliceList`] か [`Opening`] があれば（テストの `render_path_with`）それで始め、
+/// 無ければ WASM が起きてからブラウザの保存を開き（ADR site-0001）、別のタブの変更を `storage` の事件で受ける
 pub(crate) fn provide_splice_list() {
+    use_context_provider(|| {
+        let slot = OpenSlot::default();
+        if let Some(Opening(splice)) = try_consume_context::<Opening>() {
+            slot.put(splice);
+        }
+        slot
+    });
     let mut list: ListSignal = use_context_provider(|| {
         Signal::new(
             try_consume_context::<SpliceListState>()
@@ -543,13 +665,64 @@ fn RowAction(name: &'static str, enabled: bool, onpress: EventHandler<()>) -> El
     }
 }
 
-/// `/tools/bolted-splice/list`。入力の組「継手リスト」（行の操作と行の Sheet）、表「継手の諸元」、表「継手の性能」を
-/// 本文の箱いっぱいの幅に 1 列で積む。表は 1 単位を超えるので、その表だけ横に動く。SSG では見出しと行の操作
-/// だけを描き、行・表・「まだ無い」は WASM が起きてリストの状態が決まってから描く
+/// 読み込むファイルを選ぶ欄の id。「読み込む」のボタンが押す
+const FILE_INPUT_ID: &str = "bolted-splice-list-file";
+
+/// 表「読めなかった継手」の列
+fn rejected_columns() -> Vec<TableColumn> {
+    vec![
+        TableColumn::number("位置"),
+        TableColumn::number("id"),
+        TableColumn::name("理由"),
+    ]
+}
+
+/// 表「読めなかった継手」の 1 行。位置はファイルの継手の並びの何番目か（1 から）、id は書かれていなければ「—」
+fn rejected_row(rejected: &Rejected) -> Vec<Cell> {
+    vec![
+        (rejected.position + 1).to_string().into(),
+        rejected.id.map(|id| id.to_string()).into(),
+        rejected.reason.to_string().into(),
+    ]
+}
+
+/// 自動入力の継手のある部材の、標準の継手の表を取りに行く（ブラウザだけ。ネイティブは何もしない）。
+/// 行の注記「標準の継手の表と違う」が今の表と比べる
+fn use_list_table_requests(list: ListSignal) {
+    #[cfg(target_arch = "wasm32")]
+    use_effect(move || {
+        let members: Vec<Member> = list.read().as_ref().map_or_else(Vec::new, |state| {
+            state
+                .list()
+                .splices()
+                .iter()
+                .filter(|s| s.auto)
+                .map(|s| s.member)
+                .collect()
+        });
+        for member in members {
+            super::private::request(member);
+        }
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = list;
+}
+
+/// `/tools/bolted-splice/list`。上にリストの操作（書き出す・読み込む）と読み込めなかった理由、その下に入力の組
+/// 「継手リスト」（行の操作と行の Sheet）、読めなかった継手の表（1 単位の幅）、表「継手の諸元」、表「継手の性能」を本文の箱
+/// いっぱいの幅に 1 列で積む。表は 1 単位を超えるので、その表だけ横に動く。SSG では見出しと操作だけを描き、
+/// 行・表・「まだ無い」は WASM が起きてリストの状態が決まってから描く。空でないリストに読み込むときは置き換える
+/// 前に確かめる（ダイアログ）
 #[component]
 pub(crate) fn BoltedSpliceListPage() -> Element {
     let mut list = use_splice_list();
+    let tables = use_tables();
+    use_list_table_requests(list);
+    let slot = use_context::<OpenSlot>();
+    let navigator = use_navigator();
     let mut selected = use_signal(|| None::<u32>);
+    let mut failure = use_signal(|| None::<String>);
+    let mut pending = use_signal(|| None::<Box<Loaded>>);
     let mut change = move |change: ListChange| list.write().as_mut().and_then(|s| s.change(change));
     let state = list.read();
     let picked = (*selected.read()).filter(|id| {
@@ -560,17 +733,78 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
     let number = picked.and_then(|id| state.as_ref().and_then(|state| state.number(id)));
     let len = state.as_ref().map_or(0, SpliceListState::len);
     let can_undo = state.as_ref().is_some_and(SpliceListState::can_undo);
+    let ready = state.is_some();
     let storage = state
         .as_ref()
         .map_or(Storage::Browser, SpliceListState::storage);
     let unread = state.as_ref().and_then(SpliceListState::unread);
     let splices: Option<Vec<Splice>> = state.as_ref().map(|state| state.list().splices().to_vec());
+    let rejected: Vec<Rejected> = state
+        .as_ref()
+        .map_or_else(Vec::new, |state| state.rejected().to_vec());
     drop(state);
     let rows = splices.as_ref().filter(|splices| !splices.is_empty());
+    let incoming = pending.read().clone();
+    let question = incoming
+        .as_ref()
+        .map(|loaded| replace_question(len, loaded.list.splices().len()));
+    let onexport = move |_| {
+        if let Some(state) = list.read().as_ref() {
+            save_file(&export_json(state.list()));
+        }
+    };
+    let onfile = move |event: FormEvent| {
+        let Some(file) = event.files().into_iter().next() else {
+            return;
+        };
+        forget_file();
+        spawn(async move {
+            let text = file.read_string().await.unwrap_or_default();
+            let mut writing = list.write();
+            let Some(state) = writing.as_mut() else {
+                return;
+            };
+            match import(state, &text) {
+                Ok(ImportStep::Replaced) => {
+                    failure.set(None);
+                    selected.set(None);
+                }
+                Ok(ImportStep::Confirm(loaded)) => {
+                    failure.set(None);
+                    pending.set(Some(loaded));
+                }
+                Err(reason) => failure.set(Some(reason.to_string())),
+            }
+        });
+    };
     rsx! {
         Page { route: Route::ToolsBoltedSpliceList {},
             div { class: "flex flex-col gap-7",
                 div { class: "flex flex-col gap-6",
+                    div { class: "flex flex-col gap-1",
+                        div { class: "flex flex-wrap gap-2",
+                            RowAction {
+                                name: "書き出す",
+                                enabled: rows.is_some(),
+                                onpress: onexport,
+                            }
+                            RowAction {
+                                name: "読み込む",
+                                enabled: ready,
+                                onpress: move |_| choose_file(),
+                            }
+                            input {
+                                id: FILE_INPUT_ID,
+                                r#type: "file",
+                                class: "hidden",
+                                accept: "application/json,.json",
+                                onchange: onfile,
+                            }
+                        }
+                        if let Some(reason) = failure() {
+                            p { class: "text-label text-ng", {reason} }
+                        }
+                    }
                     div { class: "flex flex-col gap-2",
                         div { class: "flex flex-col gap-1",
                             div { class: "flex flex-wrap gap-2",
@@ -602,6 +836,21 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                                         }
                                     },
                                 }
+                                RowAction {
+                                    name: "開く",
+                                    enabled: picked.is_some(),
+                                    onpress: move |_| {
+                                        let splice = picked.and_then(|id| {
+                                            list.read().as_ref().and_then(|state| {
+                                                state.list().splices().iter().find(|s| s.id == id).cloned()
+                                            })
+                                        });
+                                        if let Some(splice) = splice {
+                                            slot.put(splice);
+                                            navigator.push(Route::ToolsBoltedSplice {});
+                                        }
+                                    },
+                                }
                                 if can_undo {
                                     RowAction {
                                         name: "元に戻す",
@@ -626,6 +875,7 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                                             key: "{splice.id}",
                                             number: at + 1,
                                             splice: splice.clone(),
+                                            differs: standard_differs(splice, &tables.read()).map(|d| d.note()),
                                             selected: picked == Some(splice.id),
                                             onpick: move |id: u32| selected.set(Some(id)),
                                             onchange: move |c: ListChange| {
@@ -635,6 +885,21 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                                     }
                                 }
                             },
+                        }
+                    }
+                    if !rejected.is_empty() {
+                        div { class: "md:w-column",
+                            Block {
+                                Caption { "読めなかった継手" }
+                                Table {
+                                    columns: rejected_columns(),
+                                    rows: rejected.iter().map(rejected_row).collect::<Vec<_>>(),
+                                }
+                                Notes {
+                                    li { "読み込んだファイルの継手のうち、読めなかったもの。リストには入れていない" }
+                                    li { "位置はファイルの継手の並びの何番目か" }
+                                }
+                            }
                         }
                     }
                     if let Some(splices) = rows {
@@ -666,6 +931,19 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                     }
                 }
                 Saved { storage, unread }
+            }
+            if let Some(question) = question {
+                ReplaceDialog {
+                    question,
+                    onreplace: move |_| {
+                        if let Some(loaded) = incoming.clone() {
+                            change(ListChange::Replace(loaded));
+                            selected.set(None);
+                            pending.set(None);
+                        }
+                    },
+                    oncancel: move |_| pending.set(None),
+                }
             }
         }
     }
@@ -701,12 +979,71 @@ fn Saved(storage: Storage, unread: Option<Unread>) -> Element {
     }
 }
 
-/// 行の Sheet の 1 行: 番号（押すと選ぶ）、継手（継手名称と出どころ、計算できなければ理由。押すと選ぶ）、
-/// 備考（文字）、詳細（チェック）。備考と詳細を変えると `onchange` にリストを変える操作を渡す
+/// 置き換える前の確かめのダイアログ（`dioxus-primitives` の alert dialog）。幕は掛けない（`scrim` はメニューだけ。
+/// `docs/design/README.md`「色」）。`paper` の地に `line` の枠の箱を画面の中ほどに置き、見出し「読み込む」、
+/// 確かめの文、主ボタン「置き換える」と枠のボタン「やめる」。Esc は「やめる」と同じ。どのボタンでも閉じる知らせ
+/// （`oncancel`）が先に来るので、置き換えるものは描いた時の読み込んだリストを持っておく
+#[component]
+fn ReplaceDialog(
+    question: String,
+    onreplace: EventHandler<()>,
+    oncancel: EventHandler<()>,
+) -> Element {
+    rsx! {
+        AlertDialogRoot {
+            class: "fixed inset-0 z-30 flex items-center justify-center px-margin-sm",
+            open: Some(true),
+            on_open_change: move |open: bool| {
+                if !open {
+                    oncancel.call(());
+                }
+            },
+            AlertDialogContent { class: "flex w-full max-w-column flex-col gap-4 border border-line bg-paper p-5",
+                AlertDialogTitle { class: "text-heading", "読み込む" }
+                AlertDialogDescription { class: "text-body text-ink", {question} }
+                AlertDialogActions { class: "flex flex-wrap gap-2",
+                    AlertDialogAction {
+                        class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
+                        on_click: move |_| onreplace.call(()),
+                        "置き換える"
+                    }
+                    AlertDialogCancel {
+                        class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink",
+                        "やめる"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 書き出す JSON をファイルに落とす（ブラウザだけ。ファイル名は書き出した日）
+fn save_file(json: &str) {
+    #[cfg(target_arch = "wasm32")]
+    browser::download(json);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = json;
+}
+
+/// 読み込むファイルを選ぶ欄を開く（ブラウザだけ）
+fn choose_file() {
+    #[cfg(target_arch = "wasm32")]
+    browser::click(FILE_INPUT_ID);
+}
+
+/// 読み込むファイルを選ぶ欄の選んだファイルを忘れる（ブラウザだけ）。同じファイルをもう一度選んでも読み込む
+fn forget_file() {
+    #[cfg(target_arch = "wasm32")]
+    browser::clear(FILE_INPUT_ID);
+}
+
+/// 行の Sheet の 1 行: 番号（押すと選ぶ）、継手（継手名称と出どころ、標準の継手の表と違えばその注記、計算できなければ
+/// 理由。押すと選ぶ）、備考（文字）、詳細（チェック）。備考と詳細を変えると `onchange` にリストを変える操作を渡す
 #[component]
 fn SpliceRow(
     number: usize,
     splice: Splice,
+    differs: Option<&'static str>,
     selected: bool,
     onpick: EventHandler<u32>,
     onchange: EventHandler<ListChange>,
@@ -723,6 +1060,9 @@ fn SpliceRow(
             RowSheetName { onpick: move |_| onpick.call(id),
                 p { class: "font-mono text-num", {joint_name(&splice)} }
                 p { class: "text-label text-muted", {origin_label(&splice.origin)} }
+                if let Some(differs) = differs {
+                    p { class: "text-label text-muted", {differs} }
+                }
                 if let Some(reason) = unsolved {
                     p { class: "text-label text-ng", {reason} }
                 }
