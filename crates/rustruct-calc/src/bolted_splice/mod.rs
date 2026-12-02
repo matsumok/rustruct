@@ -27,7 +27,7 @@ use std::fmt;
 
 use rustruct_types::bolted_splice::{
     BracingRounding, Choice, FlangeForceRounding, Method, Origin, StandardTable, TableGoverns,
-    UltimateOrder, WeakAxisHoles,
+    UltimateOrder, WeakAxisHoles, WebMomentShare,
 };
 use rustruct_types::high_strength_bolt::BoltSize;
 use rustruct_types::quantity::Length;
@@ -242,6 +242,8 @@ pub struct Readings {
     pub flange_forces: Reading<FlangeForceRounding>,
     /// 表の値を正とする項目。表の値を正とする例外を表に合わせ、出どころが印のある標準の継手の表の行のときだけ立つ
     pub governs: TableGoverns,
+    /// ウェブの曲げモーメントの負担率 η。表に合わせるときは既定の 0.5
+    pub web_share: WebMomentShare,
 }
 
 impl Readings {
@@ -252,6 +254,7 @@ impl Readings {
         weak_holes: formula(),
         flange_forces: formula(),
         governs: TableGoverns::NONE,
+        web_share: WebMomentShare::STANDARD,
     };
 
     /// 計算方法 `method` を、継手の出どころの標準の継手の表 `table`（標準の決め方と手で入れた継手は `None`）で
@@ -263,6 +266,10 @@ impl Readings {
             weak_holes: reading(method.weak_holes, table),
             flange_forces: reading(method.flange_forces, table),
             governs: TableGoverns::NONE,
+            web_share: match method.web_share {
+                Choice::MatchTable => WebMomentShare::STANDARD,
+                Choice::Always(share) => share,
+            },
         }
     }
 

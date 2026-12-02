@@ -2,11 +2,16 @@
 //! `check` と `evaluate` にかけて性質を見る。言葉は `docs/tools/bolted-splice/GLOSSARY.md`、手順は
 //! ADR bolted-splice-0005。手計算の値は電卓で独立に確かめたもので、途中の値を各試験の doc に書く。
 
-use rustruct_calc::bolted_splice::beam::{BeamSpliceInput, BeamSpliceSolution, check, evaluate};
-use rustruct_calc::bolted_splice::standard::{OutOfRange, StandardNote, standard_beam_splice};
-use rustruct_calc::bolted_splice::{Field, InvalidInput, Reason, SectionInput, Warning};
+use rustruct_calc::bolted_splice::beam::{
+    BeamSpliceInput, BeamSpliceSolution, check, evaluate, evaluate_with,
+};
+use rustruct_calc::bolted_splice::standard::{
+    OutOfRange, StandardNote, standard_beam_splice, standard_beam_splice_with,
+};
+use rustruct_calc::bolted_splice::{Field, InvalidInput, Readings, Reason, SectionInput, Warning};
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, Forces, InnerPlate, OuterPlate, SectionRef, WebPlate, WebSplice,
+    BoltSpec, FlangeSplice, Forces, InnerPlate, OuterPlate, SectionRef, WebMomentShare, WebPlate,
+    WebSplice,
 };
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -535,4 +540,42 @@ fn plates_are_raised_until_the_second_moment_is_carried() {
         "{:?}",
         lower.shown.ratios
     );
+}
+
+/// η = 0.5 の標準の決め方は今までと同じ。η を変えた決め方は、その η で性能を計算して伝達の比がすべて 1.00 以上
+/// で、η が大きいほどウェブの分担が増えてウェブの継手は減らない
+#[test]
+fn share_changes_the_decision_and_the_decided_splice_transfers_at_that_share() {
+    let bolt = bolt(BoltKind::S10T, BoltSize::M20);
+    let section = hand_section();
+    let grade = SteelClass::C400;
+    let half = WebMomentShare::STANDARD;
+    assert_eq!(
+        standard_beam_splice_with(&section, grade, bolt, mm(CLEARANCE), half),
+        decide(section, grade, bolt)
+    );
+    let mut previous_web_bolts = 0;
+    let mut decisions = Vec::new();
+    for eta in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let share = WebMomentShare::new(eta).unwrap();
+        let decided =
+            standard_beam_splice_with(&section, grade, bolt, mm(CLEARANCE), share).expect("決まる");
+        let checked = check(&input(section, grade, bolt, &decided)).expect("検査を通る");
+        let readings = Readings {
+            web_share: share,
+            ..Readings::FORMULA
+        };
+        let solution = evaluate_with(&checked, readings);
+        assert!(
+            solution.shown.transfers,
+            "η = {eta}: {:?}",
+            solution.shown.ratios
+        );
+        let web_bolts = decided.1.m_w * decided.1.n_w;
+        assert!(web_bolts >= previous_web_bolts, "η = {eta}");
+        previous_web_bolts = web_bolts;
+        decisions.push(decided);
+    }
+    assert_ne!(decisions[0], decisions[2], "η = 0 と 0.5 で決め方が変わる");
+    assert_ne!(decisions[2], decisions[4], "η = 0.5 と 1 で決め方が変わる");
 }

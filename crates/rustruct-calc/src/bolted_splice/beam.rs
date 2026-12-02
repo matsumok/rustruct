@@ -13,9 +13,11 @@ use rustruct_types::quantity::{
 use rustruct_types::report::{Check, Expr, Relation, Row, Stage, Step, Symbol};
 use rustruct_types::steel::{SteelClass, SteelGrade};
 
+use rustruct_types::bolted_splice::WebMomentShare;
+
 use super::standard::{
     CLEARANCE_MAX, END_DISTANCE, FLANGE_PITCH, FLANGE_PITCH_STAGGERED, OUTER_PLATE_ONLY_WIDTH,
-    SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_MOMENT_SHARE, WEB_PITCH,
+    SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_PITCH,
 };
 use super::{
     Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Readings,
@@ -1198,6 +1200,16 @@ impl CommonStages {
     }
 }
 
+/// ウェブの曲げモーメントの負担率 η を既定の 0.5 から変えているときの、計算書の分担の段の注記
+fn web_share_note(share: WebMomentShare) -> Option<String> {
+    (share != WebMomentShare::STANDARD).then(|| {
+        format!(
+            "ウェブの曲げモーメントの負担率 η は計算方法の選択で 0.5 から {} に変えている",
+            share.get()
+        )
+    })
+}
+
 /// 梁継手と柱継手に共通の性能。柱継手は梁継手と同じ欄の入力をこの形で渡す。`readings` は Mu・αJ の丸めの順だけを使う
 pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> Common {
     let section = input.section.dimensions();
@@ -1458,7 +1470,7 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
         "ウェブの曲げの分担",
         sym::MW,
         "N·mm",
-        inp(sym::ETA, WEB_MOMENT_SHARE) * (leaf(&iw) / leaf(&i0)) * leaf(&my_b),
+        inp(sym::ETA, readings.web_share.get()) * (leaf(&iw) / leaf(&i0)) * leaf(&my_b),
     );
     let mf = step(
         "フランジの曲げの分担",
@@ -1467,14 +1479,15 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
         leaf(&my_b) - leaf(&mw),
     );
     let qw = step("ウェブのせん断の分担", sym::QW, "N", leaf(&qy_b));
-    let share_stage = Stage::new(
-        "分担",
-        vec![
-            Row::Step(mw.clone()),
-            Row::Step(mf.clone()),
-            Row::Step(qw.clone()),
-        ],
-    );
+    let mut share_rows = vec![
+        Row::Step(mw.clone()),
+        Row::Step(mf.clone()),
+        Row::Step(qw.clone()),
+    ];
+    if let Some(note) = web_share_note(readings.web_share) {
+        share_rows.push(Row::Note(note));
+    }
+    let share_stage = Stage::new("分担", share_rows);
 
     let b1_leaf = || inp(sym::B1, b1);
     let t1_leaf = || inp(sym::T1, t1);
