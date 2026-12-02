@@ -256,7 +256,7 @@ $$A_{\mathrm{eW}} = t_{\mathrm{w}} h - m_{\mathrm{W}} d_{\mathrm{h}} t_{\mathrm{
 
 $$M_{\mathrm{yB}} = Z_{\mathrm{e}} F, \quad Q_{\mathrm{yB}} = \frac{A_{\mathrm{eW}} F}{\sqrt{3}}$$
 
-曲げはウェブの曲げ負担率 $\eta = 0.5$ でフランジとウェブに分け、せん断はウェブが受ける。
+曲げはウェブの曲げ負担率 $\eta$（既定 0.5）でフランジとウェブに分け、せん断はウェブが受ける。
 
 $$M_{\mathrm{W}} = \eta \frac{I_{\mathrm{w}}}{I_0} M_{\mathrm{yB}}, \quad M_{\mathrm{F}} = M_{\mathrm{yB}} - M_{\mathrm{W}}, \quad Q_{\mathrm{W}} = Q_{\mathrm{yB}}$$
 
@@ -506,7 +506,7 @@ $$r_{\mathrm{NM}} = n + m, \quad r_{\mathrm{Q}} = \frac{q}{\sqrt{1 - n^2}}$$
 標準の決め方は、継手の設計応力を伝える最小の継手の諸元を、断面ごとに決める手順。標準の継手の表に無い継手と、表を読めないときの継手を埋める。
 
 - 継手の設計応力は、母材の有効断面の短期許容耐力 $M_{\mathrm{yB}}$ と $Q_{\mathrm{yB}}$（柱は軸力も）。存在応力には依らない
-- 曲げは $\eta = 0.5$ でフランジとウェブに分ける。$Z_{\mathrm{eF}}$ と $Z_{\mathrm{eW}}$ はフランジとウェブの受け持つ断面係数
+- 曲げは $\eta$（既定 0.5）でフランジとウェブに分ける。$Z_{\mathrm{eF}}$ と $Z_{\mathrm{eW}}$ はフランジとウェブの受け持つ断面係数
 
 $$Z_{\mathrm{eF}} = \left(1 - \eta \frac{I_{\mathrm{w}}}{I_0}\right) Z_{\mathrm{e}}, \quad Z_{\mathrm{eW}} = \eta \frac{I_{\mathrm{w}}}{I_0} Z_{\mathrm{e}}$$
 

@@ -1205,7 +1205,7 @@ fn web_share_note(share: WebMomentShare) -> Option<String> {
     (share != WebMomentShare::STANDARD).then(|| {
         format!(
             "ウェブの曲げ負担率 η を計算方法で 0.5 から {} に変えた",
-            share.get()
+            rounding::WEB_SHARE_NOTE.apply(share.get())
         )
     })
 }

@@ -346,12 +346,6 @@ impl WebMomentShare {
     }
 }
 
-impl Default for WebMomentShare {
-    fn default() -> Self {
-        Self::STANDARD
-    }
-}
-
 impl Eq for WebMomentShare {}
 
 impl std::hash::Hash for WebMomentShare {

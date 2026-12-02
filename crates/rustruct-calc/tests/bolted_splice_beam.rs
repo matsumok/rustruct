@@ -2197,3 +2197,43 @@ fn zero_share_has_no_web_share_ratio() {
         );
     }
 }
+
+/// 注記の η は rounding の規則（小数 3 桁）で書く
+#[test]
+fn share_note_rounds_the_share() {
+    assert_eq!(
+        share_notes(&solve_with_share(&case_1(), 1.0 / 3.0)),
+        ["ウェブの曲げ負担率 η を計算方法で 0.5 から 0.333 に変えた"]
+    );
+}
+
+/// 標準の継手の表から入れた継手（出どころの表が梁・柱）も、性能は選んだ η で求まる。
+/// 表の規則の読みは η と別で、MW は η に比例し MF = MyB − MW
+#[test]
+fn table_origin_joint_uses_the_chosen_share() {
+    for table in [StandardTable::Beam, StandardTable::Column] {
+        let input = case_1();
+        let checked = check(&input).expect("検査を通る継手");
+        let at = |eta: f64| {
+            let method = Method {
+                web_share: share(eta),
+                ..Method::MATCH_TABLE
+            };
+            evaluate_with(&checked, Readings::new(method, Some(table)))
+        };
+        let (half, quarter) = (at(0.5), at(0.25));
+        assert_eq!(half.shares, solve(&input).shares.clone());
+        assert_relative(
+            quarter.shares.web_moment.as_nmm(),
+            half.shares.web_moment.as_nmm() / 2.0,
+            REL,
+            "表から入れた継手の MW は η に比例",
+        );
+        assert_relative(
+            quarter.shares.flange_moment.as_nmm() + quarter.shares.web_moment.as_nmm(),
+            quarter.base.my.as_nmm(),
+            REL,
+            "MF + MW = MyB",
+        );
+    }
+}

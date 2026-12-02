@@ -47,6 +47,8 @@ pub const BRACING_UP: Rounding = Rounding::places(2, Mode::Up);
 /// 存在応力の検定比（柱の n・m も）の表示と判定。小数 2 桁に切り上げ。丸めた値が 1.00 以下で可
 /// （ADR bolted-splice-0004）
 pub const DEMAND_RATIO: Rounding = Rounding::places(2, Mode::Up);
+/// 計算書の注記に書くウェブの曲げ負担率 η の表示。小数 3 桁に四捨五入（1/3 は 0.333）
+pub const WEB_SHARE_NOTE: Rounding = Rounding::places(3, Mode::HalfUp);
 /// 標準の継手の表の規則の、柱のフランジの設計用の力 NF1・NF2・NF。kN で有効 3 桁に切り捨ててから ρNf と Ny に
 /// 使う（ADR bolted-splice-0006）。耐力の表示の [`CAPACITY`] と桁と向きは同じだが、丸める値が違う
 pub const FLANGE_DESIGN_FORCE: Rounding = Rounding::significant(3, Mode::Down);
