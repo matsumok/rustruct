@@ -1,10 +1,10 @@
 //! 梁継手。入口は 2 つ。継手の諸元を検査して不正な欄をすべて返すか検査を通った継手を返す [`check`] と、
 //! 検査を通った継手の性能を求める [`evaluate`]。性能（継手の許容耐力・伝達の比・最大耐力と保有耐力接合・
 //! Lq・横補剛・存在応力の検定比）の値は計算書の段（[`BeamSpliceSolution::stages`]）の式の木から取り、
-//! 段と値が食い違わない。式と判断は ADR bolted-splice-0004。
+//! 段と値が食い違わない。式と判断は ADR bolted-splice-0004、標準の継手の表の規則は ADR bolted-splice-0006。
 
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, WebSplice,
+    BoltSpec, BracingRounding, FlangeSplice, ForceSet, Forces, InnerPlate, UltimateOrder, WebSplice,
 };
 use rustruct_types::high_strength_bolt::{BoltSize, FrictionPlanes, THREAD_AREA_RATIO};
 use rustruct_types::quantity::{
@@ -18,8 +18,8 @@ use super::standard::{
     SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_MOMENT_SHARE, WEB_PITCH,
 };
 use super::{
-    Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Reason,
-    SectionInput, Warning, display, ductility, min_edge_distance,
+    Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Readings,
+    Reason, SectionInput, Warning, display, ductility, min_edge_distance,
 };
 
 /// 梁継手の入力。断面・母材の級・高力ボルト・クリアランスと継手の諸元、存在応力。
@@ -621,6 +621,8 @@ pub(super) mod sym {
     pub const MU_ULT: Symbol = Symbol::with_sub("M", "u");
     pub const MP: Symbol = Symbol::with_sub("M", "p");
     pub const ALPHA_J: Symbol = Symbol::with_sub("α", "J");
+    pub const ALPHA_J3: Symbol = Symbol::with_sub("α", "J3");
+    pub const MU3: Symbol = Symbol::with_sub("M", "u3");
     pub const ALPHA: Symbol = Symbol::new("α");
     pub const C1: Symbol = Symbol::with_sub("C", "1");
     pub const C2: Symbol = Symbol::with_sub("C", "2");
@@ -926,12 +928,12 @@ pub struct Shown {
     pub ratios: TransferRatios,
     /// 丸めた伝達の比（参考の 2 つを除く 5 つ）がすべて 1.00 以上。母材の有効断面の耐力を伝える
     pub transfers: bool,
-    /// Mu（kN·m で有効 3 桁に切り捨て）
+    /// Mu（kN·m で有効 3 桁に切り捨て）。標準の継手の表の規則では、αJ を小数 3 桁に四捨五入した値·Mp を切り捨てる
     pub mu: Moment,
     /// Mp（kN·m で有効 3 桁に切り捨て）
     pub mp: Moment,
     /// αJ。α を満たせば、小数 2 桁に四捨五入した値を小数 1 桁に切り捨てた値。満たさなければ小数 2 桁に
-    /// 四捨五入した値
+    /// 四捨五入した値。標準の継手の表の規則では、小数 3 桁に四捨五入した値を小数 2 桁に四捨五入する
     pub alpha_j: f64,
     /// αJ を小数 2 桁に四捨五入した値が α 以上
     pub alpha_j_holds: bool,
@@ -939,9 +941,9 @@ pub struct Shown {
     pub base_below_alpha: bool,
     /// Lq（m で小数 2 桁に切り上げ）
     pub lq: Length,
-    /// L1（m で小数 2 桁に切り捨て）
+    /// L1（m で小数 2 桁に切り捨て。標準の継手の表の規則では切り上げ）
     pub l1: Length,
-    /// L2（m で小数 2 桁に切り捨て）
+    /// L2（m で小数 2 桁に切り捨て。標準の継手の表の規則では切り上げ）
     pub l2: Length,
     /// 存在応力の検定（丸めた検定比と可否）。存在応力の M・Q が全部空欄なら `None`
     pub demand: Option<DemandCheck>,
@@ -971,6 +973,8 @@ pub struct BeamSpliceSolution {
     /// 警告。[`Warning`] の宣言の順
     pub warnings: Vec<Warning>,
     pub shown: Shown,
+    /// 計算に使った、計算方法の項目ごとの読み
+    pub readings: Readings,
     stages: Vec<Stage>,
 }
 
@@ -1076,8 +1080,14 @@ pub(super) struct Common {
     pub(super) shown: CommonShown,
 }
 
-/// 検査を通った梁継手の性能
+/// 検査を通った梁継手の性能。標準の継手の表に無い継手として、どの項目も式どおりに求める
+/// （[`evaluate_with`] に [`Readings::FORMULA`] を渡すのと同じ）
 pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
+    evaluate_with(checked, Readings::FORMULA)
+}
+
+/// 検査を通った梁継手の性能を、計算方法の項目ごとの読み `readings` で求める
+pub fn evaluate_with(checked: &CheckedBeamSplice, readings: Readings) -> BeamSpliceSolution {
     let input = &checked.input;
     let Common {
         stages: common_stages,
@@ -1085,7 +1095,7 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         values,
         shown: common_shown,
         ..
-    } = evaluate_common(input);
+    } = evaluate_common(input, &readings);
     let hh = input.section.dimensions().h().as_mm();
     let inp = |symbol, value| Expr::sym(symbol, value);
     let bracing_limits = bracing_limits(input.grade);
@@ -1104,7 +1114,21 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
             inp(sym::LAMBDA2, bracing_limits.lambda2) * leaf(&steps.iy),
         ]),
     );
-    let bracing_stage = Stage::new("横補剛", vec![Row::Step(l1.clone()), Row::Step(l2.clone())]);
+    let (bracing_rounding, rounded) = match readings.bracing.value {
+        BracingRounding::Up => (display::BRACING_UP, "切り上げ"),
+        BracingRounding::Down => (display::BRACING, "切り捨て"),
+    };
+    let bracing_stage = Stage::new(
+        "横補剛",
+        vec![
+            Row::Step(l1.clone()),
+            Row::Step(l2.clone()),
+            Row::Note(format!(
+                "L1・L2 の丸め: {}。m で小数 2 桁に{rounded}",
+                readings.bracing.rule.name()
+            )),
+        ],
+    );
     let (demand, demand_stage) = demand(input.forces, &common_shown.joint);
     let mut stages = common_stages.into_vec();
     stages.push(bracing_stage);
@@ -1134,8 +1158,8 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         alpha_j_holds: common_shown.alpha_j_holds,
         base_below_alpha: common_shown.base_below_alpha,
         lq: common_shown.lq,
-        l1: Length::m(display::BRACING.apply(bracing.l1.as_m())),
-        l2: Length::m(display::BRACING.apply(bracing.l2.as_m())),
+        l1: Length::m(bracing_rounding.apply(bracing.l1.as_m())),
+        l2: Length::m(bracing_rounding.apply(bracing.l2.as_m())),
         demand: demand.map(DemandCheck::shown),
     };
 
@@ -1156,6 +1180,7 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         layout: values.layout,
         warnings: values.warnings,
         shown,
+        readings,
         stages,
     }
 }
@@ -1179,8 +1204,8 @@ impl CommonStages {
     }
 }
 
-/// 梁継手と柱継手に共通の性能。柱継手は梁継手と同じ欄の入力をこの形で渡す
-pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
+/// 梁継手と柱継手に共通の性能。柱継手は梁継手と同じ欄の入力をこの形で渡す。`readings` は Mu・αJ の丸めの順だけを使う
+pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> Common {
     let section = input.section.dimensions();
     let flange = &input.flange;
     let web = &input.web;
@@ -1924,9 +1949,35 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
     );
     let mp = step("全塑性モーメント", sym::MP, "N·mm", leaf(&zp0) * leaf(&f));
     let alpha_j = ratio_step("継手の耐力比", sym::ALPHA_J, leaf(&mu) / leaf(&mp));
+    ultimate_rows.extend([
+        Row::Step(m2.clone()),
+        Row::Step(mu.clone()),
+        Row::Step(mp.clone()),
+        Row::Step(alpha_j.clone()),
+    ]);
+    let (judged_alpha_j, returned_mu) = match readings.ultimate.value {
+        UltimateOrder::RatioFirst => {
+            let alpha_j3 = ratio_step(
+                "小数 3 桁に四捨五入した継手の耐力比",
+                sym::ALPHA_J3,
+                alpha_j
+                    .as_rounded_sym(display::ALPHA_J_THREE_PLACES)
+                    .expect("比の行は記号を持つ"),
+            );
+            let mu3 = step(
+                "αJ3 から戻した最大曲げ耐力",
+                sym::MU3,
+                "N·mm",
+                leaf(&alpha_j3) * leaf(&mp),
+            );
+            ultimate_rows.extend([Row::Step(alpha_j3.clone()), Row::Step(mu3.clone())]);
+            (alpha_j3, Some(mu3))
+        }
+        UltimateOrder::MomentFirst => (alpha_j.clone(), None),
+    };
     let alpha_j_check = Check::new(
         "継手の耐力比",
-        alpha_j
+        judged_alpha_j
             .as_rounded_sym(display::ALPHA_J_CHECK)
             .expect("比の行は記号を持つ"),
         Relation::AtLeast,
@@ -1934,13 +1985,19 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
     );
     let alpha_j_holds = alpha_j_check.ok();
     let base_below_alpha = display::ALPHA_J_CHECK.apply(m1.value() / mp.value()) < limits.alpha;
-    ultimate_rows.extend([
-        Row::Step(m2.clone()),
-        Row::Step(mu.clone()),
-        Row::Step(mp.clone()),
-        Row::Step(alpha_j.clone()),
-        Row::Check(alpha_j_check),
-    ]);
+    ultimate_rows.push(Row::Check(alpha_j_check));
+    ultimate_rows.push(Row::Note(format!(
+        "Mu・αJ の丸めの順: {}。{}",
+        readings.ultimate.rule.name(),
+        match readings.ultimate.value {
+            UltimateOrder::RatioFirst => {
+                "αJ を小数 3 桁に四捨五入した αJ3 を小数 2 桁に四捨五入して判定し、Mu は Mu3 = αJ3·Mp を有効 3 桁に切り捨てて出す"
+            }
+            UltimateOrder::MomentFirst => {
+                "αJ を小数 2 桁に四捨五入して判定し、Mu は丸めない値を有効 3 桁に切り捨てて出す"
+            }
+        }
+    )));
     if base_below_alpha {
         ultimate_rows.push(Row::Note(
             "母材の有効断面で決まり、継手では満たせない".into(),
@@ -2082,7 +2139,8 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
     let warnings = warnings(input, &layout);
     let prop = display::SECTION_PROPERTY;
     let rounded_ratios = ratios.rounded();
-    let alpha_j_rounded = display::ALPHA_J_CHECK.apply(ultimate.alpha_j);
+    let alpha_j_rounded = display::ALPHA_J_CHECK.apply(judged_alpha_j.value());
+    let shown_mu = returned_mu.map_or(ultimate.mu, |mu3| Moment::nmm(mu3.value()));
     let shown = CommonShown {
         dz: SectionModulus::cm3(display::DESIGN_SECTION_MODULUS.apply(effective.ze.as_cm3())),
         daw: Area::cm2(display::DESIGN_SHEAR_AREA.apply(effective.aew.as_cm2())),
@@ -2103,7 +2161,7 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
         joint: shown_joint,
         ratios: rounded_ratios,
         transfers: rounded_ratios.judged().iter().all(|&r| r >= 1.0),
-        mu: cap_moment(ultimate.mu),
+        mu: cap_moment(shown_mu),
         mp: cap_moment(ultimate.mp),
         alpha_j: if alpha_j_holds {
             display::ALPHA_J_HOLDS.apply(alpha_j_rounded)

@@ -6,14 +6,15 @@ mod common;
 
 use common::assert_relative;
 use rustruct_calc::bolted_splice::beam::{
-    BeamSpliceInput, BeamSpliceSolution, FlangePattern, check, evaluate,
+    BeamSpliceInput, BeamSpliceSolution, FlangePattern, Shown, check, evaluate, evaluate_with,
 };
 use rustruct_calc::bolted_splice::{
-    BoltLayout, Field, InvalidInput, Reason, SectionInput, Warning, required_alpha,
+    BoltLayout, Field, InvalidInput, Readings, Reason, Rule, SectionInput, Warning, display,
+    required_alpha,
 };
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, OuterPlate, SectionRef, WebPlate,
-    WebSplice,
+    BoltSpec, BracingRounding, Choice, FlangeSplice, ForceSet, Forces, InnerPlate, Method,
+    OuterPlate, SectionRef, StandardTable, UltimateOrder, WebPlate, WebSplice,
 };
 use rustruct_types::h_section::HSection;
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize, FrictionPlanes, allowable_shear};
@@ -1617,4 +1618,328 @@ fn flange_pattern_follows_rows_and_g2() {
     );
     assert_eq!(FlangePattern::of(&flange(4, None)), None);
     assert_eq!(FlangePattern::of(&flange(3, Some(40.0))), None);
+}
+
+/// 計算方法 `method` で、出どころが標準の継手の表 `table`（無ければ表に無い継手）の継手として解く
+fn solve_as(
+    input: &BeamSpliceInput,
+    method: Method,
+    table: Option<StandardTable>,
+) -> BeamSpliceSolution {
+    evaluate_with(
+        &check(input).expect("検査を通る継手"),
+        Readings::new(method, table),
+    )
+}
+
+/// 段 `name` の注記をすべて
+fn stage_notes(stages: &[Stage], name: &str) -> Vec<String> {
+    stages
+        .iter()
+        .find(|stage| stage.name == name)
+        .unwrap_or_else(|| panic!("段 {name} が無い"))
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Note(note) => Some(note.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 表示の Mu が 2 つの丸めの順で分かれる継手。手計算 1 の断面のせいを 398 にしたもの（溶接組立
+/// H-398×200×9×16、r = 0）。h = 366、h2 = 342 ≥ b3 = 260。nF = 3 = nW + 2 なのでウェブの孔は控除しない。
+/// Zp0 = 200·16·382 + 9·366²/4 = 1,523,801、Zpe = Zp0 − 2·22·16·382 = 1,254,873、M1 = Zpe·400 = 501,949,200。
+/// M2 = 3264·400·382 + 576,000·60 = 533,299,200（手計算 1 と同じ部位の値）、Mu = M1。
+/// Mp = Zp0·235 = 358,093,235、αJ = Mu/Mp = 1.4017277。
+/// 丸めない Mu を有効 3 桁に切り捨てると 501 kN·m。αJ を小数 3 桁に四捨五入した 1.402 から戻すと
+/// 1.402·Mp = 502,046,715.47 → 502 kN·m（1 単位大きい）。αJ はどちらも 1.40 で判定し、表示は 1.4。
+/// iy = √(21,355,567.83/9694) = 46.935782、L1 = 170·iy = 7979.08（切り上げ 7.98、切り捨て 7.97）、
+/// L2 = min(250·3200/398 = 2010.05, 65·iy = 3050.8) = 2010.05（切り上げ 2.02、切り捨て 2.01）
+fn mu_case() -> BeamSpliceInput {
+    BeamSpliceInput {
+        section: built_up(398.0, 200.0, 9.0, 16.0),
+        ..case_1()
+    }
+}
+
+/// αJ の判定が 2 つの丸めの順で分かれる継手。溶接組立 H-353×200×8×16（r = 0）、400 級、
+/// フランジ添板を 9 mm（外添板 9×410、内添板 9×80）にし、ほかは手計算 1 と同じ。h = 321、h2 = 303 ≥ b3 = 260。
+/// Zp0 = 200·16·337 + 8·321²/4 = 1,284,482、Mp = Zp0·235 = 301,853,270。
+/// PL_AeF = 200·9 + 2·80·9 − 2·22·18 = 2448、A3 = 979,200 < A2 = 1,536,000 < A1 で FP = A3。
+/// B2 = 1·4·40·8·400 = 512,000 < B3 = 1,394,400 < B1 で WP = B2、bHw = 120。
+/// M2 = 979,200·337 + 512,000·60 = 360,710,400 < M1 = (1,284,482 − 2·22·16·337)·400 = 418,893,600 で Mu = M2。
+/// αJ = 360,710,400/301,853,270 = 1.1949859。丸めない比を小数 2 桁に四捨五入すると 1.19 で α = 1.2 に届かない。
+/// 小数 3 桁の 1.195 を経ると 1.20 で満たし、表示は 1.2。表示の Mu は 360.71 も 1.195·Mp = 360.71 も 360 kN·m
+fn alpha_case() -> BeamSpliceInput {
+    let mut input = BeamSpliceInput {
+        section: built_up(353.0, 200.0, 8.0, 16.0),
+        ..case_1()
+    };
+    input.flange.outer.t = mm(9.0);
+    input.flange.inner = Some(InnerPlate {
+        t: mm(9.0),
+        width: mm(80.0),
+    });
+    input
+}
+
+/// 出どころが標準の継手の表（梁・柱）の継手は、表に合わせると L1・L2 を小数 2 桁に切り上げ、丸めないと切り捨てる。
+/// 手計算 1 の L1 = 7971.71 mm は格子に乗らないので 7.98 と 7.97 に分かれ、L2 = 2000 mm は格子に乗るのでどちらも 2.00
+#[test]
+fn standard_table_rounds_bracing_up() {
+    let input = case_1();
+    for table in [StandardTable::Beam, StandardTable::Column] {
+        let matched = solve_as(&input, Method::MATCH_TABLE, Some(table));
+        assert_eq!(matched.shown.l1.as_m(), 7.98, "{table:?}");
+        assert_eq!(matched.shown.l2.as_m(), 2.0, "{table:?}");
+        let unrounded = solve_as(&input, Method::UNROUNDED, Some(table));
+        assert_eq!(unrounded.shown.l1.as_m(), 7.97, "{table:?}");
+        assert_eq!(unrounded.shown.l2.as_m(), 2.0, "{table:?}");
+        assert_eq!(matched.bracing, unrounded.bracing, "丸めない値は同じ");
+    }
+}
+
+/// 出どころが標準の継手の表の継手は、表に合わせると表示の Mu を αJ の小数 3 桁から戻し（502）、丸めないと
+/// 丸めない Mu を切り捨てる（501）。丸めない値は同じ（[`mu_case`]）
+#[test]
+fn standard_table_returns_mu_from_alpha_j_in_three_places() {
+    let input = mu_case();
+    let matched = solve_as(&input, Method::MATCH_TABLE, Some(StandardTable::Beam));
+    let unrounded = solve_as(&input, Method::UNROUNDED, Some(StandardTable::Beam));
+
+    let u = &matched.ultimate;
+    assert_relative(u.zpe.as_mm3(), 1_254_873.0, REL, "Zpe");
+    assert_relative(u.joint.as_nmm(), 533_299_200.0, REL, "M2");
+    assert_relative(u.mu.as_nmm(), 501_949_200.0, REL, "Mu");
+    assert_relative(u.mp.as_nmm(), 358_093_235.0, REL, "Mp");
+    assert_relative(u.alpha_j, 1.401_727_681_339_7, REL, "αJ");
+    assert_eq!(matched.ultimate, unrounded.ultimate, "丸めない値は同じ");
+    assert_relative(
+        step_value(&matched.stages(), "Mu3"),
+        502_046_715.47,
+        REL,
+        "αJ3·Mp",
+    );
+
+    assert_eq!(matched.shown.mu.as_knm(), 502.0);
+    assert_eq!(unrounded.shown.mu.as_knm(), 501.0);
+    for s in [&matched, &unrounded] {
+        assert_eq!(s.shown.mp.as_knm(), 358.0);
+        assert_eq!(s.shown.alpha_j, 1.4);
+        assert!(s.shown.alpha_j_holds);
+    }
+    assert_eq!(matched.shown.l1.as_m(), 7.98);
+    assert_eq!(matched.shown.l2.as_m(), 2.02);
+    assert_eq!(unrounded.shown.l1.as_m(), 7.97);
+    assert_eq!(unrounded.shown.l2.as_m(), 2.01);
+}
+
+/// αJ の判定は、表に合わせると小数 3 桁に四捨五入した値を小数 2 桁に四捨五入して比べる。
+/// αJ = 1.1949859 は小数 3 桁の 1.195 を経て 1.20 で α = 1.2 を満たし（表示 1.2）、丸めないと 1.19 で満たさない
+/// （[`alpha_case`]）。判定の行の値も同じ値
+#[test]
+fn alpha_j_through_three_places_can_meet_alpha() {
+    let input = alpha_case();
+    let matched = solve_as(&input, Method::MATCH_TABLE, Some(StandardTable::Beam));
+    let unrounded = solve_as(&input, Method::UNROUNDED, Some(StandardTable::Beam));
+    assert_relative(matched.ultimate.mu.as_nmm(), 360_710_400.0, REL, "Mu");
+    assert_relative(matched.ultimate.mp.as_nmm(), 301_853_270.0, REL, "Mp");
+    assert_relative(matched.ultimate.alpha_j, 1.194_985_894_968_1, REL, "αJ");
+
+    assert!(matched.shown.alpha_j_holds);
+    assert_eq!(matched.shown.alpha_j, 1.2);
+    assert!(!unrounded.shown.alpha_j_holds);
+    assert_eq!(unrounded.shown.alpha_j, 1.19);
+    assert_eq!(matched.shown.mu.as_knm(), 360.0);
+    assert_eq!(unrounded.shown.mu.as_knm(), 360.0);
+
+    let check_of = |s: &BeamSpliceSolution| {
+        s.stages()
+            .iter()
+            .flat_map(|stage| stage.rows.clone())
+            .find_map(|row| match row {
+                Row::Check(check) if check.name() == "継手の耐力比" => Some(check.ok()),
+                _ => None,
+            })
+            .expect("αJ の判定の行")
+    };
+    assert!(check_of(&matched));
+    assert!(!check_of(&unrounded));
+}
+
+/// 出どころが外法一定 H 形鋼の梁継手の表の継手と、表に無い継手は、表に合わせても今の計算（式どおり）と同じ値。
+/// 入口 `evaluate` は表に無い継手として解く
+#[test]
+fn joints_outside_the_standard_tables_keep_the_formula() {
+    for input in [case_1(), case_2(), mu_case(), alpha_case()] {
+        let formula = solve(&input);
+        for (method, table) in [
+            (Method::MATCH_TABLE, Some(StandardTable::FixedOuterBeam)),
+            (Method::MATCH_TABLE, None),
+            (Method::UNROUNDED, Some(StandardTable::Beam)),
+            (Method::UNROUNDED, None),
+        ] {
+            let s = solve_as(&input, method, table);
+            assert_eq!(s.shown, formula.shown, "{table:?}");
+            assert_eq!(s.ultimate, formula.ultimate, "{table:?}");
+            assert_eq!(s.bracing, formula.bracing, "{table:?}");
+            assert_eq!(s.joint, formula.joint, "{table:?}");
+        }
+    }
+}
+
+/// 細かい選択で 1 項目だけ変えると、その項目だけが変わる。表に合わせる組から Mu・αJ の丸めの順だけを丸めない Mu の
+/// 切り捨てにすると Mu だけが 501 に、L1・L2 だけを切り捨てにすると L1・L2 だけが変わる。表に無い継手に、
+/// 丸めない組から Mu・αJ の丸めの順だけを表の読みにすると Mu だけが 502 になる（[`mu_case`]）
+#[test]
+fn one_choice_changes_only_its_item() {
+    let input = mu_case();
+    let matched = solve_as(&input, Method::MATCH_TABLE, Some(StandardTable::Beam));
+    assert_eq!(
+        (
+            matched.shown.mu.as_knm(),
+            matched.shown.l1.as_m(),
+            matched.shown.l2.as_m()
+        ),
+        (502.0, 7.98, 2.02)
+    );
+
+    let moment_first = solve_as(
+        &input,
+        Method {
+            ultimate: Choice::Always(UltimateOrder::MomentFirst),
+            ..Method::MATCH_TABLE
+        },
+        Some(StandardTable::Beam),
+    );
+    assert_eq!(moment_first.shown.mu.as_knm(), 501.0);
+    assert_eq!(
+        Shown {
+            mu: matched.shown.mu,
+            ..moment_first.shown
+        },
+        matched.shown
+    );
+
+    let rounded_down = solve_as(
+        &input,
+        Method {
+            bracing: Choice::Always(BracingRounding::Down),
+            ..Method::MATCH_TABLE
+        },
+        Some(StandardTable::Beam),
+    );
+    assert_eq!(
+        (rounded_down.shown.l1.as_m(), rounded_down.shown.l2.as_m()),
+        (7.97, 2.01)
+    );
+    assert_eq!(
+        Shown {
+            l1: matched.shown.l1,
+            l2: matched.shown.l2,
+            ..rounded_down.shown
+        },
+        matched.shown
+    );
+
+    let formula = solve(&input);
+    let ratio_first = solve_as(
+        &input,
+        Method {
+            ultimate: Choice::Always(UltimateOrder::RatioFirst),
+            ..Method::UNROUNDED
+        },
+        None,
+    );
+    assert_eq!(ratio_first.shown.mu.as_knm(), 502.0);
+    assert_eq!(
+        Shown {
+            mu: formula.shown.mu,
+            ..ratio_first.shown
+        },
+        formula.shown
+    );
+}
+
+/// 計算書の最大曲げ耐力と横補剛の段に、どの規則で計算したかを書く。標準の継手の表（梁・柱）の継手は
+/// 標準の継手の表の規則、外法一定 H 形鋼の梁継手の表の継手はその表の規則、表に無い継手と丸めない組は式どおり
+#[test]
+fn stages_name_the_rule_they_follow() {
+    let input = case_1();
+    let cases = [
+        (
+            Method::MATCH_TABLE,
+            Some(StandardTable::Beam),
+            "標準の継手の表の規則",
+        ),
+        (
+            Method::MATCH_TABLE,
+            Some(StandardTable::Column),
+            "標準の継手の表の規則",
+        ),
+        (
+            Method::MATCH_TABLE,
+            Some(StandardTable::FixedOuterBeam),
+            "外法一定 H 形鋼の梁継手の表の規則",
+        ),
+        (Method::MATCH_TABLE, None, "式どおり"),
+        (Method::UNROUNDED, Some(StandardTable::Beam), "式どおり"),
+    ];
+    for (method, table, rule) in cases {
+        let stages = solve_as(&input, method, table).stages();
+        for stage in ["最大曲げ耐力", "横補剛"] {
+            assert!(
+                stage_notes(&stages, stage)
+                    .iter()
+                    .any(|note| note.contains(rule)),
+                "{table:?} の段 {stage} に「{rule}」が無い: {:?}",
+                stage_notes(&stages, stage)
+            );
+        }
+    }
+    let stages = solve(&input).stages();
+    assert!(
+        stage_notes(&stages, "横補剛")
+            .iter()
+            .any(|note| note.contains("式どおり"))
+    );
+}
+
+/// 解は計算に使った読みと規則を持つ。表に合わせる組は、標準の継手の表の継手で表の読み、外法一定 H 形鋼の
+/// 梁継手の表の継手でその表の規則の式どおりの読み、表に無い継手で式どおり
+#[test]
+fn readings_follow_the_table_of_the_origin() {
+    let standard = Readings::new(Method::MATCH_TABLE, Some(StandardTable::Column));
+    assert_eq!(standard.ultimate.value, UltimateOrder::RatioFirst);
+    assert_eq!(standard.bracing.value, BracingRounding::Up);
+    assert_eq!(standard.ultimate.rule, Rule::StandardTables);
+
+    let fixed_outer = Readings::new(Method::MATCH_TABLE, Some(StandardTable::FixedOuterBeam));
+    assert_eq!(fixed_outer.ultimate.value, UltimateOrder::MomentFirst);
+    assert_eq!(fixed_outer.bracing.value, BracingRounding::Down);
+    assert_eq!(fixed_outer.bracing.rule, Rule::FixedOuterTable);
+
+    assert_eq!(Readings::new(Method::MATCH_TABLE, None), Readings::FORMULA);
+    assert_eq!(
+        Readings::new(Method::UNROUNDED, Some(StandardTable::Beam)),
+        Readings::FORMULA
+    );
+    assert_eq!(Method::default(), Method::MATCH_TABLE);
+    assert_eq!(solve(&case_1()).readings, Readings::FORMULA);
+}
+
+/// 継手の表示の丸め（dZ・dAw・dA・dZy・伝達の比）は四捨五入（規則 B）で、ちょうど半分は上に丸まる。断面性能の
+/// 表示と計算書の途中の値は規則 A のまま（偶数の側）
+#[test]
+fn joint_display_rounds_half_up() {
+    assert_eq!(display::DESIGN_SHEAR_AREA.apply(20.125), 20.13);
+    assert_eq!(display::DESIGN_AREA.apply(20.125), 20.13);
+    assert_eq!(display::DESIGN_SECTION_MODULUS.apply(242.5), 243.0);
+    assert_eq!(display::DESIGN_WEAK_SECTION_MODULUS.apply(242.5), 243.0);
+    assert_eq!(display::TRANSFER_RATIO.apply(1.125), 1.13);
+
+    assert_eq!(display::SECTION_AREA.apply(20.125), 20.12);
+    assert_eq!(display::SECTION_PROPERTY.apply(242.5), 242.0);
+    assert_eq!(display::REPORT_VALUE.apply(20.125), 20.12);
 }

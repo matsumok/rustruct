@@ -337,7 +337,7 @@ fn stronger_sides(
 /// nF の下限
 const MIN_FLANGE_COLUMNS: u32 = 2;
 
-/// 比を有効 3 桁に規則 A で丸めて 1.00 以上か
+/// 比を伝達の比の表示と同じく有効 3 桁に規則 B で丸めて 1.00 以上か
 fn reaches(ratio: f64) -> bool {
     display::TRANSFER_RATIO.apply(ratio) >= 1.0
 }

@@ -10,11 +10,12 @@ use common::assert_relative;
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput};
 use rustruct_calc::bolted_splice::column::{
     ColumnDemandRatios, ColumnSpliceInput, ColumnSpliceSolution, ShearRatio, check, evaluate,
+    evaluate_with,
 };
-use rustruct_calc::bolted_splice::{Field, Reason, SectionInput};
+use rustruct_calc::bolted_splice::{Field, Readings, Reason, SectionInput};
 use rustruct_types::bolted_splice::{
-    BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, OuterPlate, SectionRef, WebPlate,
-    WebSplice,
+    BoltSpec, Choice, FlangeForceRounding, FlangeSplice, ForceSet, Forces, InnerPlate, Method,
+    OuterPlate, SectionRef, StandardTable, WeakAxisHoles, WebPlate, WebSplice,
 };
 use rustruct_types::h_section::HSection;
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -1013,4 +1014,187 @@ fn strong_axis_values_match_the_beam() {
     assert_eq!(column.ultimate_shear, beam.ultimate_shear);
     assert_eq!(column.shown.joint.my, beam.shown.joint.my);
     assert_eq!(column.shown.joint.qy, beam.shown.joint.qy);
+}
+
+/// 計算方法 `method` で、出どころが標準の継手の表 `table`（無ければ表に無い継手）の継手として解く
+fn solve_as(
+    input: &ColumnSpliceInput,
+    method: Method,
+    table: Option<StandardTable>,
+) -> ColumnSpliceSolution {
+    evaluate_with(
+        &check(input).expect("検査を通る継手"),
+        Readings::new(method, table),
+    )
+}
+
+/// 標準の継手の表（柱）の継手を表に合わせたときと丸めないときの、弱軸の Iye の差（表の読み − 孔を引く読み）
+fn weak_iye_gap(input: &ColumnSpliceInput) -> f64 {
+    let matched = solve_as(input, Method::MATCH_TABLE, Some(StandardTable::Column));
+    let unrounded = solve_as(input, Method::UNROUNDED, Some(StandardTable::Column));
+    matched.weak.iye.as_mm4() - unrounded.weak.iye.as_mm4()
+}
+
+/// 4 列の柱継手の弱軸は、表に合わせるとウェブの孔の項 mW·dh·tw³/12 を引かずに足すので、2 つの読みの Iye の差は
+/// 2·mW·dh·tw³/12 = 2·6·24·16³/12 = 98,304（[`four_lines`]）
+#[test]
+fn four_line_table_reading_adds_the_web_holes() {
+    assert_relative(
+        weak_iye_gap(&four_lines()),
+        2.0 * 6.0 * 24.0 * 16.0_f64.powi(3) / 12.0,
+        REL,
+        "Iye の差",
+    );
+    assert_relative(weak_iye_gap(&four_lines()), 98_304.0, REL, "Iye の差");
+}
+
+/// 千鳥の柱継手の弱軸は、表に合わせるとウェブの孔の項に Γ = 0.375 を掛けて足すので、Iye の差は
+/// (1 + Γ)·mW·dh·tw³/12 = 1.375·3·24·12³/12 = 14,256（[`staggered`]）
+#[test]
+fn staggered_table_reading_adds_the_web_holes_by_gamma() {
+    assert_relative(weak_iye_gap(&staggered()), 14_256.0, REL, "Iye の差");
+}
+
+/// 2 列の柱継手の弱軸は、表に合わせるとウェブの孔の項を足し、フランジの孔の自身の項を tF·dh³/3 でなく
+/// tF·dh·d²/3（d は軸径 22）で読む。Iye の差は 2·mW·dh·tw³/12 + 2·tF·dh·2·(dh² − d²)/12
+/// = 2·5·24·12³/12 + 2·22·24·2·(24² − 22²)/12 = 34,560 + 16,192 = 50,752（手計算の継手）
+#[test]
+fn two_line_table_reading_takes_the_shank_diameter() {
+    assert_relative(weak_iye_gap(&case()), 50_752.0, REL, "Iye の差");
+}
+
+/// 手計算の継手の nF を 4（外添板 12×530、L_min = 2·(40 + 60·3 + 40) + 10）にした継手。
+/// Fcap = min(PL_AeF·F = 1,578,200, 8·Rs = 1,368,477.76) = 1,368,477.76 は NF1 = 1,444,300 に届かない。
+/// nF = 4 = nW + 2 なのでウェブの孔は曲げで控除せず、MF と NF2 = 1,532,175.51 は手計算と同じ
+fn four_flange_columns() -> ColumnSpliceInput {
+    let mut input = case();
+    input.flange.n_f = 4;
+    input.flange.outer.length = mm(530.0);
+    input
+}
+
+/// 標準の継手の表（柱）の継手を表に合わせると、NF1・NF2・NF を kN で有効 3 桁に切り捨ててから ρNf と Ny に使う。
+/// NF1 1,444,300 → 1,440,000、NF2 1,532,175.51 → 1,530,000（= NF）。
+/// ρNf = 1,368,477.76/1,530,000 = 0.8944299、Ny = NyB·1,368,477.76/1,440,000 = 4,199,000·0.9503318 = 3,990,443.13。
+/// 丸めないと ρNf = 1,368,477.76/1,532,175.51 = 0.8931599、Ny = 4,199,000·1,368,477.76/1,444,300 = 3,978,562.70。
+/// 部位の設計用の力の解の値は、どちらも丸めない値（[`four_flange_columns`]）
+#[test]
+fn standard_table_rounds_flange_forces_before_using_them() {
+    let input = four_flange_columns();
+    let matched = solve_as(&input, Method::MATCH_TABLE, Some(StandardTable::Column));
+    let unrounded = solve_as(&input, Method::UNROUNDED, Some(StandardTable::Column));
+
+    assert_relative(
+        matched.axial_parts.flange.as_n(),
+        1_368_477.759_903_7,
+        REL,
+        "Fcap",
+    );
+    assert_eq!(matched.forces, unrounded.forces, "設計用の力は丸めない値");
+    assert_relative(
+        matched.forces.flange_moment.as_n(),
+        1_532_175.513_810_6,
+        REL,
+        "NF2",
+    );
+    assert_relative(matched.axial_ratios.flange, 0.894_429_908_433_8, REL, "ρNf");
+    assert_relative(
+        matched.joint.ny.short_term.as_n(),
+        3_990_443.134_608_1,
+        REL,
+        "Ny",
+    );
+    assert_relative(
+        unrounded.axial_ratios.flange,
+        0.893_159_920_367_2,
+        REL,
+        "ρNf",
+    );
+    assert_relative(
+        unrounded.joint.ny.short_term.as_n(),
+        3_978_562.704_310_5,
+        REL,
+        "Ny",
+    );
+    assert_eq!(matched.shown.joint.ny.short_term.as_kn(), 3990.0);
+    assert_eq!(unrounded.shown.joint.ny.short_term.as_kn(), 3970.0);
+    assert_eq!(matched.shown.axial_ratios.flange, 0.894);
+    assert_eq!(unrounded.shown.axial_ratios.flange, 0.893);
+}
+
+/// 細かい選択で 1 項目だけ変えると、その項目だけが変わる。表に合わせる組から弱軸の孔だけを孔を引く読みにすると
+/// 弱軸だけが丸めない組と同じになり、部位の設計用の力だけを丸めない読みにすると Ny・ρNf だけが丸めない組と同じになる
+#[test]
+fn one_column_choice_changes_only_its_item() {
+    let input = four_flange_columns();
+    let table = Some(StandardTable::Column);
+    let matched = solve_as(&input, Method::MATCH_TABLE, table);
+    let unrounded = solve_as(&input, Method::UNROUNDED, table);
+    assert_ne!(matched.weak, unrounded.weak);
+    assert_ne!(matched.joint.ny, unrounded.joint.ny);
+
+    let deducted = solve_as(
+        &input,
+        Method {
+            weak_holes: Choice::Always(WeakAxisHoles::Deduct),
+            ..Method::MATCH_TABLE
+        },
+        table,
+    );
+    assert_eq!(deducted.weak, unrounded.weak);
+    assert_eq!(deducted.joint, matched.joint);
+    assert_eq!(deducted.axial_ratios, matched.axial_ratios);
+
+    let exact_forces = solve_as(
+        &input,
+        Method {
+            flange_forces: Choice::Always(FlangeForceRounding::Unrounded),
+            ..Method::MATCH_TABLE
+        },
+        table,
+    );
+    assert_eq!(exact_forces.weak, matched.weak);
+    assert_eq!(exact_forces.joint, unrounded.joint);
+    assert_eq!(exact_forces.axial_ratios, unrounded.axial_ratios);
+}
+
+/// 出どころが標準の継手の表でない柱継手（外法一定 H 形鋼の梁継手の表・表に無い継手）は、表に合わせても
+/// 今の計算（式どおり）と同じ値
+#[test]
+fn column_joints_outside_the_standard_tables_keep_the_formula() {
+    for input in [case(), four_lines(), staggered(), four_flange_columns()] {
+        let formula = solve(&input);
+        for table in [Some(StandardTable::FixedOuterBeam), None] {
+            let s = solve_as(&input, Method::MATCH_TABLE, table);
+            assert_eq!(s.shown, formula.shown, "{table:?}");
+            assert_eq!(s.weak, formula.weak, "{table:?}");
+            assert_eq!(s.joint, formula.joint, "{table:?}");
+            assert_eq!(s.axial_ratios, formula.axial_ratios, "{table:?}");
+        }
+    }
+}
+
+/// 柱継手の計算書の部位の設計用の力・弱軸・最大曲げ耐力の段に、どの規則で計算したかを書く
+#[test]
+fn column_stages_name_the_rule_they_follow() {
+    for (method, table, rule) in [
+        (
+            Method::MATCH_TABLE,
+            Some(StandardTable::Column),
+            "標準の継手の表の規則",
+        ),
+        (Method::MATCH_TABLE, None, "式どおり"),
+        (Method::UNROUNDED, Some(StandardTable::Column), "式どおり"),
+    ] {
+        let stages = solve_as(&case(), method, table).stages();
+        for name in ["部位の設計用の力", "弱軸", "最大曲げ耐力"] {
+            assert!(
+                notes(stage(&stages, name))
+                    .iter()
+                    .any(|note| note.contains(rule)),
+                "{table:?} の段 {name} に「{rule}」が無い: {:?}",
+                notes(stage(&stages, name))
+            );
+        }
+    }
 }
