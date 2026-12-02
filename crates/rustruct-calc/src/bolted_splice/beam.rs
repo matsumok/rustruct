@@ -1,7 +1,7 @@
 //! 梁継手。入口は 2 つ。継手の諸元を検査して不正な欄をすべて返すか検査を通った継手を返す [`check`] と、
 //! 検査を通った継手の性能を求める [`evaluate`]。性能（継手の許容耐力・伝達の比・最大耐力と保有耐力接合・
 //! Lq・横補剛・存在応力の検定比）の値は計算書の段（[`BeamSpliceSolution::stages`]）の式の木から取り、
-//! 段と値が食い違わない。式と判断は ADR bolted-splice-0004。
+//! 段と値が食い違わない。式と判断は ADR bolted-splice-0004、標準の継手の表の規則は ADR bolted-splice-0006。
 
 use rustruct_types::bolted_splice::{
     BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, WebSplice,
@@ -18,8 +18,8 @@ use super::standard::{
     SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_MOMENT_SHARE, WEB_PITCH,
 };
 use super::{
-    Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Reason,
-    SectionInput, Warning, display, ductility, min_edge_distance,
+    Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Readings,
+    Reason, SectionInput, Warning, ductility, min_edge_distance, reading_note, rounding,
 };
 
 /// 梁継手の入力。断面・母材の級・高力ボルト・クリアランスと継手の諸元、存在応力。
@@ -459,7 +459,7 @@ fn rows_that_fit(web: &WebSplice, room: f64, min_spacing: f64) -> (Field, Reason
         max += 1;
     }
     if max == 1 && web.n_w == 1 {
-        let pitch = (room / f64::from(web.m_w.max(2) - 1) * 10.0).floor() / 10.0;
+        let pitch = rounding::row_pitch_limit(room / f64::from(web.m_w.max(2) - 1));
         if pitch >= min_spacing {
             return (
                 Field::RowPitch,
@@ -621,6 +621,8 @@ pub(super) mod sym {
     pub const MU_ULT: Symbol = Symbol::with_sub("M", "u");
     pub const MP: Symbol = Symbol::with_sub("M", "p");
     pub const ALPHA_J: Symbol = Symbol::with_sub("α", "J");
+    pub const ALPHA_J3: Symbol = Symbol::with_sub("α", "J3");
+    pub const MU3: Symbol = Symbol::with_sub("M", "u3");
     pub const ALPHA: Symbol = Symbol::new("α");
     pub const C1: Symbol = Symbol::with_sub("C", "1");
     pub const C2: Symbol = Symbol::with_sub("C", "2");
@@ -767,7 +769,7 @@ impl TransferRatios {
     }
 
     fn rounded(self) -> Self {
-        let r = |x| display::TRANSFER_RATIO.apply(x);
+        let r = |x| rounding::TRANSFER_RATIO.apply(x);
         Self {
             moment: r(self.moment),
             web_bolt_shear: r(self.web_bolt_shear),
@@ -861,7 +863,7 @@ pub struct DemandRatios {
 
 impl DemandRatios {
     fn rounded(self) -> Self {
-        let r = |x: Option<f64>| x.map(|x| display::DEMAND_RATIO.apply(x));
+        let r = |x: Option<f64>| x.map(|x| rounding::DEMAND_RATIO.apply(x));
         Self {
             moment: r(self.moment),
             shear: r(self.shear),
@@ -876,7 +878,7 @@ impl DemandRatios {
 /// 表示する存在応力の検定。丸めた検定比とその可否を一組で持つ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DemandCheck {
-    /// 検定比（小数 2 桁に切り上げ）。空欄の量は `None`
+    /// 検定比（[`rounding::DEMAND_RATIO`]）。空欄の量は `None`
     pub ratios: Allowable<DemandRatios>,
     /// 丸めた検定比がすべて 1.00 以下
     pub ok: bool,
@@ -897,51 +899,51 @@ impl DemandCheck {
     }
 }
 
-/// 表示値。[`display`] の規則で丸めた値。
+/// 表示値。[`rounding`] の規則で丸めた値。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown {
-    /// 設計用断面係数 dZ（cm³ で有効 3 桁）
+    /// 設計用断面係数 dZ（cm³、[`rounding::DESIGN_SECTION_MODULUS`]）
     pub dz: SectionModulus,
-    /// 設計用せん断断面積 dAw（cm² で有効 4 桁）
+    /// 設計用せん断断面積 dAw（cm²、[`rounding::DESIGN_SHEAR_AREA`]）
     pub daw: Area,
-    /// 断面積 A（有効 4 桁）
+    /// 断面積 A（[`rounding::SECTION_AREA`]）
     pub area: Area,
-    /// I0（有効 3 桁）
+    /// I0（[`rounding::SECTION_PROPERTY`]）
     pub i0: SecondMomentOfArea,
-    /// Iw（有効 3 桁）
+    /// Iw（[`rounding::SECTION_PROPERTY`]）
     pub iw: SecondMomentOfArea,
-    /// Zp0（有効 3 桁）
+    /// Zp0（[`rounding::SECTION_PROPERTY`]）
     pub zp0: SectionModulus,
-    /// iy（有効 3 桁）
+    /// iy（[`rounding::SECTION_PROPERTY`]）
     pub iy: Length,
-    /// Af（有効 4 桁）
+    /// Af（[`rounding::SECTION_AREA`]）
     pub af: Area,
-    /// Rs（kN で有効 3 桁に切り捨て）
+    /// Rs（kN、[`rounding::CAPACITY`]）
     pub rs: BoltShear,
-    /// 母材の有効断面の短期許容耐力（有効 3 桁に切り捨て）
+    /// 母材の有効断面の短期許容耐力（[`rounding::CAPACITY`]）
     pub base: BaseCapacity,
-    /// 継手の許容耐力（有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨て）
+    /// 継手の許容耐力（[`rounding::CAPACITY`]。長期は短期の丸めない値 / 1.5 を丸める）
     pub joint: JointCapacity,
-    /// 伝達の比（有効 3 桁、規則 A）
+    /// 伝達の比（[`rounding::TRANSFER_RATIO`]）
     pub ratios: TransferRatios,
     /// 丸めた伝達の比（参考の 2 つを除く 5 つ）がすべて 1.00 以上。母材の有効断面の耐力を伝える
     pub transfers: bool,
-    /// Mu（kN·m で有効 3 桁に切り捨て）
+    /// Mu（kN·m、[`rounding::CAPACITY`]）。αJ3 を経る読みでは Mu3 = αJ3·Mp を丸める（[`rounding::alpha_j_three_places`]）
     pub mu: Moment,
-    /// Mp（kN·m で有効 3 桁に切り捨て）
+    /// Mp（kN·m、[`rounding::CAPACITY`]）
     pub mp: Moment,
-    /// αJ。α を満たせば、小数 2 桁に四捨五入した値を小数 1 桁に切り捨てた値。満たさなければ小数 2 桁に
-    /// 四捨五入した値
+    /// αJ。判定の値（[`rounding::alpha_j_judged`]）で、α を満たせばそれを [`rounding::ALPHA_J_HOLDS`] で丸めた値
     pub alpha_j: f64,
-    /// αJ を小数 2 桁に四捨五入した値が α 以上
+    /// αJ の判定の値（[`rounding::alpha_j_judged`]）が α 以上
     pub alpha_j_holds: bool,
-    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満。母材の有効断面で決まり、継手では α を満たせない
+    /// M1/Mp を αJ と同じく丸めた値（[`rounding::alpha_j_judged`]）が α 未満。母材の有効断面で決まり、継手では
+    /// α を満たせない
     pub base_below_alpha: bool,
-    /// Lq（m で小数 2 桁に切り上げ）
+    /// Lq（m、[`rounding::LQ`]）
     pub lq: Length,
-    /// L1（m で小数 2 桁に切り捨て）
+    /// L1（m、[`rounding::bracing`]）
     pub l1: Length,
-    /// L2（m で小数 2 桁に切り捨て）
+    /// L2（m、[`rounding::bracing`]）
     pub l2: Length,
     /// 存在応力の検定（丸めた検定比と可否）。存在応力の M・Q が全部空欄なら `None`
     pub demand: Option<DemandCheck>,
@@ -971,6 +973,8 @@ pub struct BeamSpliceSolution {
     /// 警告。[`Warning`] の宣言の順
     pub warnings: Vec<Warning>,
     pub shown: Shown,
+    /// 計算に使った、計算方法の項目ごとの読み
+    pub readings: Readings,
     stages: Vec<Stage>,
 }
 
@@ -1076,8 +1080,14 @@ pub(super) struct Common {
     pub(super) shown: CommonShown,
 }
 
-/// 検査を通った梁継手の性能
+/// 検査を通った梁継手の性能。標準の継手の表に無い継手として、どの項目も式どおりに求める
+/// （[`evaluate_with`] に [`Readings::FORMULA`] を渡すのと同じ）
 pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
+    evaluate_with(checked, Readings::FORMULA)
+}
+
+/// 検査を通った梁継手の性能を、計算方法の項目ごとの読み `readings` で求める
+pub fn evaluate_with(checked: &CheckedBeamSplice, readings: Readings) -> BeamSpliceSolution {
     let input = &checked.input;
     let Common {
         stages: common_stages,
@@ -1085,7 +1095,7 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         values,
         shown: common_shown,
         ..
-    } = evaluate_common(input);
+    } = evaluate_common(input, &readings);
     let hh = input.section.dimensions().h().as_mm();
     let inp = |symbol, value| Expr::sym(symbol, value);
     let bracing_limits = bracing_limits(input.grade);
@@ -1104,7 +1114,15 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
             inp(sym::LAMBDA2, bracing_limits.lambda2) * leaf(&steps.iy),
         ]),
     );
-    let bracing_stage = Stage::new("横補剛", vec![Row::Step(l1.clone()), Row::Step(l2.clone())]);
+    let bracing_rounding = rounding::bracing(readings.bracing.value);
+    let bracing_stage = Stage::new(
+        "横補剛",
+        vec![
+            Row::Step(l1.clone()),
+            Row::Step(l2.clone()),
+            Row::Note(reading_note(readings.bracing)),
+        ],
+    );
     let (demand, demand_stage) = demand(input.forces, &common_shown.joint);
     let mut stages = common_stages.into_vec();
     stages.push(bracing_stage);
@@ -1134,8 +1152,8 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         alpha_j_holds: common_shown.alpha_j_holds,
         base_below_alpha: common_shown.base_below_alpha,
         lq: common_shown.lq,
-        l1: Length::m(display::BRACING.apply(bracing.l1.as_m())),
-        l2: Length::m(display::BRACING.apply(bracing.l2.as_m())),
+        l1: Length::m(bracing_rounding.apply(bracing.l1.as_m())),
+        l2: Length::m(bracing_rounding.apply(bracing.l2.as_m())),
         demand: demand.map(DemandCheck::shown),
     };
 
@@ -1156,6 +1174,7 @@ pub fn evaluate(checked: &CheckedBeamSplice) -> BeamSpliceSolution {
         layout: values.layout,
         warnings: values.warnings,
         shown,
+        readings,
         stages,
     }
 }
@@ -1179,8 +1198,8 @@ impl CommonStages {
     }
 }
 
-/// 梁継手と柱継手に共通の性能。柱継手は梁継手と同じ欄の入力をこの形で渡す
-pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
+/// 梁継手と柱継手に共通の性能。柱継手は梁継手と同じ欄の入力をこの形で渡す。`readings` は Mu・αJ の丸めの順だけを使う
+pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> Common {
     let section = input.section.dimensions();
     let flange = &input.flange;
     let web = &input.web;
@@ -1742,7 +1761,7 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
         Row::Check(Check::new(
             name,
             ratio
-                .as_rounded_sym(display::TRANSFER_RATIO)
+                .as_rounded_sym(rounding::TRANSFER_RATIO)
                 .expect("比の行は記号を持つ"),
             Relation::AtLeast,
             Expr::num(1.0),
@@ -1924,23 +1943,46 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
     );
     let mp = step("全塑性モーメント", sym::MP, "N·mm", leaf(&zp0) * leaf(&f));
     let alpha_j = ratio_step("継手の耐力比", sym::ALPHA_J, leaf(&mu) / leaf(&mp));
-    let alpha_j_check = Check::new(
-        "継手の耐力比",
-        alpha_j
-            .as_rounded_sym(display::ALPHA_J_CHECK)
-            .expect("比の行は記号を持つ"),
-        Relation::AtLeast,
-        inp(sym::ALPHA, limits.alpha),
-    );
-    let alpha_j_holds = alpha_j_check.ok();
-    let base_below_alpha = display::ALPHA_J_CHECK.apply(m1.value() / mp.value()) < limits.alpha;
     ultimate_rows.extend([
         Row::Step(m2.clone()),
         Row::Step(mu.clone()),
         Row::Step(mp.clone()),
         Row::Step(alpha_j.clone()),
-        Row::Check(alpha_j_check),
     ]);
+    let (judged_alpha_j, returned_mu) =
+        match rounding::alpha_j_three_places(readings.ultimate.value) {
+            Some(three_places) => {
+                let alpha_j3 = ratio_step(
+                    "小数 3 桁に四捨五入した継手の耐力比",
+                    sym::ALPHA_J3,
+                    alpha_j
+                        .as_rounded_sym(three_places)
+                        .expect("比の行は記号を持つ"),
+                );
+                let mu3 = step(
+                    "αJ3 から戻した最大曲げ耐力",
+                    sym::MU3,
+                    "N·mm",
+                    leaf(&alpha_j3) * leaf(&mp),
+                );
+                ultimate_rows.extend([Row::Step(alpha_j3.clone()), Row::Step(mu3.clone())]);
+                (alpha_j3, Some(mu3))
+            }
+            None => (alpha_j.clone(), None),
+        };
+    let alpha_j_check = Check::new(
+        "継手の耐力比",
+        judged_alpha_j
+            .as_rounded_sym(rounding::ALPHA_J_CHECK)
+            .expect("比の行は記号を持つ"),
+        Relation::AtLeast,
+        inp(sym::ALPHA, limits.alpha),
+    );
+    let alpha_j_holds = alpha_j_check.ok();
+    let base_below_alpha =
+        rounding::alpha_j_judged(readings.ultimate.value, m1.value() / mp.value()) < limits.alpha;
+    ultimate_rows.push(Row::Check(alpha_j_check));
+    ultimate_rows.push(Row::Note(reading_note(readings.ultimate)));
     if base_below_alpha {
         ultimate_rows.push(Row::Note(
             "母材の有効断面で決まり、継手では満たせない".into(),
@@ -2080,18 +2122,19 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
     };
     let layout = layout(input, pattern);
     let warnings = warnings(input, &layout);
-    let prop = display::SECTION_PROPERTY;
+    let prop = rounding::SECTION_PROPERTY;
     let rounded_ratios = ratios.rounded();
-    let alpha_j_rounded = display::ALPHA_J_CHECK.apply(ultimate.alpha_j);
+    let alpha_j_rounded = rounding::ALPHA_J_CHECK.apply(judged_alpha_j.value());
+    let shown_mu = returned_mu.map_or(ultimate.mu, |mu3| Moment::nmm(mu3.value()));
     let shown = CommonShown {
-        dz: SectionModulus::cm3(display::DESIGN_SECTION_MODULUS.apply(effective.ze.as_cm3())),
-        daw: Area::cm2(display::DESIGN_SHEAR_AREA.apply(effective.aew.as_cm2())),
-        area: Area::cm2(display::SECTION_AREA.apply(full.area.as_cm2())),
+        dz: SectionModulus::cm3(rounding::DESIGN_SECTION_MODULUS.apply(effective.ze.as_cm3())),
+        daw: Area::cm2(rounding::DESIGN_SHEAR_AREA.apply(effective.aew.as_cm2())),
+        area: Area::cm2(rounding::SECTION_AREA.apply(full.area.as_cm2())),
         i0: SecondMomentOfArea::cm4(prop.apply(full.i0.as_cm4())),
         iw: SecondMomentOfArea::cm4(prop.apply(full.iw.as_cm4())),
         zp0: SectionModulus::cm3(prop.apply(full.zp0.as_cm3())),
         iy: Length::mm(prop.apply(full.iy.as_mm())),
-        af: Area::cm2(display::SECTION_AREA.apply(full.af.as_cm2())),
+        af: Area::cm2(rounding::SECTION_AREA.apply(full.af.as_cm2())),
         rs: BoltShear {
             flange: cap_force(rs.flange),
             web: cap_force(rs.web),
@@ -2103,16 +2146,16 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput) -> Common {
         joint: shown_joint,
         ratios: rounded_ratios,
         transfers: rounded_ratios.judged().iter().all(|&r| r >= 1.0),
-        mu: cap_moment(ultimate.mu),
+        mu: cap_moment(shown_mu),
         mp: cap_moment(ultimate.mp),
         alpha_j: if alpha_j_holds {
-            display::ALPHA_J_HOLDS.apply(alpha_j_rounded)
+            rounding::ALPHA_J_HOLDS.apply(alpha_j_rounded)
         } else {
             alpha_j_rounded
         },
         alpha_j_holds,
         base_below_alpha,
-        lq: Length::m(display::LQ.apply(ultimate_shear.lq.as_m())),
+        lq: Length::m(rounding::LQ.apply(ultimate_shear.lq.as_m())),
     };
 
     Common {
@@ -2202,7 +2245,7 @@ fn demand(
         rows.push(Row::Check(Check::new(
             name,
             ratio
-                .as_rounded_sym(display::DEMAND_RATIO)
+                .as_rounded_sym(rounding::DEMAND_RATIO)
                 .expect("比の行は記号を持つ"),
             Relation::AtMost,
             Expr::num(1.0),
@@ -2367,14 +2410,14 @@ fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
     found
 }
 
-/// 耐力の表示値（kN で有効 3 桁に切り捨て）
+/// 耐力の表示値（kN、[`rounding::CAPACITY`]）
 pub(super) fn cap_force(f: Force) -> Force {
-    Force::kn(display::CAPACITY.apply(f.as_kn()))
+    Force::kn(rounding::CAPACITY.apply(f.as_kn()))
 }
 
-/// 曲げの耐力の表示値（kN·m で有効 3 桁に切り捨て）
+/// 曲げの耐力の表示値（kN·m、[`rounding::CAPACITY`]）
 pub(super) fn cap_moment(m: Moment) -> Moment {
-    Moment::knm(display::CAPACITY.apply(m.as_knm()))
+    Moment::knm(rounding::CAPACITY.apply(m.as_knm()))
 }
 
 /// 継手の許容耐力の表示値。長期は短期の丸めない値 / 1.5 を切り捨てる

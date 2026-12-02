@@ -37,12 +37,12 @@ use rustruct_calc::bolted_splice::standard::{
     OutOfRange, standard_beam_splice, standard_column_splice,
 };
 use rustruct_calc::bolted_splice::{
-    BoltLayout, Field as CalcField, InvalidInput, SectionInput, Warning,
+    BoltLayout, Field as CalcField, InvalidInput, Readings, SectionInput, Warning,
 };
 use rustruct_types::bolted_splice::{
-    BoltSpec, FixedOuterMarks, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate,
-    SectionRef, Splice, StandardSpliceTable, StandardTable, TABLE_CLEARANCE, WebPlate, WebSplice,
-    clearance_shift, rules_origin, standard_row,
+    BoltSpec, FixedOuterMarks, FlangeSplice, ForceSet, Forces, InnerPlate, Method, Origin,
+    OuterPlate, SectionRef, Splice, StandardSpliceTable, StandardTable, TABLE_CLEARANCE, WebPlate,
+    WebSplice, clearance_shift, rules_origin, standard_row,
 };
 use rustruct_types::h_section::{
     Availability, HDimension, HSection, HSectionError, HSectionList, HSeries, ListedHSection,
@@ -1519,7 +1519,7 @@ impl BoltedSpliceOutcome {
             forces,
         };
         let solution = if section_read && paired {
-            match solve(member, input) {
+            match solve(member, input, origin.as_ref().and_then(Origin::table)) {
                 Ok(solution) => Some(solution),
                 Err(invalid) => {
                     let across = [
@@ -1634,11 +1634,17 @@ impl BoltedSpliceOutcome {
     }
 }
 
-/// 部材の計算核で、検査を通れば解、通らなければ不正な欄
-fn solve(member: Member, input: BeamSpliceInput) -> Result<SpliceSolution, Vec<InvalidInput>> {
+/// 部材の計算核で、検査を通れば解、通らなければ不正な欄。計算方法は既定（表に合わせる）で、`table` は継手の
+/// 出どころの標準の継手の表（ADR bolted-splice-0006）
+fn solve(
+    member: Member,
+    input: BeamSpliceInput,
+    table: Option<StandardTable>,
+) -> Result<SpliceSolution, Vec<InvalidInput>> {
+    let readings = Readings::new(Method::default(), table);
     match member {
         Member::Beam => beam::check(&input)
-            .map(|checked| SpliceSolution::Beam(Box::new(beam::evaluate(&checked)))),
+            .map(|checked| SpliceSolution::Beam(Box::new(beam::evaluate_with(&checked, readings)))),
         Member::Column => {
             let input = ColumnSpliceInput {
                 section: input.section,
@@ -1649,8 +1655,9 @@ fn solve(member: Member, input: BeamSpliceInput) -> Result<SpliceSolution, Vec<I
                 web: input.web,
                 forces: input.forces,
             };
-            column::check(&input)
-                .map(|checked| SpliceSolution::Column(Box::new(column::evaluate(&checked))))
+            column::check(&input).map(|checked| {
+                SpliceSolution::Column(Box::new(column::evaluate_with(&checked, readings)))
+            })
         }
     }
 }

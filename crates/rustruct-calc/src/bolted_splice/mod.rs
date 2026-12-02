@@ -6,59 +6,33 @@
 //! [`column::evaluate`]、標準の決め方の入口は [`standard::standard_beam_splice`] と
 //! [`standard::standard_column_splice`]（ADR bolted-splice-0005）。
 //! 継手の諸元は、手で入れたものでも標準の継手の表や標準の決め方のものでも同じ型
-//! （`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。
-//! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。表示値は [`display`] の規則で
-//! 丸める。
+//! （`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。標準の継手の表から入れた継手に
+//! その表の規則を使うかは計算方法（[`Method`]）で選び、継手の出どころの表と合わせて [`Readings`] にして
+//! [`beam::evaluate_with`]・[`column::evaluate_with`] に渡す（ADR bolted-splice-0006）。
+//! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。丸めは [`rounding`] に名前のある
+//! 規則だけ。
 //!
 //! [`FlangeSplice`]: rustruct_types::bolted_splice::FlangeSplice
 //! [`WebSplice`]: rustruct_types::bolted_splice::WebSplice
+//! [`Method`]: rustruct_types::bolted_splice::Method
 
 pub mod beam;
 pub mod column;
+pub mod rounding;
 mod section;
 pub mod standard;
 
 use std::fmt;
 
+use rustruct_types::bolted_splice::{
+    BracingRounding, Choice, FlangeForceRounding, Method, StandardTable, UltimateOrder,
+    WeakAxisHoles,
+};
 use rustruct_types::high_strength_bolt::BoltSize;
 use rustruct_types::quantity::Length;
 use rustruct_types::steel::SteelClass;
 
 pub use section::{FullSection, SectionInput};
-
-/// 表示値の丸め（ADR bolted-splice-0004 の丸めの表）。計算は丸めない値で行い、表示する値だけを丸める
-pub mod display {
-    use rustruct_types::rounding::{Mode, Rounding};
-
-    /// 設計用断面係数 dZ（cm³）。有効 3 桁、規則 A
-    pub const DESIGN_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfEven);
-    /// 設計用せん断断面積 dAw（cm²）。有効 4 桁、規則 A
-    pub const DESIGN_SHEAR_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
-    /// 柱の設計用断面積 dA（cm²）。有効 4 桁、規則 A
-    pub const DESIGN_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
-    /// 柱の弱軸の設計用断面係数 dZy（cm³）。有効 3 桁、規則 A
-    pub const DESIGN_WEAK_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfEven);
-    /// 断面性能の断面積（cm²）。有効 4 桁、規則 A
-    pub const SECTION_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
-    /// 断面積でない断面性能（cm³・cm⁴・cm）。有効 3 桁、規則 A
-    pub const SECTION_PROPERTY: Rounding = Rounding::significant(3, Mode::HalfEven);
-    /// 耐力（My・Qy・Ny・Myy・Rs など、kN·m・kN）。有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨てる
-    pub const CAPACITY: Rounding = Rounding::significant(3, Mode::Down);
-    /// 伝達の比。有効 3 桁、規則 A。丸めた値が 1.00 以上で可
-    pub const TRANSFER_RATIO: Rounding = Rounding::significant(3, Mode::HalfEven);
-    /// 計算書の途中の値。有効 4 桁、規則 A（表示だけ）
-    pub const REPORT_VALUE: Rounding = Rounding::significant(4, Mode::HalfEven);
-    /// αJ の判定。小数 2 桁に四捨五入した値を α と比べる
-    pub const ALPHA_J_CHECK: Rounding = Rounding::places(2, Mode::HalfUp);
-    /// α を満たす αJ の表示。判定の値（小数 2 桁）を小数 1 桁に切り捨てる
-    pub const ALPHA_J_HOLDS: Rounding = Rounding::places(1, Mode::Down);
-    /// Lq（m）。小数 2 桁に切り上げ
-    pub const LQ: Rounding = Rounding::places(2, Mode::Up);
-    /// L1・L2（m）。小数 2 桁に切り捨て
-    pub const BRACING: Rounding = Rounding::places(2, Mode::Down);
-    /// 存在応力の検定比。小数 2 桁に切り上げ。丸めた値が 1.00 以下で可
-    pub const DEMAND_RATIO: Rounding = Rounding::places(2, Mode::Up);
-}
 
 /// ボルトのせん断の破断強さの、引張強さ bσu に対する比。1 本・1 面の破断の力は
 /// この比·ねじ部の有効断面積 Abe·bσu
@@ -90,6 +64,202 @@ fn ductility(class: SteelClass) -> Ductility {
 /// 級で決まる、保有耐力接合の αJ の下限 α。400 級は 1.2、490 級は 1.1
 pub fn required_alpha(class: SteelClass) -> f64 {
     ductility(class).alpha
+}
+
+/// どの規則で計算したか。計算書の段に書く（ADR bolted-splice-0006）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// 標準の継手の表（梁・柱）の規則
+    StandardTables,
+    /// 外法一定 H 形鋼の梁継手の表の規則
+    FixedOuterTable,
+    /// 式どおり
+    Formula,
+    /// 標準の継手の表（梁・柱）に無い継手に、計算方法で表の読みを選んだ。継手は表から来ていないので、規則の名を
+    /// 書かず読みだけを書く
+    Chosen,
+}
+
+impl Rule {
+    /// 計算書の文言。[`Rule::Chosen`] は名を持たない
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::StandardTables => Some("標準の継手の表の規則"),
+            Self::FixedOuterTable => Some("外法一定 H 形鋼の梁継手の表の規則"),
+            Self::Formula => Some("式どおり"),
+            Self::Chosen => None,
+        }
+    }
+}
+
+/// 計算方法の 1 項目を、継手の出どころの表で決めた読みと、その規則。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Reading<T> {
+    pub value: T,
+    pub rule: Rule,
+}
+
+/// 計算方法の項目の、標準の継手の表（梁・柱）の規則の読み、式どおりの読み、計算書に書く項目の名と読みの文言。
+/// 読みから文言への対応はここだけに置く
+trait TableReading: Copy + PartialEq {
+    /// 標準の継手の表（梁・柱）の規則の読み
+    const STANDARD_TABLES: Self;
+    /// 式どおりの読み
+    const FORMULA: Self;
+    /// 外法一定 H 形鋼の梁継手の表がこの項目の規則を持つか（Mu・αJ と L1・L2 は持ち、式どおりと同じ読み。
+    /// 柱だけの項目は持たない）
+    const IN_FIXED_OUTER_TABLE: bool;
+    /// 計算書の注記の頭に書く項目の名
+    const ITEM: &'static str;
+
+    /// 計算書の注記に書く読みの文言
+    fn text(self) -> &'static str;
+}
+
+impl TableReading for UltimateOrder {
+    const STANDARD_TABLES: Self = Self::RatioFirst;
+    const FORMULA: Self = Self::MomentFirst;
+    const IN_FIXED_OUTER_TABLE: bool = true;
+    const ITEM: &'static str = "Mu・αJ の丸めの順";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::RatioFirst => {
+                "αJ と M1/Mp を小数 3 桁に四捨五入してから小数 2 桁に四捨五入して判定し、Mu は Mu3 = αJ3·Mp を有効 3 桁に切り捨てて出す"
+            }
+            Self::MomentFirst => {
+                "αJ と M1/Mp を小数 2 桁に四捨五入して判定し、Mu は丸めない値を有効 3 桁に切り捨てて出す"
+            }
+        }
+    }
+}
+
+impl TableReading for BracingRounding {
+    const STANDARD_TABLES: Self = Self::Up;
+    const FORMULA: Self = Self::Down;
+    const IN_FIXED_OUTER_TABLE: bool = true;
+    const ITEM: &'static str = "L1・L2 の丸め";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::Up => "m で小数 2 桁に切り上げ",
+            Self::Down => "m で小数 2 桁に切り捨て",
+        }
+    }
+}
+
+impl TableReading for WeakAxisHoles {
+    const STANDARD_TABLES: Self = Self::AsTable;
+    const FORMULA: Self = Self::Deduct;
+    const IN_FIXED_OUTER_TABLE: bool = false;
+    const ITEM: &'static str = "弱軸の孔の控除";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::AsTable => {
+                "ウェブの孔の項 mW·dh·tw³/12 を引かずに足し（千鳥と 4 列は Γ を掛ける）、2 列はフランジの孔の自身の項を軸径 d で読む"
+            }
+            Self::Deduct => "フランジとウェブの孔を引く",
+        }
+    }
+}
+
+impl TableReading for FlangeForceRounding {
+    const STANDARD_TABLES: Self = Self::ThreeFigures;
+    const FORMULA: Self = Self::Unrounded;
+    const IN_FIXED_OUTER_TABLE: bool = false;
+    const ITEM: &'static str = "フランジの設計用の力の丸め";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::ThreeFigures => "NF1・NF2・NF は kN で有効 3 桁に切り捨ててから ρNf と Ny に使う",
+            Self::Unrounded => "NF1・NF2・NF は丸めずに ρNf と Ny に使う",
+        }
+    }
+}
+
+/// 計算書の段に書く、項目をどの規則のどの読みで計算したかの注記。「〈項目〉: 〈規則の名〉。〈読み〉」、規則の名の無い
+/// [`Rule::Chosen`] は「〈項目〉: 〈読み〉」
+fn reading_note<T: TableReading>(reading: Reading<T>) -> String {
+    match reading.rule.name() {
+        Some(rule) => format!("{}: {rule}。{}", T::ITEM, reading.value.text()),
+        None => format!("{}: {}", T::ITEM, reading.value.text()),
+    }
+}
+
+/// 項目の式どおりの読み
+const fn formula<T: TableReading>() -> Reading<T> {
+    Reading {
+        value: T::FORMULA,
+        rule: Rule::Formula,
+    }
+}
+
+/// 項目の選び方 `choice` を、出どころの表 `table` で読みにする。表に合わせるときは、標準の継手の表（梁・柱）の
+/// 継手にその表の規則、外法一定 H 形鋼の梁継手の表の継手に式どおりの読み（その表が規則を持つ項目はその表の規則と
+/// 書く）、表に無い継手に式どおり。どの継手にも同じ読みを選んだときは、式どおりの読みは式どおり、表の読みは標準の
+/// 継手の表（梁・柱）の継手でその表の規則、ほかの継手で [`Rule::Chosen`]
+fn reading<T: TableReading>(choice: Choice<T>, table: Option<StandardTable>) -> Reading<T> {
+    let standard = matches!(table, Some(StandardTable::Beam | StandardTable::Column));
+    match choice {
+        Choice::Always(value) => Reading {
+            value,
+            rule: if value == T::FORMULA {
+                Rule::Formula
+            } else if standard {
+                Rule::StandardTables
+            } else {
+                Rule::Chosen
+            },
+        },
+        Choice::MatchTable if standard => Reading {
+            value: T::STANDARD_TABLES,
+            rule: Rule::StandardTables,
+        },
+        Choice::MatchTable
+            if T::IN_FIXED_OUTER_TABLE && table == Some(StandardTable::FixedOuterBeam) =>
+        {
+            Reading {
+                value: T::FORMULA,
+                rule: Rule::FixedOuterTable,
+            }
+        }
+        Choice::MatchTable => formula(),
+    }
+}
+
+/// 継手 1 つの計算に使う、計算方法の項目ごとの読み（ADR bolted-splice-0006）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Readings {
+    /// 最大曲げ耐力 Mu と αJ の丸めの順
+    pub ultimate: Reading<UltimateOrder>,
+    /// 横補剛の長さ L1・L2 の丸め
+    pub bracing: Reading<BracingRounding>,
+    /// 柱の弱軸の孔の控除
+    pub weak_holes: Reading<WeakAxisHoles>,
+    /// 柱のフランジの設計用の力の丸め
+    pub flange_forces: Reading<FlangeForceRounding>,
+}
+
+impl Readings {
+    /// どの項目も式どおり。表に無い継手を表に合わせて解くときと、丸めない組と同じ
+    pub const FORMULA: Self = Self {
+        ultimate: formula(),
+        bracing: formula(),
+        weak_holes: formula(),
+        flange_forces: formula(),
+    };
+
+    /// 計算方法 `method` を、継手の出どころの標準の継手の表 `table`（標準の決め方と手で入れた継手は `None`）で
+    /// 読みにする
+    pub fn new(method: Method, table: Option<StandardTable>) -> Self {
+        Self {
+            ultimate: reading(method.ultimate, table),
+            bracing: reading(method.bracing, table),
+            weak_holes: reading(method.weak_holes, table),
+            flange_forces: reading(method.flange_forces, table),
+        }
+    }
 }
 
 /// 長期と短期の組。
@@ -343,8 +513,7 @@ impl fmt::Display for Warning {
 
 /// 文言の中の長さ。小数 1 桁に四捨五入し、端数が無ければ整数で書く
 fn mm(length: Length) -> String {
-    use rustruct_types::rounding::{Mode, Rounding};
-    let value = Rounding::places(1, Mode::HalfUp).apply(length.as_mm());
+    let value = rounding::MESSAGE_LENGTH.apply(length.as_mm());
     format!("{value}")
 }
 

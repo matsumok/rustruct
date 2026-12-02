@@ -2,9 +2,11 @@
 //! [`evaluate`]。断面性能・孔の控除・ボルトの許容せん断力・継手の短期許容曲げモーメントとせん断力・最大耐力・
 //! 丸め・入力の検査は梁継手と同じ計算を使い、軸力の有効断面・部位の設計用の力・短期許容軸力 Ny・弱軸の短期許容
 //! 曲げモーメント Myy と、軸力と曲げの組の存在応力の検定を足す。横補剛の長さは出さない。
-//! 式と判断は ADR bolted-splice-0004 の「柱継手」の節。
+//! 式と判断は ADR bolted-splice-0004 の「柱継手」の節、標準の継手の表の規則は ADR bolted-splice-0006。
 
-use rustruct_types::bolted_splice::{BoltSpec, FlangeSplice, ForceSet, Forces, WebSplice};
+use rustruct_types::bolted_splice::{
+    BoltSpec, FlangeSplice, ForceSet, Forces, WeakAxisHoles, WebSplice,
+};
 use rustruct_types::quantity::{
     Area, Force, Length, Moment, SecondMomentOfArea, SectionModulus, Stress,
 };
@@ -17,8 +19,8 @@ use super::beam::{
     allowable, cap_force, cap_moment, leaf, ratio_step, step, sym as bsym,
 };
 use super::{
-    Allowable, BoltLayout, FullSection, GaugeLine, InvalidInput, SectionInput, Warning, display,
-    flange_rows_on,
+    Allowable, BoltLayout, FullSection, GaugeLine, InvalidInput, Reading, Readings, SectionInput,
+    Warning, flange_rows_on, reading_note, rounding,
 };
 
 /// 柱継手の入力。梁継手と同じ欄で、存在応力は N も使う。
@@ -169,8 +171,8 @@ pub struct AxialTransferRatios {
 impl AxialTransferRatios {
     fn rounded(self) -> Self {
         Self {
-            flange: display::TRANSFER_RATIO.apply(self.flange),
-            web: display::TRANSFER_RATIO.apply(self.web),
+            flange: rounding::TRANSFER_RATIO.apply(self.flange),
+            web: rounding::TRANSFER_RATIO.apply(self.web),
         }
     }
 }
@@ -206,7 +208,7 @@ pub enum ShearRatio {
 impl ShearRatio {
     fn rounded(self) -> Self {
         match self {
-            Self::Ratio(r) => Self::Ratio(display::DEMAND_RATIO.apply(r)),
+            Self::Ratio(r) => Self::Ratio(rounding::DEMAND_RATIO.apply(r)),
             Self::ExceededByAxial => Self::ExceededByAxial,
         }
     }
@@ -232,12 +234,12 @@ pub struct ColumnDemandRatios {
 }
 
 impl ColumnDemandRatios {
-    /// 表示値。比は小数 2 桁に切り上げ、Qy·√(1 − n²) は許容耐力と同じく有効 3 桁に切り捨て
+    /// 表示値。比は [`rounding::DEMAND_RATIO`]、Qy·√(1 − n²) は許容耐力と同じ [`rounding::CAPACITY`]
     fn rounded(self) -> Self {
         Self {
-            axial: display::DEMAND_RATIO.apply(self.axial),
-            moment: display::DEMAND_RATIO.apply(self.moment),
-            axial_bending: display::DEMAND_RATIO.apply(self.axial_bending),
+            axial: rounding::DEMAND_RATIO.apply(self.axial),
+            moment: rounding::DEMAND_RATIO.apply(self.moment),
+            axial_bending: rounding::DEMAND_RATIO.apply(self.axial_bending),
             reduced_shear: self.reduced_shear.map(cap_force),
             shear: self.shear.rounded(),
         }
@@ -251,7 +253,7 @@ impl ColumnDemandRatios {
 /// 表示する存在応力の検定。丸めた検定比とその可否を一組で持つ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnDemandCheck {
-    /// 検定比（小数 2 桁に切り上げ）。N・M・Q が全部空欄の長期・短期は `None`
+    /// 検定比（[`rounding::DEMAND_RATIO`]）。N・M・Q が全部空欄の長期・短期は `None`
     pub ratios: Allowable<Option<ColumnDemandRatios>>,
     /// 丸めた検定比がすべて 1.00 以下で、軸力で超過していない
     pub ok: bool,
@@ -271,54 +273,54 @@ impl ColumnDemandCheck {
     }
 }
 
-/// 柱継手の表示値。[`display`] の規則で丸めた値。
+/// 柱継手の表示値。[`rounding`] の規則で丸めた値。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnShown {
-    /// 設計用断面係数 dZ（cm³ で有効 3 桁）
+    /// 設計用断面係数 dZ（cm³、[`rounding::DESIGN_SECTION_MODULUS`]）
     pub dz: SectionModulus,
-    /// 設計用せん断断面積 dAw（cm² で有効 4 桁）
+    /// 設計用せん断断面積 dAw（cm²、[`rounding::DESIGN_SHEAR_AREA`]）
     pub daw: Area,
-    /// 設計用断面積 dA（cm² で有効 4 桁）
+    /// 設計用断面積 dA（cm²、[`rounding::DESIGN_AREA`]）
     pub da: Area,
-    /// 弱軸の設計用断面係数 dZy（cm³ で有効 3 桁）
+    /// 弱軸の設計用断面係数 dZy（cm³、[`rounding::DESIGN_WEAK_SECTION_MODULUS`]）
     pub dzy: SectionModulus,
-    /// 断面積 A（有効 4 桁）
+    /// 断面積 A（[`rounding::SECTION_AREA`]）
     pub area: Area,
-    /// I0（有効 3 桁）
+    /// I0（[`rounding::SECTION_PROPERTY`]）
     pub i0: SecondMomentOfArea,
-    /// Iw（有効 3 桁）
+    /// Iw（[`rounding::SECTION_PROPERTY`]）
     pub iw: SecondMomentOfArea,
-    /// Zp0（有効 3 桁）
+    /// Zp0（[`rounding::SECTION_PROPERTY`]）
     pub zp0: SectionModulus,
-    /// iy（有効 3 桁）
+    /// iy（[`rounding::SECTION_PROPERTY`]）
     pub iy: Length,
-    /// Af（有効 4 桁）
+    /// Af（[`rounding::SECTION_AREA`]）
     pub af: Area,
-    /// Rs（kN で有効 3 桁に切り捨て）
+    /// Rs（kN、[`rounding::CAPACITY`]）
     pub rs: BoltShear,
-    /// 母材の有効断面の短期許容耐力（有効 3 桁に切り捨て）
+    /// 母材の有効断面の短期許容耐力（[`rounding::CAPACITY`]）
     pub base: BaseCapacity,
-    /// 継手の許容耐力（有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨て）
+    /// 継手の許容耐力（[`rounding::CAPACITY`]。長期は短期の丸めない値 / 1.5 を丸める）
     pub joint: ColumnJointCapacity,
-    /// 弱軸の許容曲げモーメント（有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨て）
+    /// 弱軸の許容曲げモーメント（[`rounding::CAPACITY`]。長期は短期の丸めない値 / 1.5 を丸める）
     pub myy: Allowable<Moment>,
-    /// 伝達の比（有効 3 桁、規則 A）
+    /// 伝達の比（[`rounding::TRANSFER_RATIO`]）
     pub ratios: TransferRatios,
-    /// 軸力の伝達の比（有効 3 桁、規則 A）
+    /// 軸力の伝達の比（[`rounding::TRANSFER_RATIO`]）
     pub axial_ratios: AxialTransferRatios,
     /// 丸めた伝達の比（梁継手の 5 つと ρNf・ρNw）がすべて 1.00 以上。母材の有効断面の耐力を伝える
     pub transfers: bool,
-    /// Mu（kN·m で有効 3 桁に切り捨て）。軸力 0 の値
+    /// Mu（梁継手の [`super::beam::Shown::mu`] と同じ）。軸力 0 の値
     pub mu: Moment,
-    /// Mp（kN·m で有効 3 桁に切り捨て）
+    /// Mp（kN·m、[`rounding::CAPACITY`]）
     pub mp: Moment,
     /// αJ。表示の規則は梁継手と同じ
     pub alpha_j: f64,
-    /// αJ を小数 2 桁に四捨五入した値が α 以上
+    /// αJ の判定の値（[`rounding::alpha_j_judged`]）が α 以上
     pub alpha_j_holds: bool,
-    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満
+    /// M1/Mp を αJ と同じく丸めた値（[`rounding::alpha_j_judged`]）が α 未満
     pub base_below_alpha: bool,
-    /// Lq（m で小数 2 桁に切り上げ）。軸力 0 の値で、保有耐力接合を満たす最小の柱の長さ
+    /// Lq（m、[`rounding::LQ`]）。軸力 0 の値で、保有耐力接合を満たす最小の柱の長さ
     pub lq: Length,
     /// 存在応力の検定（丸めた検定比と可否）。存在応力が全部空欄なら `None`
     pub demand: Option<ColumnDemandCheck>,
@@ -355,6 +357,8 @@ pub struct ColumnSpliceSolution {
     /// 警告。[`Warning`] の宣言の順
     pub warnings: Vec<Warning>,
     pub shown: ColumnShown,
+    /// 計算に使った、計算方法の項目ごとの読み
+    pub readings: Readings,
     stages: Vec<Stage>,
 }
 
@@ -367,7 +371,8 @@ impl ColumnSpliceSolution {
     }
 }
 
-/// 内側の列の孔の数え方 Γ。千鳥 0.375、4 列 1.0。2 列は外側の列が無く使わない
+/// 内側の列の孔の数え方 Γ。千鳥 0.375、4 列 1.0。2 列は外側の列が無く使わない。標準の継手の表の規則の弱軸では、
+/// 足すウェブの孔の項にも同じ Γ を掛ける
 fn inner_line_factor(pattern: FlangePattern) -> Option<f64> {
     match pattern {
         FlangePattern::TwoLines => None,
@@ -385,8 +390,14 @@ fn after_symbol(rows: &[Row], symbol: Symbol) -> usize {
         .unwrap_or_else(|| panic!("共通の段に記号 {symbol} の行が無い"))
 }
 
-/// 検査を通った柱継手の性能
+/// 検査を通った柱継手の性能。標準の継手の表に無い継手として、どの項目も式どおりに求める
+/// （[`evaluate_with`] に [`Readings::FORMULA`] を渡すのと同じ）
 pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
+    evaluate_with(checked, Readings::FORMULA)
+}
+
+/// 検査を通った柱継手の性能を、計算方法の項目ごとの読み `readings` で求める
+pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> ColumnSpliceSolution {
     let input = &checked.input;
     let Common {
         pattern,
@@ -394,7 +405,7 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         steps,
         values,
         shown: common_shown,
-    } = beam::evaluate_common(&BeamSpliceInput::from(input));
+    } = beam::evaluate_common(&BeamSpliceInput::from(input), &readings);
     let section = input.section.dimensions();
     let web = &input.web;
     let (hh, bb, tw, tf) = (
@@ -462,6 +473,11 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         Expr::max([leaf(&nf1), leaf(&nf2)]),
     );
     let nw = step("ウェブの軸力の分担", sym::NW, "N", leaf(&steps.aew) * f());
+    let design_force =
+        |force: &Step| match rounding::flange_design_force(readings.flange_forces.value) {
+            Some(rule) => force.as_rounded_sym(rule).expect("力の行は記号を持つ"),
+            None => leaf(force),
+        };
     let forces_stage = Stage::new(
         "部位の設計用の力",
         vec![
@@ -469,6 +485,7 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
             Row::Step(nf2.clone()),
             Row::Step(nf.clone()),
             Row::Step(nw.clone()),
+            Row::Note(reading_note(readings.flange_forces)),
         ],
     );
 
@@ -498,7 +515,7 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         leaf(&ny_b)
             * Expr::min([
                 Expr::num(1.0),
-                leaf(&f_cap) / leaf(&nf1),
+                leaf(&f_cap) / design_force(&nf1),
                 leaf(&nw_cap) / leaf(&nw),
             ]),
     );
@@ -515,7 +532,7 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
     let rho_nf = ratio_step(
         "フランジの軸力の伝達の比",
         sym::RHO_NF,
-        leaf(&f_cap) / leaf(&nf),
+        leaf(&f_cap) / design_force(&nf),
     );
     let rho_nw = ratio_step(
         "ウェブの軸力の伝達の比",
@@ -531,14 +548,21 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         common.transfer.rows.push(Row::Check(Check::new(
             name,
             ratio
-                .as_rounded_sym(display::TRANSFER_RATIO)
+                .as_rounded_sym(rounding::TRANSFER_RATIO)
                 .expect("比の行は記号を持つ"),
             Relation::AtLeast,
             Expr::num(1.0),
         )));
     }
 
-    let (weak_stage, weak) = weak_axis(input, pattern, &steps.f, &steps.dh, &steps.rs_f);
+    let (weak_stage, weak) = weak_axis(
+        input,
+        pattern,
+        readings.weak_holes,
+        &steps.f,
+        &steps.dh,
+        &steps.rs_f,
+    );
 
     common.ultimate.rows.insert(
         0,
@@ -605,8 +629,8 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
     let shown = ColumnShown {
         dz: common_shown.dz,
         daw: common_shown.daw,
-        da: Area::cm2(display::DESIGN_AREA.apply(axial.ae.as_cm2())),
-        dzy: SectionModulus::cm3(display::DESIGN_WEAK_SECTION_MODULUS.apply(weak.dzy.as_cm3())),
+        da: Area::cm2(rounding::DESIGN_AREA.apply(axial.ae.as_cm2())),
+        dzy: SectionModulus::cm3(rounding::DESIGN_WEAK_SECTION_MODULUS.apply(weak.dzy.as_cm3())),
         area: common_shown.area,
         i0: common_shown.i0,
         iw: common_shown.iw,
@@ -655,14 +679,18 @@ pub fn evaluate(checked: &CheckedColumnSplice) -> ColumnSpliceSolution {
         layout: values.layout,
         warnings: values.warnings,
         shown,
+        readings,
         stages,
     }
 }
 
-/// 弱軸の段と値。孔の控除の形はフランジのボルトの並びで決まる（2 列、千鳥 Γ = 0.375、4 列 Γ = 1.0）
+/// 弱軸の段と値。孔の控除の形はフランジのボルトの並びで決まる（2 列、千鳥 Γ = 0.375、4 列 Γ = 1.0）。
+/// 標準の継手の表の読み（[`WeakAxisHoles::AsTable`]）では、ウェブの孔の項を引かずに足し（千鳥と 4 列は Γ を掛ける）、
+/// 2 列のフランジの孔の自身の項を孔径 dh でなく軸径 d で読む
 fn weak_axis(
     input: &ColumnSpliceInput,
     pattern: FlangePattern,
+    holes: Reading<WeakAxisHoles>,
     f: &Step,
     dh: &Step,
     rs_f: &Step,
@@ -693,7 +721,8 @@ fn weak_axis(
     let mut rows = vec![Row::Step(iy0.clone())];
     let web_holes =
         inp(bsym::M_W, f64::from(input.web.m_w)) * dh() * inp(bsym::TW, tw).pow(3) / 12.0;
-    let flange_holes = match (inner_line_factor(pattern), g2) {
+    let as_table = holes.value == WeakAxisHoles::AsTable;
+    let (flange_holes, web_term) = match (inner_line_factor(pattern), g2) {
         (Some(gamma), Some(g2)) => {
             let gamma = ratio_step(
                 format!("内側の列の孔の数え方（{}）", pattern.name()),
@@ -701,18 +730,40 @@ fn weak_axis(
                 Expr::num(gamma),
             );
             rows.push(Row::Step(gamma.clone()));
-            2.0 * tf_leaf()
+            let flange_holes = 2.0
+                * tf_leaf()
                 * dh()
                 * ((leaf(&gamma) * g1().pow(2) + outer_arm(g2).pow(2)) / 2.0
-                    + 2.0 * (1.0 + leaf(&gamma)) * dh().pow(2) / 12.0)
+                    + 2.0 * (1.0 + leaf(&gamma)) * dh().pow(2) / 12.0);
+            let web_term = if as_table {
+                leaf(&gamma) * web_holes
+            } else {
+                web_holes
+            };
+            (flange_holes, web_term)
         }
-        _ => 2.0 * tf_leaf() * dh() * (g1().pow(2) / 2.0 + 2.0 * dh().pow(2) / 12.0),
+        _ => {
+            let own = if as_table {
+                inp(bsym::D, input.bolt.size.shank_diameter().as_mm()).pow(2)
+            } else {
+                dh().pow(2)
+            };
+            (
+                2.0 * tf_leaf() * dh() * (g1().pow(2) / 2.0 + 2.0 * own / 12.0),
+                web_holes,
+            )
+        }
+    };
+    let iye_expr = if as_table {
+        leaf(&iy0) - flange_holes + web_term
+    } else {
+        leaf(&iy0) - flange_holes - web_term
     };
     let iye = step(
         "弱軸の有効断面の断面二次モーメント",
         sym::IYE,
         "mm⁴",
-        leaf(&iy0) - flange_holes - web_holes,
+        iye_expr,
     );
     let zye = step(
         "弱軸の有効断面の断面係数",
@@ -783,6 +834,7 @@ fn weak_axis(
         Row::Step(dzy.clone()),
         Row::Note("添板の有効断面で決まる値は、母材の有効断面の値を下回らないので見ない".into()),
         Row::Note("弱軸の最大曲げ耐力・αJ と、弱軸方向のせん断は扱わない".into()),
+        Row::Note(reading_note(holes)),
     ]);
 
     let values = WeakAxis {
@@ -908,7 +960,7 @@ fn term_ratios(
         Row::Check(Check::new(
             name,
             ratio
-                .as_rounded_sym(display::DEMAND_RATIO)
+                .as_rounded_sym(rounding::DEMAND_RATIO)
                 .expect("比の行は記号を持つ"),
             Relation::AtMost,
             Expr::num(1.0),

@@ -1,6 +1,6 @@
 //! 高力ボルト継手の Model（継手リスト）と保存形式、標準の継手の表の型と引き方。
 //! 言葉は `docs/tools/bolted-splice/GLOSSARY.md`、Model の範囲は ADR bolted-splice-0001、
-//! 保存形式は ADR site-0003、標準の継手の表は ADR bolted-splice-0002。
+//! 保存形式は ADR site-0003、標準の継手の表は ADR bolted-splice-0002、継手の性能の計算方法は ADR bolted-splice-0006。
 //! 型は値を持つだけで、断面性能・F・継手の性能・検定比は持たない（導出できる値は保存しない）。
 //! 継手の諸元の規則（nF ≥ 2 など）は計算核の入口が見る。
 
@@ -158,6 +158,101 @@ pub enum Origin {
     Rules { outside_table: bool },
     /// 手で入れた
     Manual,
+}
+
+impl Origin {
+    /// 出どころの標準の継手の表。標準の決め方と手で入れた継手は `None`
+    pub fn table(&self) -> Option<StandardTable> {
+        match self {
+            Self::Standard { table, .. } => Some(*table),
+            Self::Rules { .. } | Self::Manual => None,
+        }
+    }
+}
+
+/// 継手の性能の計算方法（ADR bolted-splice-0006）。項目ごとに、表に合わせるか、すべての継手に同じ読みを使うかを
+/// 持つ。大きな切り替えの「表に合わせる」は [`Method::MATCH_TABLE`]（既定）、「丸めない」は [`Method::UNROUNDED`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Method {
+    /// 最大曲げ耐力 Mu と αJ の丸めの順
+    pub ultimate: Choice<UltimateOrder>,
+    /// 横補剛の長さ L1・L2 の丸め
+    pub bracing: Choice<BracingRounding>,
+    /// 柱の弱軸の孔の控除
+    pub weak_holes: Choice<WeakAxisHoles>,
+    /// 柱のフランジの設計用の力 NF1・NF2・NF の丸め
+    pub flange_forces: Choice<FlangeForceRounding>,
+}
+
+impl Method {
+    /// 表に合わせる: 標準の継手の表から入れた継手にだけ、項目ごとにその表の規則を使う
+    pub const MATCH_TABLE: Self = Self {
+        ultimate: Choice::MatchTable,
+        bracing: Choice::MatchTable,
+        weak_holes: Choice::MatchTable,
+        flange_forces: Choice::MatchTable,
+    };
+
+    /// 丸めない: どの継手も、どの項目も式どおり
+    pub const UNROUNDED: Self = Self {
+        ultimate: Choice::Always(UltimateOrder::MomentFirst),
+        bracing: Choice::Always(BracingRounding::Down),
+        weak_holes: Choice::Always(WeakAxisHoles::Deduct),
+        flange_forces: Choice::Always(FlangeForceRounding::Unrounded),
+    };
+}
+
+impl Default for Method {
+    fn default() -> Self {
+        Self::MATCH_TABLE
+    }
+}
+
+/// 計算方法の 1 項目の選び方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Choice<T> {
+    /// 表に合わせる: 標準の継手の表から入れた継手にだけその表の規則を使い、ほかの継手は式どおり
+    MatchTable,
+    /// どの継手にもこの読みを使う
+    Always(T),
+}
+
+/// 最大曲げ耐力 Mu と αJ の丸めの順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UltimateOrder {
+    /// αJ = Mu/Mp（丸めない値どうし）を小数 3 桁に四捨五入した値を持ち、表示の Mu はその値·Mp を有効 3 桁に
+    /// 切り捨てる。αJ の判定はその値を小数 2 桁に四捨五入した値で（標準の継手の表の規則）
+    RatioFirst,
+    /// 丸めない Mu を有効 3 桁に切り捨てて出し、αJ は丸めない比を小数 2 桁に四捨五入して判定する（式どおり）
+    MomentFirst,
+}
+
+/// 横補剛の長さ L1・L2（m）の丸め。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BracingRounding {
+    /// 小数 2 桁に切り上げ（標準の継手の表の規則）
+    Up,
+    /// 小数 2 桁に切り捨て（式どおり）
+    Down,
+}
+
+/// 柱の弱軸の有効断面の孔の控除。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WeakAxisHoles {
+    /// 標準の継手の表（柱）の読み: ウェブの孔の項 mW·dh·tw³/12 を引かずに足し、千鳥はその項に Γ を掛ける。
+    /// 2 列はフランジの孔の自身の項を tF·dh·d²/3（d は軸径）で読む
+    AsTable,
+    /// 孔を引く（式どおり）
+    Deduct,
+}
+
+/// 柱のフランジの設計用の力 NF1・NF2・NF の、伝達の比 ρNf と Ny に使う前の丸め。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FlangeForceRounding {
+    /// kN で有効 3 桁に切り捨ててから使う（標準の継手の表の規則）
+    ThreeFigures,
+    /// 丸めずに使う（式どおり）
+    Unrounded,
 }
 
 /// 存在応力の長期と短期の組。
