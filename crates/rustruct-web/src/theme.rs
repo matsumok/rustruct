@@ -245,6 +245,26 @@ pub fn column_width(tokens_json: &str) -> Result<u32, Error> {
         .ok_or_else(|| Error::Shape("width-column が px の整数でない".into()))
 }
 
+/// 縦に積む注記 1 行ぶんの高さの px の数: 文字スタイル `label` の行送りと `space-1` の和。計算書の抜粋が、継手の
+/// 注記の数だけ姿図の高さの上限を下げるのに使う。
+pub fn note_line_height(tokens_json: &str) -> Result<u32, Error> {
+    let tokens = Tokens::parse(tokens_json)?;
+    let px = |value: &str| value.strip_suffix("px")?.parse::<u32>().ok();
+    let line = tokens
+        .text_styles
+        .iter()
+        .find(|t| t.name == "label")
+        .and_then(|t| px(&t.line_height))
+        .ok_or_else(|| Error::Shape("label の lineHeight が px の整数でない".into()))?;
+    let space = tokens
+        .spacing
+        .iter()
+        .find(|(n, _)| n == "1")
+        .and_then(|(_, v)| px(v))
+        .ok_or_else(|| Error::Shape("space-1 が px の整数でない".into()))?;
+    Ok(line + space)
+}
+
 /// tokens.json の文字列から、Google Fonts CSS の URL を作る。
 ///
 /// 書体は families の先頭の名前（引用符つきの最初の一つ）、太さは各書体を使う文字スタイルの
@@ -550,7 +570,7 @@ fn str_at<'a>(v: &'a Value, pointer: &str) -> Result<&'a str, Error> {
 /// `docs/design/tokens.json` そのものを固定資料として読む。期待値は tokens.json に書いてある値。
 #[cfg(test)]
 mod tests {
-    use super::{chart_theme_rs, column_width, google_fonts_url, theme_css};
+    use super::{chart_theme_rs, column_width, google_fonts_url, note_line_height, theme_css};
     use serde_json::Value;
 
     const TOKENS: &str = include_str!("../../../docs/design/tokens.json");
@@ -863,6 +883,12 @@ mod tests {
         assert!(css().contains("--container-page-lg: 831px;"), "{}", css()); // 2 × 335 + 2 × 80 + 1
         // 図の座標の幅も同じ1単位
         assert_eq!(column_width(TOKENS).unwrap(), 335);
+    }
+
+    /// 注記 1 行ぶんの高さは、label の行送り 16 と space-1 の 4 の和
+    #[test]
+    fn a_note_line_is_a_label_line_and_the_smallest_space() {
+        assert_eq!(note_line_height(TOKENS).unwrap(), 20);
     }
 
     #[test]

@@ -7,14 +7,20 @@
 
 mod common;
 use common::assert_in_order;
-use common::markup::{count_tags, element, elements, text_of};
+use common::markup::{self, count_tags, element, elements, text_of};
 use rustruct_calc::bolted_splice::display;
-use rustruct_types::bolted_splice::{Splice, SpliceList};
-use rustruct_types::h_section::Member;
+use rustruct_types::bolted_splice::{
+    FixedOuterMarks, Origin, SectionDims, Splice, SpliceList, StandardSpliceRow,
+    StandardSpliceTable, StandardTable,
+};
+use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
+use rustruct_types::quantity::Length;
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
-    BoltedSpliceOutcome, SpliceField, SpliceFigure, SpliceInputs, SpliceSolution, TableState, edit,
-    mathml, member_symbol, render_list_report, render_path, render_path_with, render_report,
+    BoltedSpliceOutcome, NOTE_LINE_HEIGHT, Opening, SpliceField, SpliceFigure, SpliceInputs,
+    SpliceSolution, TableState, TableStatus, edit, mathml, member_symbol, member_tables,
+    render_list_report, render_list_report_with, render_path, render_path_with, render_report,
+    render_report_with, standard_differs, tables_read,
 };
 
 /// 計算書を開いた日として渡す字
@@ -797,4 +803,383 @@ fn a_figure_within_a_height_scales_down_only_when_it_is_taller() {
         SpliceFigure::within(splice, layout, f64::MAX),
         SpliceFigure::new(splice, layout)
     );
+}
+
+/// 外法一定 H 形鋼の梁継手の表の行の断面
+const FIXED_OUTER_ROW: &str = "H-400×200×9×12";
+
+/// 標準の決め方の範囲外の断面（呼称幅 75 の細幅）
+const NARROW: &str = "H-150×75×5×7";
+
+/// 外法一定 H 形鋼の梁継手の表の行の印の注記
+const MARK_NOTES: [&str; 2] = [
+    "ウェブの第 1 ボルトと内添板の間が 60 mm 未満。施工を確かめる",
+    "添板がフィレットに掛かる。面取りが要る",
+];
+
+/// c = 15 mm で表から埋めた継手の注記
+const AT_15_NOTE: &str =
+    "標準の継手の表は c = 10 mm の継手。添板の長さを c に合わせて 5 mm 長くした";
+
+/// 表の状態を受けて入力を変える操作
+type Change = fn(&mut SpliceInputs, &TableState);
+
+/// 断面を外法一定 H 形鋼の [`FIXED_OUTER_ROW`] にする（表の状態 `tables` で埋める）
+fn to_fixed_outer(inputs: &mut SpliceInputs, tables: &TableState) {
+    edit(inputs, SpliceField::SectionKind, "S", tables);
+    edit(
+        inputs,
+        SpliceField::FixedOuterSection,
+        FIXED_OUTER_ROW,
+        tables,
+    );
+}
+
+/// c を 15 mm にする（表の状態 `tables` で埋める）
+fn at_15(inputs: &mut SpliceInputs, tables: &TableState) {
+    edit(inputs, SpliceField::Clearance, "15", tables);
+}
+
+/// 架空の表の行（呼称 `TEST-n`）: 標準の決め方で埋めた継手 `splice` の外添板を 3 mm 厚くしたもの。標準の継手の表の
+/// 値ではない
+fn fake_row(splice: &Splice, name: Option<&str>, shape: HSectionList) -> StandardSpliceRow {
+    let mut flange = splice.flange;
+    flange.outer.t = Length::mm(flange.outer.t.as_mm() + 3.0);
+    let d = splice.section.dimensions();
+    StandardSpliceRow {
+        name: name.map(String::from),
+        grade: splice.grade,
+        shape,
+        section: SectionDims {
+            h: d.h(),
+            b: d.b(),
+            tw: d.tw(),
+            tf: d.tf(),
+        },
+        bolt: splice.bolt.size,
+        flange,
+        web: splice.web,
+        marks: None,
+    }
+}
+
+/// 梁の表をどれも読めた状態。梁継手の表は初期の断面の行 `TEST-1`、外法一定 H 形鋼の梁継手の表は
+/// [`FIXED_OUTER_ROW`] の名無しの行で印 2 つ
+fn fake_tables() -> TableState {
+    let mut fixed = fake_row(
+        &screen_splice(|i| to_fixed_outer(i, &TableState::default())),
+        None,
+        HSectionList::FixedOuter,
+    );
+    fixed.marks = Some(FixedOuterMarks {
+        web_bolt_near_plate: true,
+        plate_chamfer: true,
+    });
+    let rolled = fake_row(&screen_splice(|_| {}), Some("TEST-1"), HSectionList::Rolled);
+    let mut state = TableState::default();
+    for (table, row) in [
+        (StandardTable::Beam, rolled),
+        (StandardTable::FixedOuterBeam, fixed),
+    ] {
+        state.finish(
+            table,
+            Ok(StandardSpliceTable {
+                schema: 1,
+                table,
+                revision: "2000-01-01".into(),
+                rows: vec![row],
+            }),
+        );
+    }
+    state
+}
+
+/// 梁の表をどれも置いていない状態
+fn missing_tables() -> TableState {
+    let mut state = TableState::default();
+    for table in member_tables(Member::Beam) {
+        state.finish(*table, Err(TableStatus::Missing));
+    }
+    state
+}
+
+/// 表の状態 `tables` で入力 `change` を入れてから表を読み終えた、継手の画面の入力
+fn inputs_with(
+    tables: &TableState,
+    change: impl FnOnce(&mut SpliceInputs, &TableState),
+) -> SpliceInputs {
+    let mut inputs = SpliceInputs::new();
+    change(&mut inputs, tables);
+    tables_read(&mut inputs, tables);
+    inputs
+}
+
+/// 標準の決め方の範囲外の理由（[`NARROW`] の断面）
+fn narrow_reason() -> String {
+    outcome(|i| section(i, NARROW))
+        .out_of_range
+        .expect("範囲外")
+        .to_string()
+}
+
+/// 画面の結果「継手」の注記の字
+fn screen_joint_notes(inputs: SpliceInputs, tables: &TableState) -> Vec<String> {
+    let html = render_path_with("/tools/bolted-splice", (inputs, tables.clone()));
+    elements(block(&html, "継手"), "li")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}
+
+/// 詳細の計算書の頭（表題 `h1` の組）の、表題の下の行（`p`）と注記の箇条（`li`）の字を並びの順に。`html` の
+/// 初めの詳細の計算書のもの
+fn head_lines(html: &str) -> Vec<String> {
+    let at = html.find("<h1").expect("表題");
+    let start = html[..at].rfind("<div").expect("表題は組の中");
+    let head = element(&html[start..], "div");
+    let mut lines: Vec<&str> = elements(head, "p")
+        .into_iter()
+        .chain(elements(head, "li"))
+        .collect();
+    lines.sort_by_key(|line| line.as_ptr() as usize);
+    lines.into_iter().map(text_of).collect()
+}
+
+/// 抜粋の、上の 1 行の下の注記の箇条の字
+fn excerpt_notes(excerpt: &str) -> Vec<String> {
+    elements(element(excerpt, "div"), "li")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}
+
+/// 詳細の計算書の頭は、出どころの下に画面の結果「継手」と同じ注記を同じ順で 1 行ずつ出し、印刷日はその下。
+/// 外法一定 H 形鋼の梁継手の表の行の印 2 つと c に合わせた長さ、c だけの継手、標準の決め方の範囲外の理由
+#[test]
+fn the_report_head_tells_the_joint_notes_of_the_screen_under_the_origin() {
+    let tables = fake_tables();
+    let marked_at_15 = |i: &mut SpliceInputs, t: &TableState| {
+        to_fixed_outer(i, t);
+        at_15(i, t);
+    };
+    let narrow =
+        |i: &mut SpliceInputs, t: &TableState| edit(i, SpliceField::RolledSection, NARROW, t);
+    let cases: [(Change, Vec<String>); 3] = [
+        (
+            marked_at_15,
+            MARK_NOTES
+                .into_iter()
+                .chain([AT_15_NOTE])
+                .map(String::from)
+                .collect(),
+        ),
+        (at_15, vec![AT_15_NOTE.to_string()]),
+        (
+            narrow,
+            vec![format!("標準の決め方の範囲外: {}", narrow_reason())],
+        ),
+    ];
+    for (change, notes) in cases {
+        let inputs = inputs_with(&tables, change);
+        let o = BoltedSpliceOutcome::from_inputs(&inputs, &tables);
+        assert_eq!(o.joint_notes(), notes);
+        assert_eq!(screen_joint_notes(inputs.clone(), &tables), notes);
+        let html = render_report_with(inputs, &tables, None, PRINTED);
+        let expected: Vec<String> = [o.joint_name(), o.origin_label().expect("出どころ")]
+            .into_iter()
+            .chain(notes)
+            .chain([format!("印刷日 {PRINTED}")])
+            .collect();
+        assert_eq!(head_lines(&html), expected);
+    }
+}
+
+/// 継手リストから継手の画面に開いた継手の詳細の計算書も、出どころの下に画面と同じ注記を出す。標準の決め方で埋めて
+/// 保存した継手は、表を読めてその行が違えば「標準の継手の表と違う」
+#[test]
+fn a_report_opened_from_the_list_tells_that_the_joint_differs_from_the_table() {
+    let tables = fake_tables();
+    let splice = screen_splice(|_| {});
+    let (inputs, opened) = rustruct_web::open(&splice);
+    let o = BoltedSpliceOutcome::from_opened(&inputs, &tables, Some(&opened));
+    let notes = ["標準の継手の表と違う".to_string()];
+    assert_eq!(o.joint_notes(), notes);
+    let screen = render_path_with("/tools/bolted-splice", (Opening(splice), tables.clone()));
+    let shown: Vec<String> = elements(block(&screen, "継手"), "li")
+        .into_iter()
+        .map(text_of)
+        .collect();
+    assert_eq!(shown, notes);
+    let html = render_report_with(inputs, &tables, Some(&opened), PRINTED);
+    assert_eq!(
+        head_lines(&html),
+        [
+            o.joint_name(),
+            "標準の決め方".to_string(),
+            notes[0].clone(),
+            format!("印刷日 {PRINTED}")
+        ]
+    );
+}
+
+/// 注記の無い継手の計算書の頭は、継手名称・出どころ・印刷日の 3 行だけ。表を読めなくても、表の行のままでも
+#[test]
+fn a_joint_without_notes_heads_its_report_with_three_lines() {
+    for tables in [TableState::default(), fake_tables()] {
+        let inputs = inputs_with(&tables, |_, _| {});
+        let o = BoltedSpliceOutcome::from_inputs(&inputs, &tables);
+        assert_eq!(o.joint_notes(), Vec::<String>::new());
+        assert_eq!(
+            head_lines(&render_report_with(inputs, &tables, None, PRINTED)),
+            [
+                o.joint_name(),
+                o.origin_label().expect("出どころ"),
+                format!("印刷日 {PRINTED}")
+            ]
+        );
+    }
+}
+
+/// 継手リストの計算書は、抜粋の上の 1 行の下と詳細の頭の出どころの下に、今読めている表で決めた継手の注記を出す。
+/// 今の埋める元と違うことと範囲外の注記は、リストの行の注記（`standard_differs`）と同じ結果。表を置いていなければ、
+/// 表の諸元を保存した継手は「標準の決め方と違う」。注記の無い継手は何も足さない
+#[test]
+fn the_list_report_tells_the_notes_decided_with_the_tables_read_now() {
+    let ready = fake_tables();
+    let filled = |change: Change| {
+        BoltedSpliceOutcome::from_inputs(&inputs_with(&ready, change), &ready)
+            .splice
+            .expect("読めた継手")
+    };
+    let outside = Splice {
+        origin: Origin::Rules {
+            outside_table: false,
+        },
+        ..screen_splice(|i| section(i, NARROW))
+    };
+    let mut list = SpliceList::default();
+    for splice in [
+        screen_splice(|_| {}),
+        filled(at_15),
+        filled(to_fixed_outer),
+        outside,
+        screen_splice(to_manual),
+    ] {
+        let id = list.add(splice);
+        list.set_detailed(id, true);
+    }
+    let range = format!("標準の決め方の範囲外: {}", narrow_reason());
+    let to_strings = |notes: &[&str]| notes.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let cases = [
+        (
+            ready.clone(),
+            [
+                to_strings(&["標準の継手の表と違う"]),
+                to_strings(&[AT_15_NOTE]),
+                to_strings(&MARK_NOTES),
+                vec![range.clone()],
+                vec![],
+            ],
+        ),
+        (
+            missing_tables(),
+            [
+                vec![],
+                to_strings(&["標準の決め方と違う", AT_15_NOTE]),
+                to_strings(&["標準の決め方と違う"]),
+                vec![range.clone()],
+                vec![],
+            ],
+        ),
+    ];
+    for (tables, expected) in cases {
+        let html = render_list_report_with(list.clone(), &tables, PRINTED);
+        let excerpts = excerpts(&html);
+        let mut details = html
+            .match_indices("<h1")
+            .skip(1)
+            .map(|(at, _)| &html[html[..at].rfind("<div").expect("表題は組の中")..]);
+        for ((splice, excerpt), notes) in list.splices().iter().zip(&excerpts).zip(&expected) {
+            let (inputs, opened) = rustruct_web::open(splice);
+            let o = BoltedSpliceOutcome::from_opened(&inputs, &tables, Some(&opened));
+            assert_eq!(&o.joint_notes(), notes, "{}", o.joint_name());
+            assert_eq!(&excerpt_notes(excerpt), notes, "{excerpt}");
+            match standard_differs(splice, &tables) {
+                Some(differs) => assert!(notes[0].starts_with(differs.note()), "{notes:?}"),
+                None => assert!(
+                    notes
+                        .iter()
+                        .all(|n| !n.contains("違う") && !n.contains("範囲外")),
+                    "{notes:?}"
+                ),
+            }
+            if !text_of(excerpt).contains("計算できない") {
+                let head = head_lines(details.next().expect("詳細"));
+                assert_eq!(&head[2..head.len() - 1], notes.as_slice(), "{head:?}");
+            }
+        }
+        assert!(details.next().is_none());
+    }
+}
+
+/// 抜粋の姿図の `svg` の高さ
+fn figure_height(excerpt: &str) -> f64 {
+    let svg = element(excerpt, "svg");
+    markup::tags(svg)[0]
+        .get("height")
+        .expect("姿図の高さ")
+        .parse()
+        .expect("高さは数")
+}
+
+/// 抜粋の姿図の高さの上限（400）は、注記 1 つにつき注記 1 行ぶん（`NOTE_LINE_HEIGHT`）低くなり、注記のある抜粋も
+/// 頁に 2 つ入る。
+/// 上限に掛かるいちばん梁せいの大きい外法一定 H 形鋼の梁で、注記の無い継手、表の諸元を保存して今の標準の決め方と違う
+/// 継手（注記 1 つ）、それを c = 15 mm で埋めた継手（注記 2 つ）
+#[test]
+fn an_excerpt_lowers_its_figure_by_a_line_for_each_note() {
+    let deepest = ListedHSection::all(HSectionList::FixedOuter)
+        .max_by(|a, b| {
+            a.dimensions()
+                .h()
+                .as_mm()
+                .total_cmp(&b.dimensions().h().as_mm())
+        })
+        .expect("一覧の断面")
+        .designation();
+    let deep = |i: &mut SpliceInputs| {
+        type_in(i, SpliceField::SectionKind, "S");
+        type_in(i, SpliceField::FixedOuterSection, &deepest);
+    };
+    let from_table = |c: &str| {
+        let filled = screen_splice(|i| {
+            deep(i);
+            type_in(i, SpliceField::Clearance, c);
+        });
+        let mut flange = filled.flange;
+        flange.outer.t = Length::mm(flange.outer.t.as_mm() + 3.0);
+        Splice {
+            origin: Origin::Standard {
+                table: StandardTable::FixedOuterBeam,
+                name: None,
+            },
+            flange,
+            ..filled
+        }
+    };
+    let list = SpliceList::from_splices(vec![
+        screen_splice(deep),
+        from_table("10"),
+        from_table("15"),
+    ]);
+    let html = render_list_report_with(list, &missing_tables(), PRINTED);
+    for (notes, excerpt) in excerpts(&html).into_iter().enumerate() {
+        assert_eq!(excerpt_notes(excerpt).len(), notes, "{excerpt}");
+        let cap = 400.0 - NOTE_LINE_HEIGHT * notes as f64;
+        let height = figure_height(excerpt);
+        assert!(
+            height <= cap && height > cap - 1.0,
+            "注記 {notes}: {height}"
+        );
+    }
 }

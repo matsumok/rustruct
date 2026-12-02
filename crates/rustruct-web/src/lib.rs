@@ -72,12 +72,6 @@ mod shell;
 /// ページの中身: トップ、ページの一覧、下層ページの枠、まだ中身の無いページ。
 mod page;
 
-/// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
-#[cfg(not(target_arch = "wasm32"))]
-pub use bolted_splice::render_list_report;
-/// 継手の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
-#[cfg(not(target_arch = "wasm32"))]
-pub use bolted_splice::render_report;
 pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };
@@ -89,6 +83,12 @@ pub use bolted_splice::{
     kind_symbol, list_json, member, member_symbol, open, origin_label, read_list, replace_question,
     rewrite_in_list, section_kind, size_symbol, standard_differs, tables_read,
 };
+/// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use bolted_splice::{render_list_report, render_list_report_with};
+/// 継手の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use bolted_splice::{render_report, render_report_with};
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};
 pub use inputs::InputRecord;

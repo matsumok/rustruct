@@ -1133,10 +1133,18 @@ fn ListReport(splices: Vec<Splice>, parts: Vec<ReportPart>, printed: String) -> 
 /// テストの継ぎ目で、ネイティブだけ
 #[cfg(not(target_arch = "wasm32"))]
 pub fn render_list_report(list: SpliceList, printed: &str) -> String {
+    render_list_report_with(list, &TableState::default(), printed)
+}
+
+/// 標準の継手の表の状態 `tables` で読んだ、継手リストの計算書の層を開いた状態の HTML（`main`）。`printed` は
+/// 印刷日の字。テストの継ぎ目で、ネイティブだけ
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_list_report_with(list: SpliceList, tables: &TableState, printed: &str) -> String {
     let mut dom = VirtualDom::new_with_props(
         ListReportPreview,
         ListReportPreviewProps {
             splices: list.splices().to_vec(),
+            tables: tables.clone(),
             printed: printed.to_string(),
         },
     );
@@ -1147,8 +1155,8 @@ pub fn render_list_report(list: SpliceList, printed: &str) -> String {
 /// 層を開いた状態の継手リストの計算書（テストの継ぎ目。閉じる操作は何もしない）
 #[cfg(not(target_arch = "wasm32"))]
 #[component]
-fn ListReportPreview(splices: Vec<Splice>, printed: String) -> Element {
-    let parts = report_parts(&splices, &TableState::default());
+fn ListReportPreview(splices: Vec<Splice>, tables: TableState, printed: String) -> Element {
+    let parts = report_parts(&splices, &tables);
     rsx! {
         report::Layer { onclose: move |_| {},
             ListReport { splices, parts, printed }
