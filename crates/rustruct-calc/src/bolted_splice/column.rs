@@ -559,12 +559,12 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
         at..at,
         [Row::Step(rho_nf.clone()), Row::Step(rho_nw.clone())],
     );
-    let checked = if web_governed {
+    let axial_checks = if web_governed {
         vec![("フランジの軸力", &rho_nf)]
     } else {
         vec![("フランジの軸力", &rho_nf), ("ウェブの軸力", &rho_nw)]
     };
-    for (name, ratio) in checked {
+    for (name, ratio) in axial_checks {
         common.transfer.rows.push(Row::Check(Check::new(
             name,
             ratio

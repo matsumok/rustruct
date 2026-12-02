@@ -1210,6 +1210,7 @@ fn beam_that_differs() -> Splice {
     let origin = Origin::Standard {
         table: StandardTable::Beam,
         name: None,
+        governs: TableGoverns::NONE,
     };
     ListedHSection::all(HSectionList::Rolled)
         .filter_map(|s| rolled(Member::Beam, &s.designation(), origin.clone()))
@@ -1225,6 +1226,7 @@ fn column_that_differs() -> Splice {
     let origin = Origin::Standard {
         table: StandardTable::Column,
         name: None,
+        governs: TableGoverns::NONE,
     };
     ListedHSection::all(HSectionList::Rolled)
         .filter_map(|s| rolled(Member::Column, &s.designation(), origin.clone()))
@@ -1281,6 +1283,7 @@ fn the_other_origins_keep_the_formula_reading() {
         Origin::Standard {
             table: StandardTable::FixedOuterBeam,
             name: None,
+            governs: TableGoverns::NONE,
         },
     ] {
         let splice = Splice {
