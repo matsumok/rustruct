@@ -75,6 +75,9 @@ use standard_tables::{PRIVATE_TABLES_PATH, TableStatus};
 mod list;
 mod storage;
 
+/// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use list::render_list_report;
 pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
 pub use list::{
     ImportStep, ListChange, Opening, SpliceListState, export_file_name, export_json, import,
@@ -1622,6 +1625,13 @@ impl BoltedSpliceOutcome {
         let solution = self.solution.as_ref()?;
         Some(SpliceFigure::new(splice, solution.layout()))
     }
+
+    /// 高さが `height` 以下の継手の姿図（抜粋の計算書）。理由があれば無い
+    fn figure_within(&self, height: f64) -> Option<SpliceFigure> {
+        let splice = self.splice.as_ref()?;
+        let solution = self.solution.as_ref()?;
+        Some(SpliceFigure::within(splice, solution.layout(), height))
+    }
 }
 
 /// 部材の計算核で、検査を通れば解、通らなければ不正な欄
@@ -1835,12 +1845,7 @@ fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
             Caption { "継手の姿図（mm）" }
             match figure {
                 Some(figure) => rsx! {
-                    figure {
-                        class: "w-fit",
-                        role: "img",
-                        "aria-label": figure.label,
-                        dangerous_inner_html: chart::svg(&figure.scene),
-                    }
+                    Drawing { figure }
                     Notes {
                         li { "破線は見えない線" }
                         li { "ピッチ・ゲージは表「ボルト配置の寸法」" }
@@ -1850,6 +1855,19 @@ fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
                     p { class: "font-mono text-num", {NO_VALUE} }
                 },
             }
+        }
+    }
+}
+
+/// 継手の姿図の図。SVG（`chart::svg`）を `figure` に入れ、読み上げには図の説明を渡す
+#[component]
+fn Drawing(figure: SpliceFigure) -> Element {
+    rsx! {
+        figure {
+            class: "w-fit",
+            role: "img",
+            "aria-label": figure.label,
+            dangerous_inner_html: chart::svg(&figure.scene),
         }
     }
 }

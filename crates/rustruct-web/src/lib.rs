@@ -72,6 +72,9 @@ mod shell;
 /// ページの中身: トップ、ページの一覧、下層ページの枠、まだ中身の無いページ。
 mod page;
 
+/// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use bolted_splice::render_list_report;
 /// 継手の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
 #[cfg(not(target_arch = "wasm32"))]
 pub use bolted_splice::render_report;

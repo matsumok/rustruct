@@ -1,5 +1,5 @@
 # screenshot.sh から呼ぶ。headless Chrome を DevTools のプロトコル（CDP）で動かし、幅ごとにライト・ダークを撮る。
-# 引数は設定の JSON のパス1つ（browser、url、dir、height、widths、wait、print、click）。dir の下に <幅>-light.png と <幅>-dark.png を書く。
+# 引数は設定の JSON のパス1つ（browser、url、dir、height、widths、wait、print、click、storage）。dir の下に <幅>-light.png と <幅>-dark.png を書く。
 # print のときは CSS の media を print にして <幅>-print-light.png と <幅>-print-dark.png を撮り、Page.printToPDF で
 # print-light.pdf と print-dark.pdf も書く（紙はページの @page。背景のグラフィックはブラウザの既定どおり刷らない）。
 # dark は OS の設定をダークにし、ページで選んだ色（<html data-theme="dark">）も当ててから撮る。印刷がどちらからも
@@ -62,13 +62,21 @@ try {
       Send 'Emulation.setEmulatedMedia' @{ media = $media; features = @(@{ name = 'prefers-color-scheme'; value = $theme }) } | Out-Null
       # 前の撮影で選んだ色が残らないように、覚えた色を消してから開く
       Eval 'try{localStorage.clear()}catch(e){}' | Out-Null
-      Send 'Page.navigate' @{ url = $cfg.url } | Out-Null
-      $ready = $false
-      foreach ($i in 1..150) {
-        Start-Sleep -Milliseconds 200
-        if (Eval "document.readyState === 'complete' && !!document.querySelector('[data-dioxus-id]')") { $ready = $true; break }
+      # storage を渡されたら、一度開いてその origin の localStorage に書き、開き直す
+      $loads = if ($cfg.storage) { 2 } else { 1 }
+      foreach ($load in 1..$loads) {
+        if ($load -eq 2) {
+          $items = [IO.File]::ReadAllText($cfg.storage)
+          Eval "(() => { const o = $items; for (const k in o) localStorage.setItem(k, o[k]); })()" | Out-Null
+        }
+        Send 'Page.navigate' @{ url = $cfg.url } | Out-Null
+        $ready = $false
+        foreach ($i in 1..150) {
+          Start-Sleep -Milliseconds 200
+          if (Eval "document.readyState === 'complete' && !!document.querySelector('[data-dioxus-id]')") { $ready = $true; break }
+        }
+        if (-not $ready) { [Console]::Error.WriteLine("$($cfg.url) が 30 秒で hydration しなかった（撮るのは続ける）") }
       }
-      if (-not $ready) { [Console]::Error.WriteLine("$($cfg.url) が 30 秒で hydration しなかった（撮るのは続ける）") }
       if ($cfg.print -and $theme -eq 'dark') { Eval 'document.documentElement.setAttribute("data-theme","dark")' | Out-Null }
       Start-Sleep -Milliseconds $cfg.wait
       if ($cfg.click) {

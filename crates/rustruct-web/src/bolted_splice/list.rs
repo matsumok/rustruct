@@ -30,8 +30,12 @@ use rustruct_types::bolted_splice::{
 use rustruct_types::h_section::Member;
 use rustruct_types::quantity::Length;
 
+use super::report;
 use super::storage::{ListStore, Saving, Storage, Unread};
-use super::{designation, joint_name, millimetres, origin_label, standard_differs, use_tables};
+use super::{
+    BoltedSpliceOutcome, TableState, designation, joint_name, millimetres, origin_label,
+    standard_differs, use_tables,
+};
 use crate::Route;
 use crate::page::Page;
 use crate::sheet::{
@@ -723,6 +727,17 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
     let mut selected = use_signal(|| None::<u32>);
     let mut failure = use_signal(|| None::<String>);
     let mut pending = use_signal(|| None::<Box<Loaded>>);
+    // 継手リストの計算書の層。開いている間はページを置き換える。開いた後と閉じた後に文書の名前と縦の位置を替える
+    let mut report_opened = use_signal(|| None::<report::Opened>);
+    let mut report_closed = use_signal(|| None::<report::Opened>);
+    use_effect(move || {
+        if report_opened.read().is_some() {
+            report::entered(LIST_REPORT_TITLE);
+        }
+        if let Some(left) = report_closed.write().take() {
+            report::left(&left);
+        }
+    });
     let mut change = move |change: ListChange| list.write().as_mut().and_then(|s| s.change(change));
     let state = list.read();
     let picked = (*selected.read()).filter(|id| {
@@ -744,6 +759,15 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
         .map_or_else(Vec::new, |state| state.rejected().to_vec());
     drop(state);
     let rows = splices.as_ref().filter(|splices| !splices.is_empty());
+    if let (Some(open), Some(splices)) = (report_opened(), rows) {
+        let parts = report_parts(splices, &tables.read());
+        return rsx! {
+            report::Layer {
+                onclose: move |_| report_closed.set(report_opened.take()),
+                ListReport { splices: splices.clone(), parts, printed: open.printed }
+            }
+        };
+    }
     let incoming = pending.read().clone();
     let question = incoming
         .as_ref()
@@ -783,6 +807,11 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                 div { class: "flex flex-col gap-6",
                     div { class: "flex flex-col gap-1",
                         div { class: "flex flex-wrap gap-2",
+                            RowAction {
+                                name: "印刷",
+                                enabled: rows.is_some(),
+                                onpress: move |_| report_opened.set(Some(report::Opened::now())),
+                            }
                             RowAction {
                                 name: "書き出す",
                                 enabled: rows.is_some(),
@@ -903,32 +932,11 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                         }
                     }
                     if let Some(splices) = rows {
-                        Block {
-                            Caption { "継手の諸元" }
-                            Table {
-                                columns: spec_columns(),
-                                rows: splices.iter().enumerate().map(|(at, s)| spec_row(at + 1, s)).collect::<Vec<_>>(),
-                            }
-                            Notes {
-                                li { "ボルトは継手の片側の本数。フランジは材軸方向の列数 nF × 幅方向の本数 mF、ウェブはせい方向の本数 mW × 材軸方向の列数 nW" }
-                                li { "Pc の * は半ピッチずらし" }
-                            }
-                        }
+                        SpecBlock { splices: splices.clone(), report: false }
                     }
                 }
                 if let Some(splices) = rows {
-                    Block {
-                        Caption { "継手の性能" }
-                        Table {
-                            columns: performance_columns(),
-                            rows: splices.iter().enumerate().map(|(at, s)| performance_row(at + 1, s)).collect::<Vec<_>>(),
-                        }
-                        Notes {
-                            li { "性能は開くたびに計算する。計算できない継手は「—」" }
-                            li { "検定比は長期と短期の存在応力の検定比の最大。存在応力を入れていない継手は「—」" }
-                            li { "出どころの {super::STANDARD_TABLE_NAME} と SH は標準の継手の表、標準は標準の決め方、入力は入れた継手" }
-                        }
-                    }
+                    PerformanceBlock { splices: splices.clone(), report: false }
                 }
                 Saved { storage, unread }
             }
@@ -945,6 +953,205 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                     oncancel: move |_| pending.set(None),
                 }
             }
+        }
+    }
+}
+
+/// 表「継手の諸元」の、継手リストの計算書で 2 つに分ける列。継手と断面とボルトと備考、フランジとウェブ
+const SPEC_HALVES: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 12], &[0, 5, 6, 7, 8, 9, 10, 11]];
+
+/// 表「継手の性能」の、継手リストの計算書で 2 つに分ける列。断面と部材と短期許容耐力、保有耐力接合と長さと検定比と
+/// 出どころ
+const PERFORMANCE_HALVES: [&[usize]; 2] =
+    [&[0, 1, 2, 3, 4, 5], &[0, 6, 7, 8, 9, 10, 11, 12, 13, 14]];
+
+/// 表の列とセルの行から、番号 `at` の列だけを抜いた列とセルの行
+fn pick(
+    columns: &[TableColumn],
+    rows: &[Vec<Cell>],
+    at: &[usize],
+) -> (Vec<TableColumn>, Vec<Vec<Cell>>) {
+    (
+        at.iter().map(|&i| columns[i].clone()).collect(),
+        rows.iter()
+            .map(|row| at.iter().map(|&i| row[i].clone()).collect())
+            .collect(),
+    )
+}
+
+/// 表を 1 つか、継手リストの計算書（`report`）では列を `halves` で 2 つに分けた表を、上下に `space-4` の間で。
+/// 計算書の表は印刷で字を `label` にする。どちらの表も番号の列を持つ
+#[component]
+fn ListTable(
+    columns: Vec<TableColumn>,
+    rows: Vec<Vec<Cell>>,
+    report: bool,
+    halves: [&'static [usize]; 2],
+) -> Element {
+    if !report {
+        return rsx! {
+            Table { columns, rows }
+        };
+    }
+    rsx! {
+        div { class: "flex flex-col gap-4 print:**:text-label",
+            for half in halves {
+                {
+                    let (columns, rows) = pick(&columns, &rows, half);
+                    rsx! {
+                        Table { columns, rows }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 表「継手の諸元」（Issue #180）。継手リストの計算書（`report`）では A4 縦の幅に収めるため、継手と断面とボルトと
+/// 備考の表と、フランジとウェブの表に分ける
+#[component]
+fn SpecBlock(splices: Vec<Splice>, report: bool) -> Element {
+    rsx! {
+        Block {
+            Caption { "継手の諸元" }
+            ListTable {
+                columns: spec_columns(),
+                rows: splices.iter().enumerate().map(|(at, s)| spec_row(at + 1, s)).collect::<Vec<_>>(),
+                report,
+                halves: SPEC_HALVES,
+            }
+            Notes {
+                li { "ボルトは継手の片側の本数。フランジは材軸方向の列数 nF × 幅方向の本数 mF、ウェブはせい方向の本数 mW × 材軸方向の列数 nW" }
+                li { "Pc の * は半ピッチずらし" }
+            }
+        }
+    }
+}
+
+/// 表「継手の性能」（Issue #180）。継手リストの計算書（`report`）では A4 縦の幅に収めるため、断面と部材と短期許容
+/// 耐力の表と、保有耐力接合と長さと検定比と出どころの表に分け、計算できない継手の番号と理由を注記に足す
+#[component]
+fn PerformanceBlock(splices: Vec<Splice>, report: bool) -> Element {
+    let unsolved: Vec<String> = if report {
+        splices
+            .iter()
+            .enumerate()
+            .filter_map(|(at, splice)| {
+                let invalid = performance(splice).err()?;
+                Some(format!("{} 番は{}", at + 1, unsolved(&invalid)))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    rsx! {
+        Block {
+            Caption { "継手の性能" }
+            ListTable {
+                columns: performance_columns(),
+                rows: splices.iter().enumerate().map(|(at, s)| performance_row(at + 1, s)).collect::<Vec<_>>(),
+                report,
+                halves: PERFORMANCE_HALVES,
+            }
+            Notes {
+                li { "性能は開くたびに計算する。計算できない継手は「—」" }
+                li { "検定比は長期と短期の存在応力の検定比の最大。存在応力を入れていない継手は「—」" }
+                li { "出どころの {super::STANDARD_TABLE_NAME} と SH は標準の継手の表、標準は標準の決め方、入力は入れた継手" }
+                for reason in unsolved {
+                    li { class: "text-ng", {reason} }
+                }
+            }
+        }
+    }
+}
+
+/// 継手リストの計算書の表題。層を開いている間の文書の名前も同じ
+const LIST_REPORT_TITLE: &str = "継手リストの計算書";
+
+/// 継手リストの計算書に綴じる、継手ごとの計算書の材料: 継手の画面で開いたときと同じ読み方の結果
+/// （`super::open` と [`BoltedSpliceOutcome::from_opened`]）と、計算できなければその理由
+#[derive(Debug, Clone, PartialEq)]
+struct ReportPart {
+    outcome: BoltedSpliceOutcome,
+    unsolved: Option<String>,
+}
+
+/// リストの継手ごとの計算書の材料。標準の継手の表は `tables`（今読めている表）
+fn report_parts(splices: &[Splice], tables: &TableState) -> Vec<ReportPart> {
+    splices
+        .iter()
+        .map(|splice| {
+            let (inputs, opened) = super::open(splice);
+            ReportPart {
+                outcome: BoltedSpliceOutcome::from_opened(&inputs, tables, Some(&opened)),
+                unsolved: performance(splice).err().map(|invalid| unsolved(&invalid)),
+            }
+        })
+        .collect()
+}
+
+/// 継手リストの計算書（Issue #187、ADR site-0027）の本文。表題「継手リストの計算書」と件数・印刷日、表
+/// 「継手の諸元」「継手の性能」（どちらも 2 つに分け、印刷では `label` の字。性能の表の注記に計算できない継手の理由）、頁を改めて全継手の
+/// 抜粋の計算書（番号の順、頁に 2 つ）、「詳細を印刷する」の印を付けた継手の詳細の計算書（番号の順、継手ごとに頁を
+/// 改める）。計算できない継手は詳細を出さない
+#[component]
+fn ListReport(splices: Vec<Splice>, parts: Vec<ReportPart>, printed: String) -> Element {
+    let count = splices.len();
+    let details: Vec<BoltedSpliceOutcome> = splices
+        .iter()
+        .zip(&parts)
+        .filter(|(splice, part)| splice.detailed && part.unsolved.is_none())
+        .map(|(_, part)| part.outcome.clone())
+        .collect();
+    rsx! {
+        div { class: "flex flex-col gap-1",
+            h1 { class: "text-title", {LIST_REPORT_TITLE} }
+            p { class: "text-label text-muted", "{count} 件" }
+            p { class: "text-label text-muted", "印刷日 {printed}" }
+        }
+        SpecBlock { splices: splices.clone(), report: true }
+        PerformanceBlock { splices: splices.clone(), report: true }
+        div { class: "flex flex-col gap-7 break-before-page",
+            for (at , (splice , part)) in splices.into_iter().zip(parts).enumerate() {
+                report::Excerpt {
+                    number: at + 1,
+                    splice,
+                    outcome: part.outcome,
+                    unsolved: part.unsolved,
+                }
+            }
+        }
+        for outcome in details {
+            div { class: "flex flex-col gap-7 break-before-page",
+                report::ReportBody { outcome, printed: printed.clone() }
+            }
+        }
+    }
+}
+
+/// 継手リストの計算書の層を開いた状態の HTML（`main`）。`printed` は印刷日の字、標準の継手の表は読めていない。
+/// テストの継ぎ目で、ネイティブだけ
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_list_report(list: SpliceList, printed: &str) -> String {
+    let mut dom = VirtualDom::new_with_props(
+        ListReportPreview,
+        ListReportPreviewProps {
+            splices: list.splices().to_vec(),
+            printed: printed.to_string(),
+        },
+    );
+    dom.rebuild_in_place();
+    dioxus_ssr::render(&dom)
+}
+
+/// 層を開いた状態の継手リストの計算書（テストの継ぎ目。閉じる操作は何もしない）
+#[cfg(not(target_arch = "wasm32"))]
+#[component]
+fn ListReportPreview(splices: Vec<Splice>, printed: String) -> Element {
+    let parts = report_parts(&splices, &TableState::default());
+    rsx! {
+        report::Layer { onclose: move |_| {},
+            ListReport { splices, parts, printed }
         }
     }
 }

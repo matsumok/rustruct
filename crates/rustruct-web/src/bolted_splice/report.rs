@@ -135,14 +135,24 @@ pub(super) fn ReportButton(can_open: bool, onopen: EventHandler<()>) -> Element 
     }
 }
 
-/// 計算書の層。本文の箱（`max-w-page`、紙の幅と同じ）に、上に「印刷」「閉じる」（印刷では隠す）、表題と
-/// 継手名称・出どころ・印刷日、本文の組を `space-7` の間で並べる。開くと層にフォーカスを移し、`Esc` で閉じる
+/// 継手の画面の計算書の層: 層の枠（[`Layer`]）に詳細の計算書の本文（[`ReportBody`]）
 #[component]
 pub(super) fn ReportLayer(
     outcome: BoltedSpliceOutcome,
     printed: String,
     onclose: EventHandler<()>,
 ) -> Element {
+    rsx! {
+        Layer { onclose,
+            ReportBody { outcome, printed }
+        }
+    }
+}
+
+/// 計算書の層の枠（継手の計算書と継手リストの計算書）。本文の箱（`max-w-page`、紙の幅と同じ）に、上に「印刷」
+/// 「閉じる」（印刷では隠す）、その下に中身を `space-7` の間で並べる。開くと層にフォーカスを移し、`Esc` で閉じる
+#[component]
+pub(super) fn Layer(onclose: EventHandler<()>, children: Element) -> Element {
     rsx! {
         main {
             class: "mx-auto flex max-w-page flex-col gap-7 py-7 text-body outline-none",
@@ -169,14 +179,14 @@ pub(super) fn ReportLayer(
                     "閉じる"
                 }
             }
-            ReportBody { outcome, printed }
+            {children}
         }
     }
 }
 
 /// 計算書の本文。解が無い（読めない欄がある）ときは表題と「読めない欄がある」だけ
 #[component]
-fn ReportBody(outcome: BoltedSpliceOutcome, printed: String) -> Element {
+pub(super) fn ReportBody(outcome: BoltedSpliceOutcome, printed: String) -> Element {
     let name = outcome.joint_name();
     let origin = outcome.origin_label();
     let head = rsx! {
@@ -756,6 +766,245 @@ fn FinalNotes(outcome: BoltedSpliceOutcome) -> Element {
                 }
             }
         }
+    }
+}
+
+/// 抜粋の計算書（継手リストの計算書、Issue #187）: 1 つの継手を半頁ほどに。上の 1 行に番号・継手名称
+/// （`heading`）・出どころ（`label` の `muted`）・備考（`label`）。その下を 1 単位の 2 列（間は `space-4`）に分け、
+/// 左に「条件」（1 行の文）「継手の諸元」「性能」「検定」、右に姿図。スマホでは 1 列。計算の行は出さず、頁を
+/// またがない。名前と出どころはリストの継手のもの。計算できない継手（`unsolved` にその理由）は、性能と検定の代わりに
+/// 理由を出し、姿図は「—」
+#[component]
+pub(super) fn Excerpt(
+    number: usize,
+    splice: Splice,
+    outcome: BoltedSpliceOutcome,
+    unsolved: Option<String>,
+) -> Element {
+    let name = super::joint_name(&splice);
+    let origin = super::origin_label(&splice.origin);
+    let member = MEMBERS
+        .iter()
+        .find(|(m, _, _)| *m == splice.member)
+        .map(|(_, _, name)| *name)
+        .expect("部材は MEMBERS に載る");
+    let condition = format!(
+        "{member}、{}、{}、{} {}",
+        splice.grade.name(),
+        designation(splice.section),
+        splice.bolt.kind.symbol(),
+        splice.bolt.size.symbol()
+    );
+    let figure = outcome.figure_within(EXCERPT_FIGURE_HEIGHT);
+    let performance = outcome
+        .solution
+        .as_ref()
+        .filter(|_| unsolved.is_none())
+        .and_then(|solution| {
+            let summary = tables::summary(&outcome)?;
+            Some((
+                excerpt_performance(solution, &summary),
+                excerpt_demand(&splice, &summary),
+            ))
+        });
+    rsx! {
+        article { class: "flex flex-col gap-3 break-inside-avoid",
+            div { class: "flex flex-wrap items-baseline gap-x-3 gap-y-1",
+                span { class: "font-mono text-num", "{number}" }
+                h2 { class: "text-heading", {name} }
+                span { class: "text-label text-muted", {origin} }
+                if !splice.remark.is_empty() {
+                    span { class: "text-label", {splice.remark.clone()} }
+                }
+            }
+            div { class: "flex flex-col gap-4 md:flex-row print:flex-row",
+                div { class: "flex w-full min-w-0 flex-col gap-3 md:w-column print:w-column",
+                    ExcerptPart { caption: "条件",
+                        p { class: "text-label", {condition} }
+                    }
+                    ExcerptPart { caption: "継手の諸元",
+                        ExcerptRows { rows: excerpt_specs(&splice) }
+                    }
+                    match performance {
+                        Some((performance, demand)) => rsx! {
+                            ExcerptPart { caption: "性能",
+                                ExcerptRows { rows: performance }
+                            }
+                            ExcerptPart { caption: "検定",
+                                ExcerptRows { rows: vec![demand] }
+                            }
+                        },
+                        None => rsx! {
+                            ExcerptPart { caption: "性能",
+                                p { class: "text-label text-ng",
+                                    {unsolved.clone().unwrap_or_else(|| "計算できない".to_string())}
+                                }
+                            }
+                        },
+                    }
+                }
+                div { class: "flex w-full min-w-0 flex-col gap-1 md:w-column print:w-column",
+                    h3 { class: "text-label text-muted", "継手の姿図（mm）" }
+                    match figure {
+                        Some(figure) => rsx! {
+                            super::Drawing { figure }
+                        },
+                        None => rsx! {
+                            p { class: "font-mono text-num", {NO_VALUE} }
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 抜粋の計算書の姿図の高さの上限。抜粋が A4 縦の頁に 2 つ入るよう、半頁から上の 1 行と姿図の見出しを引いて
+/// 余りを残した高さ（梁せいの大きい梁の姿図は 1 単位の幅で描くとこれを超える）
+const EXCERPT_FIGURE_HEIGHT: f64 = 400.0;
+
+/// 抜粋の計算書の 1 つの組: 見出し（`label` の `muted`）と中身
+#[component]
+fn ExcerptPart(caption: &'static str, children: Element) -> Element {
+    rsx! {
+        div { class: "flex flex-col gap-1",
+            h3 { class: "text-label text-muted", {caption} }
+            {children}
+        }
+    }
+}
+
+/// 抜粋の計算書の表の 1 行: 名前、値、判定（無ければ空）
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ExcerptRow {
+    name: String,
+    value: String,
+    verdict: Option<bool>,
+}
+
+impl ExcerptRow {
+    fn new(name: impl Into<String>, value: impl Into<String>, verdict: Option<bool>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+            verdict,
+        }
+    }
+}
+
+/// 抜粋の計算書の表。`label` の字で、名前（左）、値（`font-mono` の右揃え）、判定（OK・NG。NG は `ng`）の 3 つの
+/// 欄。行の上下は詰め（半頁に収めるため）、行の下に `line`
+#[component]
+fn ExcerptRows(rows: Vec<ExcerptRow>) -> Element {
+    rsx! {
+        table { class: "w-full text-label",
+            tbody {
+                for row in rows {
+                    tr { class: "border-b border-line",
+                        td { class: "pr-3", {row.name} }
+                        td { class: "pl-3 text-right font-mono whitespace-nowrap", {row.value} }
+                        td {
+                            class: "w-7 pl-1 text-right error:text-ng",
+                            "data-state": (row.verdict == Some(false)).then_some("error"),
+                            match row.verdict {
+                                Some(true) => VERDICT_OK,
+                                Some(false) => VERDICT_NG,
+                                None => "",
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 抜粋の「継手の諸元」: フランジとウェブのボルト配列と添板
+fn excerpt_specs(splice: &Splice) -> Vec<ExcerptRow> {
+    let flange = splice.flange;
+    let web = splice.web;
+    let b1 = SectionInput::from(splice.section).nominal_width();
+    vec![
+        ExcerptRow::new(
+            "フランジのボルト nF×mF",
+            format!("{}×{}", flange.n_f, flange.m_f),
+            None,
+        ),
+        ExcerptRow::new(
+            "外添板 t×b×L（mm）",
+            plate(flange.outer.t, b1, flange.outer.length),
+            None,
+        ),
+        ExcerptRow::new(
+            "内添板 t×b×L（mm）",
+            flange.inner.map_or_else(
+                || NO_VALUE.to_string(),
+                |inner| plate(inner.t, inner.width, flange.outer.length),
+            ),
+            None,
+        ),
+        ExcerptRow::new(
+            "ウェブのボルト mW×nW",
+            format!("{}×{}", web.m_w, web.n_w),
+            None,
+        ),
+        ExcerptRow::new(
+            "ウェブ添板 t×b×L（mm）",
+            plate(web.plate.t, web.plate.width, web.plate.length),
+            None,
+        ),
+    ]
+}
+
+/// 抜粋の「性能」: 短期の My・Qy（柱は Ny も）、Mu、αJ と α の判定、Lq、伝達の比（いちばん小さい比）と判定。
+/// 字は画面の結果の表と同じ（[`Readout`]）
+fn excerpt_performance(solution: &SpliceSolution, summary: &tables::Summary) -> Vec<ExcerptRow> {
+    let readouts = tables::readouts(solution);
+    let text = |readout: Readout| {
+        readouts
+            .iter()
+            .find(|(r, _)| *r == readout)
+            .map(|(_, text)| text.clone())
+    };
+    let alpha = fixed(required_alpha(summary.grade), 1);
+    let (lowest_name, lowest) = &summary.lowest_ratio;
+    let mut rows = Vec::new();
+    for (readout, name) in [
+        (Readout::My, "短期 My（kN·m）"),
+        (Readout::Qy, "短期 Qy（kN）"),
+        (Readout::Ny, "短期 Ny（kN）"),
+        (Readout::Mu, "Mu（kN·m）"),
+    ] {
+        if let Some(value) = text(readout) {
+            rows.push(ExcerptRow::new(name, value, None));
+        }
+    }
+    rows.push(ExcerptRow::new(
+        format!("αJ（α {alpha}）"),
+        summary.alpha_j_text.clone(),
+        Some(summary.alpha_j_holds),
+    ));
+    if let Some(lq) = text(Readout::Lq) {
+        rows.push(ExcerptRow::new("Lq（m）", lq, None));
+    }
+    rows.push(ExcerptRow::new(
+        format!("伝達の比 最小 {lowest_name}"),
+        lowest.clone(),
+        Some(summary.transfers),
+    ));
+    rows
+}
+
+/// 抜粋の「検定」: 最大の検定比とその決め手、判定。存在応力を入れていなければ値は「—」で判定は無い
+fn excerpt_demand(splice: &Splice, summary: &tables::Summary) -> ExcerptRow {
+    match (forces_entered(splice), summary.demand) {
+        (true, Some((Some((term, ratio)), ok))) => ExcerptRow::new(
+            format!("最大の検定比（{term}）"),
+            tables::demand_ratio_text(ratio),
+            Some(ok),
+        ),
+        (true, Some((None, ok))) => ExcerptRow::new("最大の検定比", NO_VALUE, Some(ok)),
+        _ => ExcerptRow::new("最大の検定比", NO_VALUE, None),
     }
 }
 
