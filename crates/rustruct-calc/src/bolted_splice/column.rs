@@ -155,7 +155,8 @@ pub struct ColumnJointCapacity {
     pub my: Allowable<Moment>,
     /// せん断 Qy。梁継手と同じ
     pub qy: Allowable<Force>,
-    /// 軸力 Ny = NyB·min(1, Fcap/NF1, NW,cap/NW)。部位が分担を伝えられない分だけ下げる
+    /// 軸力 Ny = NyB·min(1, Fcap/NF1, NW,cap/NW)。部位が分担を伝えられない分だけ下げる。ウェブの軸力の伝達で表の値を
+    /// 正とする継手（[`Readings::governs`]）は NW,cap/NW を入れない
     pub ny: Allowable<Force>,
 }
 
@@ -308,7 +309,8 @@ pub struct ColumnShown {
     pub ratios: TransferRatios,
     /// 軸力の伝達の比（[`rounding::TRANSFER_RATIO`]）
     pub axial_ratios: AxialTransferRatios,
-    /// 丸めた伝達の比（梁継手の 5 つと ρNf・ρNw）がすべて 1.00 以上。母材の有効断面の耐力を伝える
+    /// 丸めた伝達の比（梁継手の 5 つと ρNf・ρNw）がすべて 1.00 以上。母材の有効断面の耐力を伝える。
+    /// ウェブの軸力の伝達で表の値を正とする継手（[`Readings::governs`]）は ρNw を満たすとする
     pub transfers: bool,
     /// Mu（梁継手の [`super::beam::Shown::mu`] と同じ）。軸力 0 の値
     pub mu: Moment,
@@ -370,6 +372,13 @@ impl ColumnSpliceSolution {
         self.stages.clone()
     }
 }
+
+/// 表の値を正とする例外で、ウェブの軸力の伝達の判定を満たすとした注記（伝達の比の段）
+const WEB_AXIAL_GOVERNED_TRANSFER: &str = "ウェブの軸力: 表の値を正とする例外。表は満たす継手として載せているので、ρNw は計算の値のまま満たすとする";
+
+/// 表の値を正とする例外で、Ny に NW,cap/NW を入れない注記（継手の許容耐力の段）
+const WEB_AXIAL_GOVERNED_NY: &str =
+    "Ny: 表の値を正とする例外。ウェブの軸力の伝達を満たすとして、NW,cap/NW を入れない";
 
 /// 内側の列の孔の数え方 Γ。千鳥 0.375、4 列 1.0。2 列は外側の列が無く使わない。標準の継手の表の規則の弱軸では、
 /// 足すウェブの孔の項にも同じ Γ を掛ける
@@ -508,16 +517,16 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
     );
     common.web.rows.push(Row::Step(nw_cap.clone()));
 
+    let web_governed = readings.governs.web_axial;
+    let mut ny_factors = vec![Expr::num(1.0), leaf(&f_cap) / design_force(&nf1)];
+    if !web_governed {
+        ny_factors.push(leaf(&nw_cap) / leaf(&nw));
+    }
     let ny = step(
         "継手の短期許容軸力",
         sym::NY,
         "N",
-        leaf(&ny_b)
-            * Expr::min([
-                Expr::num(1.0),
-                leaf(&f_cap) / design_force(&nf1),
-                leaf(&nw_cap) / leaf(&nw),
-            ]),
+        leaf(&ny_b) * Expr::min(ny_factors),
     );
     let ny_long = step(
         "継手の長期許容軸力",
@@ -528,6 +537,12 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
     let at = after_symbol(&common.joint.rows, bsym::QY);
     common.joint.rows.insert(at, Row::Step(ny.clone()));
     common.joint.rows.push(Row::Step(ny_long));
+    if web_governed {
+        common
+            .joint
+            .rows
+            .push(Row::Note(WEB_AXIAL_GOVERNED_NY.into()));
+    }
 
     let rho_nf = ratio_step(
         "フランジの軸力の伝達の比",
@@ -544,7 +559,12 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
         at..at,
         [Row::Step(rho_nf.clone()), Row::Step(rho_nw.clone())],
     );
-    for (name, ratio) in [("フランジの軸力", &rho_nf), ("ウェブの軸力", &rho_nw)] {
+    let checked = if web_governed {
+        vec![("フランジの軸力", &rho_nf)]
+    } else {
+        vec![("フランジの軸力", &rho_nf), ("ウェブの軸力", &rho_nw)]
+    };
+    for (name, ratio) in checked {
         common.transfer.rows.push(Row::Check(Check::new(
             name,
             ratio
@@ -553,6 +573,12 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
             Relation::AtLeast,
             Expr::num(1.0),
         )));
+    }
+    if web_governed {
+        common
+            .transfer
+            .rows
+            .push(Row::Note(WEB_AXIAL_GOVERNED_TRANSFER.into()));
     }
 
     let (weak_stage, weak) = weak_axis(
@@ -648,7 +674,7 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
         axial_ratios: rounded_axial_ratios,
         transfers: common_shown.transfers
             && rounded_axial_ratios.flange >= 1.0
-            && rounded_axial_ratios.web >= 1.0,
+            && (rounded_axial_ratios.web >= 1.0 || web_governed),
         mu: common_shown.mu,
         mp: common_shown.mp,
         alpha_j: common_shown.alpha_j,

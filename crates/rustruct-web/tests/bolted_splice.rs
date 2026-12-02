@@ -15,7 +15,7 @@ use rustruct_calc::bolted_splice::standard::{standard_beam_splice, standard_colu
 use rustruct_calc::bolted_splice::{Readings, SectionInput};
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, Forces, Method, Origin, SectionDims, SectionRef,
-    StandardSpliceRow, StandardSpliceTable, StandardTable, WebSplice,
+    StandardSpliceRow, StandardSpliceTable, StandardTable, TableGoverns, WebSplice,
 };
 use rustruct_types::bolted_splice::{Splice, SpliceList};
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection, Member};
@@ -886,7 +886,11 @@ fn the_forces_take_blanks_and_negative_numbers() {
 /// 出どころの 5 つの文言。標準の継手の表の呼び名は 1 か所の定数
 #[test]
 fn the_five_origins_have_their_words() {
-    let standard = |table| Origin::Standard { table, name: None };
+    let standard = |table| Origin::Standard {
+        table,
+        name: None,
+        governs: TableGoverns::NONE,
+    };
     assert_eq!(
         origin_label(&standard(StandardTable::Beam)),
         format!("標準の継手（{STANDARD_TABLE_NAME}）")
@@ -2599,6 +2603,7 @@ fn fake_row(name: Option<&str>, list: HSectionList, designation: &str) -> Standa
         flange,
         web,
         marks: None,
+        governs: TableGoverns::NONE,
     }
 }
 

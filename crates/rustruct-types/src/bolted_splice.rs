@@ -146,13 +146,50 @@ serde_by_key!(
     "standard-beam・standard-column・sh-beam のどれか"
 );
 
+/// 表の値を正とする例外の印。標準の継手の表の行が、計算では満たさない項目を表では満たすとして載せているとき、
+/// 行の `table_governs` に項目の字を並べる（表の手の調整と見る。ADR bolted-splice-0002、0006）。
+/// 印の無い行と、表から来ていない継手は [`TableGoverns::NONE`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct TableGoverns {
+    /// ウェブの軸力の伝達と短期許容軸力 Ny は表の値を正とする（字 `web_axial`）
+    pub web_axial: bool,
+}
+
+impl TableGoverns {
+    /// 印が無い
+    pub const NONE: Self = Self { web_axial: false };
+
+    /// [`Self::web_axial`] の字
+    const WEB_AXIAL: &str = "web_axial";
+
+    /// 印の字の並びから読む。知らない字は読み飛ばす（字を知らない版の読み手が印の無い行と同じに解くのと同じ）
+    fn from_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut governs = Self::NONE;
+        for key in keys {
+            if key == Self::WEB_AXIAL {
+                governs.web_axial = true;
+            }
+        }
+        governs
+    }
+
+    /// 書く字の並び。印が無ければ空
+    fn keys(self) -> Vec<&'static str> {
+        [(self.web_axial, Self::WEB_AXIAL)]
+            .into_iter()
+            .filter_map(|(set, key)| set.then_some(key))
+            .collect()
+    }
+}
+
 /// 継手の諸元の出どころ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
-    /// 標準の継手の表の行。`name` は表の中の継手名称（名の無い表は `None`）
+    /// 標準の継手の表の行。`name` は表の中の継手名称（名の無い表は `None`）、`governs` は行の表の値を正とする例外の印
     Standard {
         table: StandardTable,
         name: Option<String>,
+        governs: TableGoverns,
     },
     /// 標準の決め方。`outside_table` は標準の継手の表を読めて行が無かった印
     Rules { outside_table: bool },
@@ -182,6 +219,8 @@ pub struct Method {
     pub weak_holes: Choice<WeakAxisHoles>,
     /// 柱のフランジの設計用の力 NF1・NF2・NF の丸め
     pub flange_forces: Choice<FlangeForceRounding>,
+    /// 表の値を正とする例外（表の行の印 [`TableGoverns`]）
+    pub table_exception: Choice<TableException>,
 }
 
 impl Method {
@@ -191,6 +230,7 @@ impl Method {
         bracing: Choice::MatchTable,
         weak_holes: Choice::MatchTable,
         flange_forces: Choice::MatchTable,
+        table_exception: Choice::MatchTable,
     };
 
     /// 丸めない: どの継手も、どの項目も式どおり
@@ -199,6 +239,7 @@ impl Method {
         bracing: Choice::Always(BracingRounding::Down),
         weak_holes: Choice::Always(WeakAxisHoles::Deduct),
         flange_forces: Choice::Always(FlangeForceRounding::Unrounded),
+        table_exception: Choice::Always(TableException::Unused),
     };
 }
 
@@ -253,6 +294,15 @@ pub enum FlangeForceRounding {
     ThreeFigures,
     /// 丸めずに使う（式どおり）
     Unrounded,
+}
+
+/// 表の値を正とする例外を表に合わせないときの読み。表に合わせる（[`Choice::MatchTable`]）と、印
+/// （[`TableGoverns`]）のある標準の継手の表の行から入れた継手にだけ、印の項目で表の値を正とする。
+/// どの継手にも同じ読みにするときは使わないだけ（印は行ごとなので、すべての継手に例外を使う読みは無い）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TableException {
+    /// 使わない: 印のある継手も計算どおり
+    Unused,
 }
 
 /// 存在応力の長期と短期の組。

@@ -7,8 +7,9 @@
 //! [`standard::standard_column_splice`]（ADR bolted-splice-0005）。
 //! 継手の諸元は、手で入れたものでも標準の継手の表や標準の決め方のものでも同じ型
 //! （`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。標準の継手の表から入れた継手に
-//! その表の規則を使うかは計算方法（[`Method`]）で選び、継手の出どころの表と合わせて [`Readings`] にして
-//! [`beam::evaluate_with`]・[`column::evaluate_with`] に渡す（ADR bolted-splice-0006）。
+//! その表の規則を使うかは計算方法（[`Method`]）で選び、継手の出どころ（表と、表の行の表の値を正とする例外の印）と
+//! 合わせて [`Readings`] にして（[`Readings::for_origin`]）[`beam::evaluate_with`]・[`column::evaluate_with`] に渡す
+//! （ADR bolted-splice-0006）。
 //! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。丸めは [`rounding`] に名前のある
 //! 規則だけ。
 //!
@@ -25,8 +26,8 @@ pub mod standard;
 use std::fmt;
 
 use rustruct_types::bolted_splice::{
-    BracingRounding, Choice, FlangeForceRounding, Method, StandardTable, UltimateOrder,
-    WeakAxisHoles,
+    BracingRounding, Choice, FlangeForceRounding, Method, Origin, StandardTable, TableGoverns,
+    UltimateOrder, WeakAxisHoles,
 };
 use rustruct_types::high_strength_bolt::BoltSize;
 use rustruct_types::quantity::Length;
@@ -239,6 +240,8 @@ pub struct Readings {
     pub weak_holes: Reading<WeakAxisHoles>,
     /// 柱のフランジの設計用の力の丸め
     pub flange_forces: Reading<FlangeForceRounding>,
+    /// 表の値を正とする項目。表の値を正とする例外を表に合わせ、出どころが印のある標準の継手の表の行のときだけ立つ
+    pub governs: TableGoverns,
 }
 
 impl Readings {
@@ -248,16 +251,31 @@ impl Readings {
         bracing: formula(),
         weak_holes: formula(),
         flange_forces: formula(),
+        governs: TableGoverns::NONE,
     };
 
     /// 計算方法 `method` を、継手の出どころの標準の継手の表 `table`（標準の決め方と手で入れた継手は `None`）で
-    /// 読みにする
+    /// 読みにする。表の行の印を知らないので、表の値を正とする項目は無い（印のある継手は [`Self::for_origin`]）
     pub fn new(method: Method, table: Option<StandardTable>) -> Self {
         Self {
             ultimate: reading(method.ultimate, table),
             bracing: reading(method.bracing, table),
             weak_holes: reading(method.weak_holes, table),
             flange_forces: reading(method.flange_forces, table),
+            governs: TableGoverns::NONE,
+        }
+    }
+
+    /// 計算方法 `method` を、継手の出どころ `origin` で読みにする。項目ごとの読みは出どころの表で
+    /// [`Self::new`] と同じ。表の値を正とする例外を表に合わせるときは、出どころの表の行の印の項目で表の値を正とする
+    pub fn for_origin(method: Method, origin: &Origin) -> Self {
+        let governs = match (method.table_exception, origin) {
+            (Choice::MatchTable, Origin::Standard { governs, .. }) => *governs,
+            _ => TableGoverns::NONE,
+        };
+        Self {
+            governs,
+            ..Self::new(method, origin.table())
         }
     }
 }

@@ -5,7 +5,8 @@
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, InnerPlate, Origin, OuterPlate, SectionDims,
     SectionRef, SpliceKey, StandardSpliceRow, StandardSpliceTable, StandardTable, TABLE_CLEARANCE,
-    WebPlate, WebSplice, clearance_shift, rules_origin, standard_row, standard_splice,
+    TableGoverns, WebPlate, WebSplice, clearance_shift, rules_origin, standard_row,
+    standard_splice,
 };
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -96,6 +97,52 @@ const COLUMN: &str = r#"{
       "web": {"m_w": 1, "n_w": 3, "p_c_mm": null, "shifted": false,
               "plate": {"t_mm": 11, "width_mm": 111, "length_mm": 291}},
       "performance": {"my_knm": 5.5, "ny_kn": 6.5}
+    }
+  ]
+}"#;
+
+/// 柱継手の表（架空の 3 行）。行に表の値を正とする例外の印 `table_governs` を持つ。TEST-4 は印 `web_axial`、
+/// TEST-5 は知らない字と `web_axial`、TEST-6 は知らない字だけ
+const COLUMN_GOVERNED: &str = r#"{
+  "schema": 1,
+  "table": "standard-column",
+  "revision": "2000-01-04",
+  "rows": [
+    {
+      "name": "TEST-4",
+      "grade": "490",
+      "shape": "rolled",
+      "section": {"h_mm": 250, "b_mm": 250, "tw_mm": 9, "tf_mm": 14},
+      "bolt": "M22",
+      "flange": {"n_f": 4, "m_f": 2, "g1_mm": 141, "g2_mm": null,
+                 "outer": {"t_mm": 14, "length_mm": 411}, "inner": {"t_mm": 14, "width_mm": 91}},
+      "web": {"m_w": 2, "n_w": 1, "p_c_mm": 91, "shifted": false,
+              "plate": {"t_mm": 9, "width_mm": 171, "length_mm": 171}},
+      "table_governs": ["web_axial"]
+    },
+    {
+      "name": "TEST-5",
+      "grade": "400",
+      "shape": "rolled",
+      "section": {"h_mm": 250, "b_mm": 250, "tw_mm": 9, "tf_mm": 14},
+      "bolt": "M22",
+      "flange": {"n_f": 4, "m_f": 2, "g1_mm": 141, "g2_mm": null,
+                 "outer": {"t_mm": 14, "length_mm": 411}, "inner": {"t_mm": 14, "width_mm": 91}},
+      "web": {"m_w": 2, "n_w": 1, "p_c_mm": 91, "shifted": false,
+              "plate": {"t_mm": 9, "width_mm": 171, "length_mm": 171}},
+      "table_governs": ["later_item", "web_axial"]
+    },
+    {
+      "name": "TEST-6",
+      "grade": "490",
+      "shape": "rolled",
+      "section": {"h_mm": 250, "b_mm": 250, "tw_mm": 9, "tf_mm": 14},
+      "bolt": "M20",
+      "flange": {"n_f": 4, "m_f": 2, "g1_mm": 141, "g2_mm": null,
+                 "outer": {"t_mm": 14, "length_mm": 411}, "inner": {"t_mm": 14, "width_mm": 91}},
+      "web": {"m_w": 2, "n_w": 1, "p_c_mm": 91, "shifted": false,
+              "plate": {"t_mm": 9, "width_mm": 171, "length_mm": 171}},
+      "table_governs": ["later_item"]
     }
   ]
 }"#;
@@ -199,6 +246,7 @@ fn a_beam_table_reads_its_rows_and_skips_the_performance_and_unknown_keys() {
                 },
             },
             marks: None,
+            governs: TableGoverns::NONE,
         }
     );
     assert_eq!(table.rows[1].name.as_deref(), Some("TEST-2"));
@@ -342,6 +390,7 @@ fn a_beam_on_a_listed_section_in_the_beam_table_takes_its_row() {
         Origin::Standard {
             table: StandardTable::Beam,
             name: Some("TEST-1".to_owned()),
+            governs: TableGoverns::NONE,
         }
     );
     assert_eq!(flange, tables[0].rows[0].flange);
@@ -411,6 +460,7 @@ fn a_beam_in_both_beam_tables_takes_the_beam_table() {
         Origin::Standard {
             table: StandardTable::Beam,
             name: Some("TEST-2".to_owned()),
+            governs: TableGoverns::NONE,
         }
     );
     assert_eq!(flange, tables[0].rows[1].flange);
@@ -432,6 +482,7 @@ fn a_beam_only_in_the_fixed_outer_beam_table_takes_it_without_a_name() {
         Origin::Standard {
             table: StandardTable::FixedOuterBeam,
             name: None,
+            governs: TableGoverns::NONE,
         }
     );
     assert_eq!(flange, tables[1].rows[1].flange);
@@ -453,6 +504,7 @@ fn the_fixed_outer_beam_table_is_looked_up_when_the_beam_table_is_missing() {
         Some(Origin::Standard {
             table: StandardTable::FixedOuterBeam,
             name: None,
+            governs: TableGoverns::NONE,
         })
     );
 }
@@ -472,6 +524,7 @@ fn a_column_looks_up_only_the_column_table() {
         Some(Origin::Standard {
             table: StandardTable::Column,
             name: Some("TEST-3".to_owned()),
+            governs: TableGoverns::NONE,
         })
     );
     let beam_row_as_column = standard_splice(
@@ -607,6 +660,7 @@ fn the_row_looked_up_comes_with_its_table_and_marks() {
         Origin::Standard {
             table: StandardTable::Beam,
             name: Some("TEST-1".to_owned()),
+            governs: TableGoverns::NONE,
         }
     );
     assert_eq!(row.marks, None);
@@ -652,4 +706,74 @@ fn the_clearance_shift_drops_the_binary_error() {
     ] {
         assert_eq!(clearance_shift(mm(clearance)), mm(shift), "c = {clearance}");
     }
+}
+
+/// 行の `table_governs` の字 `web_axial` を印に読み、行の出どころに載せる。知らない字は読み飛ばす。
+/// 印の無い行（ほかの表の行）は印が無い
+#[test]
+fn a_row_reads_its_table_governs_marks_and_skips_unknown_words() {
+    let table = read(COLUMN_GOVERNED);
+    let governs: Vec<TableGoverns> = table.rows.iter().map(|row| row.governs).collect();
+    assert_eq!(
+        governs,
+        [
+            TableGoverns { web_axial: true },
+            TableGoverns { web_axial: true },
+            TableGoverns::NONE,
+        ]
+    );
+    assert_eq!(
+        table.rows[0].origin(StandardTable::Column),
+        Origin::Standard {
+            table: StandardTable::Column,
+            name: Some("TEST-4".to_owned()),
+            governs: TableGoverns { web_axial: true },
+        }
+    );
+    for table in all_tables() {
+        assert!(
+            table
+                .rows
+                .iter()
+                .all(|row| row.governs == TableGoverns::NONE),
+            "{:?}",
+            table.table
+        );
+    }
+}
+
+/// 自動入力が印のある行を引くと、出どころに印が載る
+#[test]
+fn a_column_from_a_marked_row_takes_the_marks_into_its_origin() {
+    let found = standard_splice(
+        Member::Column,
+        listed(HSectionList::Rolled, "H-250×250×9×14"),
+        SteelClass::C490,
+        s10t(BoltSize::M22),
+        &[read(COLUMN_GOVERNED)],
+    );
+    assert_eq!(
+        origin_of(found),
+        Some(Origin::Standard {
+            table: StandardTable::Column,
+            name: Some("TEST-4".to_owned()),
+            governs: TableGoverns { web_axial: true },
+        })
+    );
+}
+
+/// `table_governs` が字の並びでない行は読めない（表を読まない）
+#[test]
+fn table_governs_that_is_not_a_list_of_words_is_refused() {
+    let text = COLUMN_GOVERNED.replacen(
+        r#""table_governs": ["web_axial"]"#,
+        r#""table_governs": "web_axial""#,
+        1,
+    );
+    assert_ne!(text, COLUMN_GOVERNED);
+    let error = read_error(&text);
+    assert!(
+        error.contains("rows") || error.contains("sequence"),
+        "{error}"
+    );
 }

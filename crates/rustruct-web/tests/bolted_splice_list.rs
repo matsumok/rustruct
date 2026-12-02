@@ -24,7 +24,7 @@ use rustruct_types::bolted_splice::{
 };
 use rustruct_types::bolted_splice::{
     FlangeSplice, Rejected, SectionDims, SpliceError, StandardSpliceRow, StandardSpliceTable,
-    WebSplice,
+    TableGoverns, WebSplice,
 };
 use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -429,6 +429,7 @@ fn an_exceeding_ratio_is_ng_and_origins_are_short() {
         Origin::Standard {
             table: StandardTable::FixedOuterBeam,
             name: None,
+            governs: TableGoverns::NONE,
         },
         Forces::default(),
     );
@@ -437,6 +438,7 @@ fn an_exceeding_ratio_is_ng_and_origins_are_short() {
         origin: Origin::Standard {
             table: StandardTable::Beam,
             name: None,
+            governs: TableGoverns::NONE,
         },
         ..over.clone()
     };
@@ -1061,6 +1063,7 @@ fn fake_beam_table() -> StandardSpliceTable {
             flange,
             web,
             marks: None,
+            governs: TableGoverns::NONE,
         }],
     }
 }
