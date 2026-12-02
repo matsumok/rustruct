@@ -14,7 +14,7 @@ use rustruct_types::steel::SteelClass;
 
 use super::beam::{self, BeamSpliceInput, FlangePattern, UltimateMoment};
 use super::column::{self, ColumnSpliceInput};
-use super::{InvalidInput, SectionInput, display, min_edge_distance};
+use super::{InvalidInput, SectionInput, min_edge_distance, rounding};
 
 /// フランジの材軸方向のピッチ p（2 列・4 列）
 pub const FLANGE_PITCH: Length = Length::mm(60.0);
@@ -339,7 +339,7 @@ const MIN_FLANGE_COLUMNS: u32 = 2;
 
 /// 比を伝達の比の表示と同じく有効 3 桁に規則 B で丸めて 1.00 以上か
 fn reaches(ratio: f64) -> bool {
-    display::TRANSFER_RATIO.apply(ratio) >= 1.0
+    rounding::TRANSFER_RATIO.apply(ratio) >= 1.0
 }
 
 /// 決める値の下限。フランジ添板の組の候補の位置と nF は αJ と伝達の比の見直しで上げる。nF とウェブの

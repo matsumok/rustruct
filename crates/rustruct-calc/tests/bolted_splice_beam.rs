@@ -9,8 +9,8 @@ use rustruct_calc::bolted_splice::beam::{
     BeamSpliceInput, BeamSpliceSolution, FlangePattern, Shown, check, evaluate, evaluate_with,
 };
 use rustruct_calc::bolted_splice::{
-    BoltLayout, Field, InvalidInput, Readings, Reason, Rule, SectionInput, Warning, display,
-    required_alpha,
+    BoltLayout, Field, InvalidInput, Readings, Reason, Rule, SectionInput, Warning, required_alpha,
+    rounding,
 };
 use rustruct_types::bolted_splice::{
     BoltSpec, BracingRounding, Choice, FlangeSplice, ForceSet, Forces, InnerPlate, Method,
@@ -1933,13 +1933,13 @@ fn readings_follow_the_table_of_the_origin() {
 /// 表示と計算書の途中の値は規則 A のまま（偶数の側）
 #[test]
 fn joint_display_rounds_half_up() {
-    assert_eq!(display::DESIGN_SHEAR_AREA.apply(20.125), 20.13);
-    assert_eq!(display::DESIGN_AREA.apply(20.125), 20.13);
-    assert_eq!(display::DESIGN_SECTION_MODULUS.apply(242.5), 243.0);
-    assert_eq!(display::DESIGN_WEAK_SECTION_MODULUS.apply(242.5), 243.0);
-    assert_eq!(display::TRANSFER_RATIO.apply(1.125), 1.13);
+    assert_eq!(rounding::DESIGN_SHEAR_AREA.apply(20.125), 20.13);
+    assert_eq!(rounding::DESIGN_AREA.apply(20.125), 20.13);
+    assert_eq!(rounding::DESIGN_SECTION_MODULUS.apply(242.5), 243.0);
+    assert_eq!(rounding::DESIGN_WEAK_SECTION_MODULUS.apply(242.5), 243.0);
+    assert_eq!(rounding::TRANSFER_RATIO.apply(1.125), 1.13);
 
-    assert_eq!(display::SECTION_AREA.apply(20.125), 20.12);
-    assert_eq!(display::SECTION_PROPERTY.apply(242.5), 242.0);
-    assert_eq!(display::REPORT_VALUE.apply(20.125), 20.12);
+    assert_eq!(rounding::SECTION_AREA.apply(20.125), 20.12);
+    assert_eq!(rounding::SECTION_PROPERTY.apply(242.5), 242.0);
+    assert_eq!(rounding::REPORT_VALUE.apply(20.125), 20.12);
 }

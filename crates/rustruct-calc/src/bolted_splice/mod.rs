@@ -9,8 +9,8 @@
 //! （`rustruct_types::bolted_splice` の [`FlangeSplice`]・[`WebSplice`]）で受ける。標準の継手の表から入れた継手に
 //! その表の規則を使うかは計算方法（[`Method`]）で選び、継手の出どころの表と合わせて [`Readings`] にして
 //! [`beam::evaluate_with`]・[`column::evaluate_with`] に渡す（ADR bolted-splice-0006）。
-//! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。表示値は [`display`] の規則で
-//! 丸める。
+//! 内部の計算は N・mm の `f64` で行い、途中で丸めない。量の型は入口と出口だけ。丸めは [`rounding`] に名前のある
+//! 規則だけ。
 //!
 //! [`FlangeSplice`]: rustruct_types::bolted_splice::FlangeSplice
 //! [`WebSplice`]: rustruct_types::bolted_splice::WebSplice
@@ -18,6 +18,7 @@
 
 pub mod beam;
 pub mod column;
+pub mod rounding;
 mod section;
 pub mod standard;
 
@@ -33,46 +34,8 @@ use rustruct_types::steel::SteelClass;
 
 pub use section::{FullSection, SectionInput};
 
-/// 表示値の丸め（ADR bolted-splice-0004 の丸めの表と、ADR bolted-splice-0006 の表ごとの規則）。計算は丸めない値で
-/// 行い、表示する値だけを丸める。継手の表示（dZ・dAw・dA・dZy・伝達の比）は規則 B（四捨五入）、断面性能の表示と
-/// 計算書の途中の値は規則 A
-pub mod display {
-    use rustruct_types::rounding::{Mode, Rounding};
-
-    /// 設計用断面係数 dZ（cm³）。有効 3 桁、規則 B
-    pub const DESIGN_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfUp);
-    /// 設計用せん断断面積 dAw（cm²）。有効 4 桁、規則 B
-    pub const DESIGN_SHEAR_AREA: Rounding = Rounding::significant(4, Mode::HalfUp);
-    /// 柱の設計用断面積 dA（cm²）。有効 4 桁、規則 B
-    pub const DESIGN_AREA: Rounding = Rounding::significant(4, Mode::HalfUp);
-    /// 柱の弱軸の設計用断面係数 dZy（cm³）。有効 3 桁、規則 B
-    pub const DESIGN_WEAK_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfUp);
-    /// 断面性能の断面積（cm²）。有効 4 桁、規則 A
-    pub const SECTION_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
-    /// 断面積でない断面性能（cm³・cm⁴・cm）。有効 3 桁、規則 A
-    pub const SECTION_PROPERTY: Rounding = Rounding::significant(3, Mode::HalfEven);
-    /// 耐力（My・Qy・Ny・Myy・Rs など、kN·m・kN）。有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨てる。
-    /// 柱のフランジの設計用の力 NF1・NF2・NF を表の規則で丸めるときもこれ
-    pub const CAPACITY: Rounding = Rounding::significant(3, Mode::Down);
-    /// 伝達の比。有効 3 桁、規則 B。丸めた値が 1.00 以上で可
-    pub const TRANSFER_RATIO: Rounding = Rounding::significant(3, Mode::HalfUp);
-    /// 計算書の途中の値。有効 4 桁、規則 A（表示だけ）
-    pub const REPORT_VALUE: Rounding = Rounding::significant(4, Mode::HalfEven);
-    /// 標準の継手の表の規則の αJ。丸めない Mu/Mp を小数 3 桁に四捨五入する
-    pub const ALPHA_J_THREE_PLACES: Rounding = Rounding::places(3, Mode::HalfUp);
-    /// αJ の判定。小数 2 桁に四捨五入した値を α と比べる
-    pub const ALPHA_J_CHECK: Rounding = Rounding::places(2, Mode::HalfUp);
-    /// α を満たす αJ の表示。判定の値（小数 2 桁）を小数 1 桁に切り捨てる
-    pub const ALPHA_J_HOLDS: Rounding = Rounding::places(1, Mode::Down);
-    /// Lq（m）。小数 2 桁に切り上げ
-    pub const LQ: Rounding = Rounding::places(2, Mode::Up);
-    /// L1・L2（m）の式どおりの丸め。小数 2 桁に切り捨て
-    pub const BRACING: Rounding = Rounding::places(2, Mode::Down);
-    /// L1・L2（m）の標準の継手の表の規則。小数 2 桁に切り上げ
-    pub const BRACING_UP: Rounding = Rounding::places(2, Mode::Up);
-    /// 存在応力の検定比。小数 2 桁に切り上げ。丸めた値が 1.00 以下で可
-    pub const DEMAND_RATIO: Rounding = Rounding::places(2, Mode::Up);
-}
+/// 以前の名。継手リストと計算書の画面が使っているので、[`rounding`] を同じものとして残す
+pub use self::rounding as display;
 
 /// ボルトのせん断の破断強さの、引張強さ bσu に対する比。1 本・1 面の破断の力は
 /// この比·ねじ部の有効断面積 Abe·bσu
@@ -498,8 +461,7 @@ impl fmt::Display for Warning {
 
 /// 文言の中の長さ。小数 1 桁に四捨五入し、端数が無ければ整数で書く
 fn mm(length: Length) -> String {
-    use rustruct_types::rounding::{Mode, Rounding};
-    let value = Rounding::places(1, Mode::HalfUp).apply(length.as_mm());
+    let value = rounding::MESSAGE_LENGTH.apply(length.as_mm());
     format!("{value}")
 }
 

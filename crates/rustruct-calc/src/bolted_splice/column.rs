@@ -20,7 +20,7 @@ use super::beam::{
 };
 use super::{
     Allowable, BoltLayout, FullSection, GaugeLine, InvalidInput, Reading, Readings, SectionInput,
-    Warning, display, flange_rows_on,
+    Warning, flange_rows_on, rounding,
 };
 
 /// 柱継手の入力。梁継手と同じ欄で、存在応力は N も使う。
@@ -171,8 +171,8 @@ pub struct AxialTransferRatios {
 impl AxialTransferRatios {
     fn rounded(self) -> Self {
         Self {
-            flange: display::TRANSFER_RATIO.apply(self.flange),
-            web: display::TRANSFER_RATIO.apply(self.web),
+            flange: rounding::TRANSFER_RATIO.apply(self.flange),
+            web: rounding::TRANSFER_RATIO.apply(self.web),
         }
     }
 }
@@ -208,7 +208,7 @@ pub enum ShearRatio {
 impl ShearRatio {
     fn rounded(self) -> Self {
         match self {
-            Self::Ratio(r) => Self::Ratio(display::DEMAND_RATIO.apply(r)),
+            Self::Ratio(r) => Self::Ratio(rounding::DEMAND_RATIO.apply(r)),
             Self::ExceededByAxial => Self::ExceededByAxial,
         }
     }
@@ -237,9 +237,9 @@ impl ColumnDemandRatios {
     /// 表示値。比は小数 2 桁に切り上げ、Qy·√(1 − n²) は許容耐力と同じく有効 3 桁に切り捨て
     fn rounded(self) -> Self {
         Self {
-            axial: display::DEMAND_RATIO.apply(self.axial),
-            moment: display::DEMAND_RATIO.apply(self.moment),
-            axial_bending: display::DEMAND_RATIO.apply(self.axial_bending),
+            axial: rounding::DEMAND_RATIO.apply(self.axial),
+            moment: rounding::DEMAND_RATIO.apply(self.moment),
+            axial_bending: rounding::DEMAND_RATIO.apply(self.axial_bending),
             reduced_shear: self.reduced_shear.map(cap_force),
             shear: self.shear.rounded(),
         }
@@ -473,12 +473,11 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
         Expr::max([leaf(&nf1), leaf(&nf2)]),
     );
     let nw = step("ウェブの軸力の分担", sym::NW, "N", leaf(&steps.aew) * f());
-    let design_force = |force: &Step| match readings.flange_forces.value {
-        FlangeForceRounding::ThreeFigures => force
-            .as_rounded_sym(display::CAPACITY)
-            .expect("力の行は記号を持つ"),
-        FlangeForceRounding::Unrounded => leaf(force),
-    };
+    let design_force =
+        |force: &Step| match rounding::flange_design_force(readings.flange_forces.value) {
+            Some(rule) => force.as_rounded_sym(rule).expect("力の行は記号を持つ"),
+            None => leaf(force),
+        };
     let forces_stage = Stage::new(
         "部位の設計用の力",
         vec![
@@ -549,7 +548,7 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
         common.transfer.rows.push(Row::Check(Check::new(
             name,
             ratio
-                .as_rounded_sym(display::TRANSFER_RATIO)
+                .as_rounded_sym(rounding::TRANSFER_RATIO)
                 .expect("比の行は記号を持つ"),
             Relation::AtLeast,
             Expr::num(1.0),
@@ -630,8 +629,8 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
     let shown = ColumnShown {
         dz: common_shown.dz,
         daw: common_shown.daw,
-        da: Area::cm2(display::DESIGN_AREA.apply(axial.ae.as_cm2())),
-        dzy: SectionModulus::cm3(display::DESIGN_WEAK_SECTION_MODULUS.apply(weak.dzy.as_cm3())),
+        da: Area::cm2(rounding::DESIGN_AREA.apply(axial.ae.as_cm2())),
+        dzy: SectionModulus::cm3(rounding::DESIGN_WEAK_SECTION_MODULUS.apply(weak.dzy.as_cm3())),
         area: common_shown.area,
         i0: common_shown.i0,
         iw: common_shown.iw,
@@ -687,13 +686,11 @@ pub fn evaluate_with(checked: &CheckedColumnSplice, readings: Readings) -> Colum
 
 /// 部位の設計用の力の段の、どの規則で丸めたかの注記
 fn flange_forces_note(reading: Reading<FlangeForceRounding>) -> String {
-    let how = match reading.value {
-        FlangeForceRounding::ThreeFigures => {
-            "NF1・NF2・NF は kN で有効 3 桁に切り捨ててから ρNf と Ny に使う"
-        }
-        FlangeForceRounding::Unrounded => "NF1・NF2・NF は丸めずに ρNf と Ny に使う",
-    };
-    format!("フランジの設計用の力の丸め: {}。{how}", reading.rule.name())
+    format!(
+        "フランジの設計用の力の丸め: {}。{}",
+        reading.rule.name(),
+        rounding::flange_design_force_text(reading.value)
+    )
 }
 
 /// 弱軸の段と値。孔の控除の形はフランジのボルトの並びで決まる（2 列、千鳥 Γ = 0.375、4 列 Γ = 1.0）。
@@ -983,7 +980,7 @@ fn term_ratios(
         Row::Check(Check::new(
             name,
             ratio
-                .as_rounded_sym(display::DEMAND_RATIO)
+                .as_rounded_sym(rounding::DEMAND_RATIO)
                 .expect("比の行は記号を持つ"),
             Relation::AtMost,
             Expr::num(1.0),
