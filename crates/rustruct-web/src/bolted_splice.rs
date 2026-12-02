@@ -27,7 +27,7 @@ mod tables;
 
 pub use figure::SpliceFigure;
 #[cfg(not(target_arch = "wasm32"))]
-pub use report::render_report;
+pub use report::{render_report, render_report_with};
 
 use dioxus::prelude::*;
 use numerus::at_place;
@@ -75,14 +75,14 @@ use standard_tables::{PRIVATE_TABLES_PATH, TableStatus};
 mod list;
 mod storage;
 
-/// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
-#[cfg(not(target_arch = "wasm32"))]
-pub use list::render_list_report;
 pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
 pub use list::{
     ImportStep, ListChange, Opening, SpliceListState, export_file_name, export_json, import,
     read_list, replace_question,
 };
+/// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use list::{render_list_report, render_list_report_with};
 pub use storage::{LIST_KEY, ListStore, Storage, StoreError, UNREAD_KEY, Unread, list_json};
 
 /// 断面の寸法の名。欄の名前の記号と単位

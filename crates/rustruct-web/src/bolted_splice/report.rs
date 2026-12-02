@@ -184,17 +184,23 @@ pub(super) fn Layer(onclose: EventHandler<()>, children: Element) -> Element {
     }
 }
 
-/// 計算書の本文。解が無い（読めない欄がある）ときは表題と「読めない欄がある」だけ
+/// 計算書の本文。頭は表題の下に継手名称・出どころ、出どころの下に画面の結果「継手」と同じ注記
+/// （[`BoltedSpliceOutcome::joint_notes`]。1 つ 1 行）、印刷日。解が無い（読めない欄がある）ときは頭と
+/// 「読めない欄がある」だけ
 #[component]
 pub(super) fn ReportBody(outcome: BoltedSpliceOutcome, printed: String) -> Element {
     let name = outcome.joint_name();
     let origin = outcome.origin_label();
+    let notes = outcome.joint_notes();
     let head = rsx! {
         div { class: "flex flex-col gap-1",
             h1 { class: "text-title", {TITLE} }
             p { class: "text-label text-muted", {name} }
             if let Some(origin) = origin {
                 p { class: "text-label text-muted", {origin} }
+            }
+            for note in notes {
+                p { class: "text-label text-muted", {note} }
             }
             p { class: "text-label text-muted", "印刷日 {printed}" }
         }
@@ -770,7 +776,8 @@ fn FinalNotes(outcome: BoltedSpliceOutcome) -> Element {
 }
 
 /// 抜粋の計算書（継手リストの計算書、Issue #187）: 1 つの継手を半頁ほどに。上の 1 行に番号・継手名称
-/// （`heading`）・出どころ（`label` の `muted`）・備考（`label`）。その下を 1 単位の 2 列（間は `space-4`）に分け、
+/// （`heading`）・出どころ（`label` の `muted`）・備考（`label`）、その下に継手の注記
+/// （[`BoltedSpliceOutcome::joint_notes`]。`label` の `muted` で 1 つ 1 行）。その下を 1 単位の 2 列（間は `space-4`）に分け、
 /// 左に「条件」（1 行の文）「継手の諸元」「性能」「検定」、右に姿図。スマホでは 1 列。計算の行は出さず、頁を
 /// またがない。名前と出どころはリストの継手のもの。計算できない継手（`unsolved` にその理由）は、性能と検定の代わりに
 /// 理由を出し、姿図は「—」
@@ -795,6 +802,7 @@ pub(super) fn Excerpt(
         splice.bolt.kind.symbol(),
         splice.bolt.size.symbol()
     );
+    let notes = outcome.joint_notes();
     let figure = outcome.figure_within(EXCERPT_FIGURE_HEIGHT);
     let performance = outcome
         .solution
@@ -809,12 +817,17 @@ pub(super) fn Excerpt(
         });
     rsx! {
         article { class: "flex flex-col gap-3 break-inside-avoid",
-            div { class: "flex flex-wrap items-baseline gap-x-3 gap-y-1",
-                span { class: "font-mono text-num", "{number}" }
-                h2 { class: "text-heading", {name} }
-                span { class: "text-label text-muted", {origin} }
-                if !splice.remark.is_empty() {
-                    span { class: "text-label", {splice.remark.clone()} }
+            div { class: "flex flex-col gap-1",
+                div { class: "flex flex-wrap items-baseline gap-x-3 gap-y-1",
+                    span { class: "font-mono text-num", "{number}" }
+                    h2 { class: "text-heading", {name} }
+                    span { class: "text-label text-muted", {origin} }
+                    if !splice.remark.is_empty() {
+                        span { class: "text-label", {splice.remark.clone()} }
+                    }
+                }
+                for note in notes {
+                    p { class: "text-label text-muted", {note} }
                 }
             }
             div { class: "flex flex-col gap-4 md:flex-row print:flex-row",
@@ -1017,10 +1030,22 @@ fn Preview(outcome: BoltedSpliceOutcome, printed: String) -> Element {
     }
 }
 
-/// 入力 `inputs` の継手の計算書の層を開いた状態の HTML（`main`）。`printed` は印刷日の字。ネイティブだけ
+/// 入力 `inputs` の継手の計算書の層を開いた状態の HTML（`main`）。`printed` は印刷日の字、標準の継手の表は
+/// 読めていない。ネイティブだけ
 #[cfg(not(target_arch = "wasm32"))]
 pub fn render_report(inputs: super::SpliceInputs, printed: &str) -> String {
-    let outcome = BoltedSpliceOutcome::from_inputs(&inputs, &super::TableState::default());
+    render_report_with(inputs, &super::TableState::default(), printed)
+}
+
+/// 標準の継手の表の状態 `tables` で読んだ、入力 `inputs` の継手の計算書の層を開いた状態の HTML（`main`）。
+/// `printed` は印刷日の字。ネイティブだけ
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_report_with(
+    inputs: super::SpliceInputs,
+    tables: &super::TableState,
+    printed: &str,
+) -> String {
+    let outcome = BoltedSpliceOutcome::from_inputs(&inputs, tables);
     let mut dom = VirtualDom::new_with_props(
         Preview,
         PreviewProps {
