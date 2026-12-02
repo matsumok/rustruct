@@ -4,7 +4,7 @@
 //! （[`tables`]）、右の列の頭の継手の姿図（[`figure`]）。
 //!
 //! 部材（梁・柱）は条件の組のいちばん上の切り替えで選ぶ。柱は存在応力の組に N の行を足し、自動入力・幅厚比種別・
-//! 計算核・結果の表を柱のものにする。梁に戻すと N の欄は消えるが、入れた文字は残る。
+//! 計算核・結果の表・姿図を柱のものにする。梁に戻すと N の欄は消えるが、入れた文字は残る。
 //!
 //! 断面は入力の組のいちばん上の切り替えで種類（JIS・SH・BH）を選ぶ。JIS（圧延 H 形鋼）と SH（外法一定 H 形鋼）は
 //! 一覧から選ぶ欄で、寸法・系列・印は選んだ断面から読むだけの欄に出す。BH（溶接組立 H 形鋼）は寸法を入れる。
@@ -15,7 +15,8 @@
 //! 読み終えたらページの関数 [`tables_read`] が埋め直す。
 //!
 //! 結果の「継手」の「リストに足す」は、その時の継手を継手リスト（[`list`]、`/tools/bolted-splice/list`）の末尾に
-//! 足す（ページの関数 [`add_to_list`]）。
+//! 足す（ページの関数 [`add_to_list`]）。リストの「開く」で開いた継手は、ページの関数 [`open`] で欄に入れ、
+//! 「リストの N 番を書き換える」（[`rewrite_in_list`]）でリストに戻す（Issue #184）。
 
 use std::sync::LazyLock;
 
@@ -45,14 +46,15 @@ use rustruct_types::h_section::{
 };
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
+use rustruct_types::rounding::{CLEAN_FIGURES, Mode, Rounding};
 use rustruct_types::steel::SteelClass;
 
-use self::list::use_splice_list;
+use self::list::{OpenSlot, use_splice_list};
 use crate::Route;
 use crate::chart;
 use crate::inputs::{
     Candidate, CandidateList, Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout,
-    Reading, Row, use_inputs,
+    Reading, Row,
 };
 use crate::page::Page;
 use crate::sheet::Switch;
@@ -70,7 +72,10 @@ mod list;
 mod storage;
 
 pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
-pub use list::{ListChange, SpliceListState};
+pub use list::{
+    ImportStep, ListChange, Opening, SpliceListState, export_file_name, export_json, import,
+    read_list, replace_question,
+};
 pub use storage::{LIST_KEY, ListStore, Storage, StoreError, UNREAD_KEY, Unread, list_json};
 
 /// 断面の寸法の名。欄の名前の記号と単位
@@ -987,6 +992,181 @@ fn standard(basis: &Basis, tables: &TableState) -> Result<Filled, OutOfRange> {
     })
 }
 
+/// 自動入力の継手の諸元が、今の埋める元（標準の継手の表か標準の決め方）の返す諸元と違うこと（Issue #184）。
+/// 諸元は保存した方のまま（ADR bolted-splice-0001）で、違うことを注記で知らせる。値は今の埋める元
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Differs {
+    /// 今の標準の継手の表の行と違う
+    Table,
+    /// 今の標準の決め方と違う
+    Rules,
+    /// 今の埋める元が無い。表の行が無く、標準の決め方の範囲外（保存した出どころは表か標準の決め方）
+    OutOfRange,
+}
+
+impl Differs {
+    /// 埋める元の出どころから
+    fn of(origin: &Origin) -> Self {
+        match origin {
+            Origin::Standard { .. } => Self::Table,
+            Origin::Rules { .. } | Origin::Manual => Self::Rules,
+        }
+    }
+
+    /// 注記の文
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::Table => "標準の継手の表と違う",
+            Self::Rules => "標準の決め方と違う",
+            Self::OutOfRange => "標準の決め方の範囲外",
+        }
+    }
+}
+
+/// 埋める元の諸元 `filled` が、継手の諸元（`flange`・`web`）と違うか。部材の表を読んでいる最中は、埋める元が
+/// まだ決まらないので比べない（`None`）
+fn differs(
+    filled: &Filled,
+    flange: FlangeSplice,
+    web: WebSplice,
+    status: TableStatus,
+) -> Option<Differs> {
+    let other = (filled.flange, filled.web) != (flange, web);
+    (other && status != TableStatus::Loading).then(|| Differs::of(&filled.origin))
+}
+
+/// リストの継手が、今の埋める元の諸元と違うか（継手リストの行の注記）。自動入力がオフの継手、部材の表を読んでいる
+/// 最中、計算核が条件か断面を不正とする継手は比べない（`None`）。今の埋める元が無い（表の行が無く標準の決め方の
+/// 範囲外）ときは、保存した出どころが表か標準の決め方なら [`Differs::OutOfRange`]、手で入れた継手なら `None`
+pub fn standard_differs(splice: &Splice, tables: &TableState) -> Option<Differs> {
+    if !splice.auto {
+        return None;
+    }
+    let basis = Basis {
+        member: splice.member,
+        section: splice.section,
+        grade: splice.grade,
+        bolt: splice.bolt,
+        clearance: splice.clearance,
+    };
+    if refuses_basis(&basis, splice.flange, splice.web) {
+        return None;
+    }
+    let status = tables.status(splice.member);
+    match standard(&basis, tables) {
+        Ok(filled) => differs(&filled, splice.flange, splice.web, status),
+        Err(_) => no_source(&splice.origin, status),
+    }
+}
+
+/// 今の埋める元が無い（表の行が無く標準の決め方の範囲外）継手の印。保存した出どころが表か標準の決め方なら
+/// [`Differs::OutOfRange`]。手で入れた継手と、部材の表を読んでいる最中は `None`
+fn no_source(saved: &Origin, status: TableStatus) -> Option<Differs> {
+    (!matches!(saved, Origin::Manual) && status != TableStatus::Loading)
+        .then_some(Differs::OutOfRange)
+}
+
+/// 継手の画面で開いた継手（Issue #184）。リストの id と、保存した出どころ。条件・断面とフランジ・ウェブの欄が
+/// 保存した値のままのあいだ、出どころ（と継手名称）は保存した方を使う
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    pub id: u32,
+    pub origin: Origin,
+    /// 保存した継手
+    saved: Box<Splice>,
+}
+
+impl Opened {
+    /// リストの id `id` の、保存した継手 `saved` を開いた
+    fn new(id: u32, saved: &Splice) -> Self {
+        Self {
+            id,
+            origin: saved.origin.clone(),
+            saved: Box::new(saved.clone()),
+        }
+    }
+
+    /// 前提とフランジ・ウェブが保存した継手のままか
+    fn holds(&self, basis: &Basis, flange: FlangeSplice, web: WebSplice) -> bool {
+        let saved = &*self.saved;
+        (
+            saved.member,
+            &saved.section,
+            saved.grade,
+            saved.bolt,
+            saved.clearance,
+            saved.flange,
+            saved.web,
+        ) == (
+            basis.member,
+            &basis.section,
+            basis.grade,
+            basis.bolt,
+            basis.clearance,
+            flange,
+            web,
+        )
+    }
+}
+
+/// 量の欄に入れる文字。単位の換算の 2 進の誤差を落とし（有効 [`CLEAN_FIGURES`] 桁）、f64 の最短の書き方で
+fn quantity_text(value: f64) -> String {
+    Rounding::significant(CLEAN_FIGURES, Mode::HalfEven)
+        .apply(value)
+        .to_string()
+}
+
+/// 「開く」（ページの関数、Issue #184）。リストの継手を入れた値の置き場と、開いた継手。部材・条件・断面・自動入力・
+/// フランジとウェブ・存在応力を継手のとおりに入れ、埋め直さない（諸元は保存した方のまま）。選んでいない種類の
+/// 断面の欄は初期値のまま
+pub fn open(splice: &Splice) -> (SpliceInputs, Opened) {
+    use SpliceField as F;
+    let mut inputs = SpliceInputs::new();
+    let mut texts = vec![
+        (F::Member, member_symbol(splice.member).to_string()),
+        (F::Grade, grade_symbol(splice.grade).to_string()),
+        (F::BoltKind, kind_symbol(splice.bolt.kind).to_string()),
+        (F::BoltSize, size_symbol(splice.bolt.size).to_string()),
+        (F::Clearance, splice.clearance.as_mm().to_string()),
+        (F::Auto, splice.auto.to_string()),
+    ];
+    match splice.section {
+        SectionRef::Listed(listed) => {
+            let (kind, field) = match listed.list() {
+                HSectionList::Rolled => (SectionKind::Rolled, F::RolledSection),
+                HSectionList::FixedOuter => (SectionKind::FixedOuter, F::FixedOuterSection),
+            };
+            texts.push((F::SectionKind, kind.symbol().to_string()));
+            texts.push((field, listed.designation()));
+        }
+        SectionRef::BuiltUp(section) => {
+            texts.push((F::SectionKind, SectionKind::BuiltUp.symbol().to_string()));
+            for dimension in Dimension::ALL {
+                texts.push((
+                    F::BuiltUp(dimension),
+                    dimension.of(section).as_mm().to_string(),
+                ));
+            }
+        }
+    }
+    texts.extend(joint_texts(&splice.flange, &splice.web));
+    let forces = splice.forces;
+    let moment = |m: Option<Moment>| m.map_or_else(String::new, |m| quantity_text(m.as_knm()));
+    let force = |f: Option<Force>| f.map_or_else(String::new, |f| quantity_text(f.as_kn()));
+    texts.extend([
+        (F::LongMoment, moment(forces.long.m)),
+        (F::ShortMoment, moment(forces.short.m)),
+        (F::LongShear, force(forces.long.q)),
+        (F::ShortShear, force(forces.short.q)),
+        (F::LongAxial, force(forces.long.n)),
+        (F::ShortAxial, force(forces.short.n)),
+    ]);
+    for (field, text) in texts {
+        inputs.set(field, text);
+    }
+    (inputs, Opened::new(splice.id, splice))
+}
+
 /// 欄を変える（ページの関数。ADR bolted-splice-0003）。打った文字を入れ、自動入力がオンなら、条件と断面の欄が
 /// 変わったときにフランジとウェブの欄を埋め直し、フランジかウェブの欄が変わったときに自動入力をオフにする。
 /// 自動入力をオンにしたときも埋め直す（手で入れた値は捨てる）。文字が変わらなければ何もしない
@@ -1254,13 +1434,29 @@ pub struct BoltedSpliceOutcome {
     pub out_of_range: Option<OutOfRange>,
     /// 自動入力が外法一定 H 形鋼の梁継手の表から埋めた継手の、表の行の印
     pub table_marks: Option<FixedOuterMarks>,
+    /// 自動入力がオンで、欄のフランジとウェブが今の埋める元の諸元と違う。または開いた継手の埋める元が今は無い
+    /// （[`Differs::OutOfRange`]。Issue #184）
+    pub differs: Option<Differs>,
 }
 
 impl BoltedSpliceOutcome {
+    /// 入力を 1 回読み、部材の計算核を呼ぶ。継手を開いていないときの [`Self::from_opened`]
+    pub fn from_inputs(inputs: &SpliceInputs, tables: &TableState) -> Self {
+        Self::from_opened(inputs, tables, None)
+    }
+
     /// 入力を 1 回読み、部材の計算核を呼ぶ。出どころは、自動入力がオフなら手で入れた継手、オンなら自動入力が
     /// 埋める元（標準の決め方の範囲外なら手で入れた継手と範囲外の理由。条件か断面の欄が読めないか、計算核が
-    /// それを不正とすれば、出どころも範囲外の理由も無い）
-    pub fn from_inputs(inputs: &SpliceInputs, tables: &TableState) -> Self {
+    /// それを不正とすれば、出どころも範囲外の理由も無い）。自動入力がオンで、欄のフランジとウェブが埋める元の
+    /// 諸元と違えば（開いた継手 `opened` の保存した諸元）、部材の表を読んでいる最中でなければ違うことの印
+    /// （[`Self::differs`]）を立てる。開いた継手の条件・断面とフランジ・ウェブの欄が保存した値のままなら
+    /// （[`Opened::holds`]）、出どころは埋める元でなく保存した出どころ。埋める元が無い（標準の決め方の範囲外）とき
+    /// も同じで、保存した出どころが表か標準の決め方なら範囲外の理由と一緒に [`Differs::OutOfRange`] の印を立てる
+    pub fn from_opened(
+        inputs: &SpliceInputs,
+        tables: &TableState,
+        opened: Option<&Opened>,
+    ) -> Self {
         let mut reading = inputs.reading();
         let kind = SectionKind::from_symbol(reading.choice(SpliceField::SectionKind));
         let basis = basis(&mut reading);
@@ -1280,14 +1476,30 @@ impl BoltedSpliceOutcome {
         let forces = forces(&mut reading, member);
         let read = !reading.has_reasons();
         let auto = reading.checked(SpliceField::Auto);
-        let (origin, out_of_range, table_marks) = if !auto {
-            (Some(Origin::Manual), None, None)
+        let (origin, out_of_range, table_marks, differs) = if !auto {
+            (Some(Origin::Manual), None, None, None)
         } else if !basis_read || refuses_basis(&basis, flange, web) {
-            (None, None, None)
+            (None, None, None, None)
         } else {
+            let saved = opened
+                .filter(|opened| opened.holds(&basis, flange, web))
+                .map(|opened| opened.origin.clone());
+            let status = tables.status(member);
             match standard(&basis, tables) {
-                Ok(filled) => (Some(filled.origin), None, filled.marks),
-                Err(reason) => (Some(Origin::Manual), Some(reason), None),
+                Ok(filled) if (filled.flange, filled.web) != (flange, web) => {
+                    let mark = differs(&filled, flange, web, status);
+                    let origin = saved.unwrap_or(filled.origin);
+                    (Some(origin), None, None, mark.filter(|_| read))
+                }
+                Ok(filled) => (Some(filled.origin), None, filled.marks, None),
+                Err(reason) => {
+                    let mark = saved
+                        .as_ref()
+                        .and_then(|saved| no_source(saved, status))
+                        .filter(|_| read);
+                    let origin = saved.unwrap_or(Origin::Manual);
+                    (Some(origin), Some(reason), None, mark)
+                }
             }
         };
         let input = BeamSpliceInput {
@@ -1347,12 +1559,17 @@ impl BoltedSpliceOutcome {
             solution,
             out_of_range,
             table_marks,
+            differs,
         }
     }
 
-    /// 結果の「継手」の注記。標準の決め方の範囲外の理由、表の行の印（1 つ 1 行）、表から埋めた継手の c が
-    /// 10 mm でないこと
+    /// 結果の「継手」の注記。今の埋める元と違うこと（[`Differs::note`]。範囲外の理由を出すときは、それが言うので
+    /// 出さない）、標準の決め方の範囲外の理由、表の行の印（1 つ 1 行）、表から埋めた継手の c が 10 mm でないこと
     pub fn joint_notes(&self) -> Vec<String> {
+        let differs = self
+            .differs
+            .filter(|_| self.out_of_range.is_none())
+            .map(|differs| differs.note().to_string());
         let range = self
             .out_of_range
             .map(|reason| format!("標準の決め方の範囲外: {reason}"));
@@ -1372,7 +1589,12 @@ impl BoltedSpliceOutcome {
             .as_ref()
             .filter(|splice| matches!(splice.origin, Origin::Standard { .. }))
             .and_then(|splice| clearance_note(splice.clearance));
-        range.into_iter().chain(marks).chain(clearance).collect()
+        differs
+            .into_iter()
+            .chain(range)
+            .chain(marks)
+            .chain(clearance)
+            .collect()
     }
 
     /// 継手名称（[`joint_name`]）。理由があれば「—」
@@ -1395,6 +1617,27 @@ impl BoltedSpliceOutcome {
         let splice = self.splice.as_ref()?;
         let solution = self.solution.as_ref()?;
         Some(SpliceFigure::new(splice, solution.layout()))
+    }
+}
+
+/// 部材の計算核で、検査を通れば解、通らなければ不正な欄
+fn solve(member: Member, input: BeamSpliceInput) -> Result<SpliceSolution, Vec<InvalidInput>> {
+    match member {
+        Member::Beam => beam::check(&input)
+            .map(|checked| SpliceSolution::Beam(Box::new(beam::evaluate(&checked)))),
+        Member::Column => {
+            let input = ColumnSpliceInput {
+                section: input.section,
+                grade: input.grade,
+                bolt: input.bolt,
+                clearance: input.clearance,
+                flange: input.flange,
+                web: input.web,
+                forces: input.forces,
+            };
+            column::check(&input)
+                .map(|checked| SpliceSolution::Column(Box::new(column::evaluate(&checked))))
+        }
     }
 }
 
@@ -1423,6 +1666,20 @@ pub fn add_to_list(list: &mut SpliceListState, outcome: &BoltedSpliceOutcome) ->
     list.number(id)
 }
 
+/// 「リストの N 番を書き換える」（ページの関数、Issue #184）。開いた継手（`opened`）を、読めた継手
+/// （`outcome.splice`）に書き換え、その番号（1 から、今の並び）を返す。id・備考・詳細の印はリストのまま。開いた
+/// 継手がリストから消されていたか、読めない欄があって継手が無ければ、書き換えずに `None`
+pub fn rewrite_in_list(
+    list: &mut SpliceListState,
+    opened: &Opened,
+    outcome: &BoltedSpliceOutcome,
+) -> Option<usize> {
+    let splice = outcome.splice.clone()?;
+    list.number(opened.id)?;
+    let id = list.change(ListChange::Rewrite(opened.id, Box::new(splice)))?;
+    list.number(id)
+}
+
 /// 外法一定 H 形鋼の梁継手の表の印の注記（Issue #181）
 const WEB_BOLT_NEAR_PLATE_NOTE: &str =
     "ウェブの第 1 ボルトと内添板の間が 60 mm 未満。施工を確かめる";
@@ -1444,27 +1701,6 @@ fn clearance_note(clearance: Length) -> Option<String> {
     Some(format!(
         "標準の継手の表は c = {table} mm の継手。添板の長さを c に合わせて {moved}"
     ))
-}
-
-/// 部材の計算核で、検査を通れば解、通らなければ不正な欄
-fn solve(member: Member, input: BeamSpliceInput) -> Result<SpliceSolution, Vec<InvalidInput>> {
-    match member {
-        Member::Beam => beam::check(&input)
-            .map(|checked| SpliceSolution::Beam(Box::new(beam::evaluate(&checked)))),
-        Member::Column => {
-            let input = ColumnSpliceInput {
-                section: input.section,
-                grade: input.grade,
-                bolt: input.bolt,
-                clearance: input.clearance,
-                flange: input.flange,
-                web: input.web,
-                forces: input.forces,
-            };
-            column::check(&input)
-                .map(|checked| SpliceSolution::Column(Box::new(column::evaluate(&checked))))
-        }
-    }
 }
 
 /// 断面の欄に理由が無いか（選んだ種類の欄だけを見る）
@@ -1509,32 +1745,70 @@ fn JointBlock(
     }
 }
 
-/// 「リストに足す」の主ボタン（`ink` の塗りに `on-ink` の文字、`radius-8`）と、その下の一言、継手リストへのリンク。
-/// 足せない（読めない欄がある）ときは塗りを変えずに線と文字を薄くし、「読めない欄があるので足せない」。
-/// 足した後は、次に入力を変えるまで「継手リストの 4 番に足した」（`added`）。リンクの数は今の件数で、
-/// WASM が起きる前（`count` が無い）は数を出さない
+/// 結果の「継手」のボタンを押した後の一言。次に入力を変えるまで出す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Done {
+    /// 継手リストの N 番に足した
+    Added(usize),
+    /// 継手リストの N 番を書き換えた
+    Rewritten(usize),
+}
+
+/// 「リストに足す」のボタンと、その下の一言、継手リストへのリンク。主ボタンは `ink` の塗りに `on-ink` の文字、
+/// 枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。リストの継手を開いていれば（`rewrite` が
+/// その今の番号）、「リストの 3 番を書き換える」を前に置いて主ボタンにし、「リストに足す」は枠のボタンにする。開いて
+/// いなければ「リストに足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（読めない欄がある）ときはどちらも使えず「読めない欄があるので
+/// 足せない」。押した後は、次に入力を変えるまで「継手リストの 4 番に足した」か「継手リストの 3 番を書き換えた」
+/// （`done`）。リンクの数は今の件数で、WASM が起きる前（`count` が無い）は数を出さない
 #[component]
 fn AddToList(
     can_add: bool,
-    added: Option<usize>,
+    rewrite: Option<usize>,
+    done: Option<Done>,
     count: Option<usize>,
     onadd: EventHandler<()>,
+    onrewrite: EventHandler<()>,
 ) -> Element {
     rsx! {
         div { class: "flex flex-col items-start gap-2",
             div { class: "flex flex-col items-start gap-1",
-                button {
-                    r#type: "button",
-                    class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                    disabled: !can_add,
-                    onclick: move |_| onadd.call(()),
-                    "リストに足す"
+                div { class: "flex flex-wrap gap-2",
+                    if let Some(number) = rewrite {
+                        button {
+                            r#type: "button",
+                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                            disabled: !can_add,
+                            onclick: move |_| onrewrite.call(()),
+                            "リストの {number} 番を書き換える"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                            disabled: !can_add,
+                            onclick: move |_| onadd.call(()),
+                            "リストに足す"
+                        }
+                    } else {
+                        button {
+                            r#type: "button",
+                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                            disabled: !can_add,
+                            onclick: move |_| onadd.call(()),
+                            "リストに足す"
+                        }
+                    }
                 }
                 if !can_add {
                     p { class: "text-label text-muted", "読めない欄があるので足せない" }
                 }
-                if let Some(number) = added {
-                    p { class: "text-label text-muted", "継手リストの {number} 番に足した" }
+                match done {
+                    Some(Done::Added(number)) => rsx! {
+                        p { class: "text-label text-muted", "継手リストの {number} 番に足した" }
+                    },
+                    Some(Done::Rewritten(number)) => rsx! {
+                        p { class: "text-label text-muted", "継手リストの {number} 番を書き換えた" }
+                    },
+                    None => rsx! {},
                 }
             }
             Link {
@@ -1622,45 +1896,81 @@ fn use_table_requests(outcome: Memo<BoltedSpliceOutcome>, inputs: Signal<SpliceI
     let _ = (outcome, inputs);
 }
 
-/// `/tools/bolted-splice`。標準の継手の表を読み終えたら（読んでいる状態を抜けたら）[`tables_read`] で埋め直す。
-/// 見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（部材の切り替えと条件、
+/// `/tools/bolted-splice`。見出しの右の説明書のバッジは `Page` が置く。左の列に入力の組（部材の切り替えと条件、
 /// 断面、見出し「フランジ」と組、見出し「ウェブ」と組と結果の「継手」）、継手の性能の表、存在応力の組と最大の
-/// 検定比、検定の表。右の列に継手の姿図と、表「ボルト」「ボルト配置の寸法（mm）」。スマホでは右の列が検定の後に来る。
-/// 欄を変えるのはどれもページの関数 [`edit`]
+/// 検定比、検定の表。右の列に継手の姿図と、表「ボルト」「ボルト配置の寸法（mm）」。スマホでは右の列が検定の後に
+/// 来る。欄を変えるのはどれもページの関数 [`edit`]。標準の継手の表を読み終えたら（読んでいる状態を抜けたら）
+/// [`tables_read`] で埋め直す。
+///
+/// リストの「開く」で来たときは（アプリの context の [`OpenSlot`] に継手がある）、その継手を [`open`] で欄に入れて
+/// 始め、開いた継手を覚えて「リストの N 番を書き換える」を出す。開いた継手の諸元は、条件・断面・自動入力・
+/// フランジ・ウェブの欄を変えるまで、表を読み終えても埋め直さない
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
-    let mut inputs = use_inputs::<SpliceField>();
+    let opening = use_hook(|| {
+        consume_context::<OpenSlot>()
+            .take()
+            .map(|splice| open(&splice))
+    });
+    let mut inputs = use_signal(|| match &opening {
+        Some((inputs, _)) => inputs.clone(),
+        None => try_consume_context::<SpliceInputs>().unwrap_or_default(),
+    });
+    let mut opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
+    let mut keep_saved = use_signal(|| opening.is_some());
     let tables = use_tables();
     let mut list = use_splice_list();
-    let mut added = use_signal(|| None::<usize>);
-    let outcome =
-        use_memo(move || BoltedSpliceOutcome::from_inputs(&inputs.read(), &tables.read()));
+    let mut done = use_signal(|| None::<Done>);
+    let outcome = use_memo(move || {
+        BoltedSpliceOutcome::from_opened(&inputs.read(), &tables.read(), opened.read().as_ref())
+    });
     use_table_requests(outcome, inputs);
     let status = use_memo(move || tables.read().status(outcome.read().member));
     use_effect(move || {
-        if status() != TableStatus::Loading {
+        if status() != TableStatus::Loading && !*keep_saved.peek() {
             tables_read(&mut inputs.write(), &tables.peek());
         }
     });
     let kind = section_kind(&inputs.read());
     let member = member(&inputs.read());
     let mut onedit = move |(field, value): (SpliceField, String)| {
+        if field.part() != Part::Other {
+            keep_saved.set(false);
+        }
         edit(&mut inputs.write(), field, value, &tables.peek());
-        added.set(None);
+        done.set(None);
     };
     let can_add = outcome.read().splice.is_some();
     let count = list.read().as_ref().map(SpliceListState::len);
+    let rewrite = opened.read().as_ref().and_then(|opened| {
+        list.read()
+            .as_ref()
+            .and_then(|state| state.number(opened.id))
+    });
     let onadd = move |_| {
         if let Some(state) = list.write().as_mut() {
-            added.set(add_to_list(state, &outcome.read()));
+            done.set(add_to_list(state, &outcome.read()).map(Done::Added));
+        }
+    };
+    let onrewrite = move |_| {
+        let Some(current) = opened() else {
+            return;
+        };
+        let rewritten = list
+            .write()
+            .as_mut()
+            .and_then(|state| rewrite_in_list(state, &current, &outcome.read()));
+        if let Some(number) = rewritten {
+            let splice = outcome.read().splice.clone();
+            if let Some(splice) = splice {
+                opened.set(Some(Opened::new(current.id, &splice)));
+            }
+            done.set(Some(Done::Rewritten(number)));
         }
     };
     let record = outcome.read().record.clone();
     let name = outcome.read().joint_name();
     let origin = outcome.read().origin_label();
-    let notes = outcome.read().joint_notes();
-    let note = table_note(status(), inputs.read().checked(SpliceField::Auto));
-    let figure = use_memo(move || outcome.read().figure());
     let result = outcome.read().clone();
     let grade = grade(&inputs.read());
     let entered = tables::forces_entered(&inputs.read(), member);
@@ -1672,6 +1982,9 @@ pub(crate) fn BoltedSplicePage() -> Element {
             "N は圧縮を正で入れる".into(),
         ]),
     }
+    let notes = outcome.read().joint_notes();
+    let note = table_note(status(), inputs.read().checked(SpliceField::Auto));
+    let figure = use_memo(move || outcome.read().figure());
     rsx! {
         Page { route: Route::ToolsBoltedSplice {},
             Columns {
@@ -1737,7 +2050,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             record: record.clone(),
                             onedit,
                             JointBlock { name, origin, notes,
-                                AddToList { can_add, added: added(), count, onadd }
+                                AddToList { can_add, rewrite, done: done(), count, onadd, onrewrite }
                             }
                         }
                     }
