@@ -47,6 +47,9 @@ pub enum Kind {
         blank: bool,
         /// 読める値。読めない欄の埋め草にもなる（[`Reading`]）
         initial: &'static str,
+        /// 空で始める（`initial` は埋め草だけで、欄には入れない）。空欄を受けない欄が空のあいだは、
+        /// ページが [`Reading::wait`] で入れるのを待つ
+        empty: bool,
     },
     Text {
         initial: &'static str,
@@ -64,7 +67,7 @@ pub enum Kind {
     Candidates {
         /// 候補を一覧の順で返す。一覧は欄を描くたびでなく、欄ができたときと読むときに引く
         candidates: CandidateList,
-        /// 初期値の候補の名前。無ければ一覧の先頭
+        /// 初期値の候補の名前。無ければ空で始め、空のあいだはページが [`Reading::wait`] で選ぶのを待つ
         initial: Option<&'static str>,
         /// 当たる候補が無いときに一覧に出す文言（「当たる断面が無い」）
         empty: &'static str,
@@ -76,29 +79,30 @@ pub enum Kind {
 impl Kind {
     /// 数値の欄
     pub const fn number(blank: bool, initial: &'static str) -> Self {
-        Self::Number { blank, initial }
+        Self::Number {
+            blank,
+            initial,
+            empty: false,
+        }
+    }
+
+    /// 空で始める、空欄を受けない数値の欄。`fallback` は読めないときの埋め草
+    pub const fn number_to_enter(fallback: &'static str) -> Self {
+        Self::Number {
+            blank: false,
+            initial: fallback,
+            empty: true,
+        }
     }
 
     /// 置き場に入れる初期値の文字
     fn initial(&self) -> String {
         match self {
+            Self::Number { empty: true, .. } => String::new(),
             Self::Number { initial, .. } | Self::Text { initial } => (*initial).into(),
             Self::Check { initial } => initial.to_string(),
             Self::Choice { initial, .. } => (*initial).into(),
-            Self::Candidates {
-                candidates,
-                initial,
-                ..
-            } => initial.map_or_else(
-                || {
-                    (candidates.0)()
-                        .into_iter()
-                        .next()
-                        .expect("一覧から選ぶ欄の候補は 1 つ以上")
-                        .name
-                },
-                String::from,
-            ),
+            Self::Candidates { initial, .. } => initial.map_or_else(String::new, String::from),
             Self::ReadOnly => String::new(),
         }
     }
@@ -259,6 +263,7 @@ impl<F: Field> Inputs<F> {
             across: Vec::new(),
             warnings: Vec::new(),
             shown: Vec::new(),
+            waiting: Vec::new(),
         }
     }
 }
@@ -298,6 +303,7 @@ pub struct Reading<'a, F: Field> {
     across: Vec<(Vec<F>, Reason)>,
     warnings: Vec<(Vec<F>, String)>,
     shown: Vec<(F, String)>,
+    waiting: Vec<F>,
 }
 
 impl<'a, F: Field> Reading<'a, F> {
@@ -348,21 +354,61 @@ impl<'a, F: Field> Reading<'a, F> {
         self.inputs.choice(field)
     }
 
-    /// 一覧から選ぶ欄。候補の名前。一覧に無い文字なら理由「一覧から選ぶ」を集めて初期値の名前
+    /// 一覧から選ぶ欄。候補の名前。一覧に無い文字なら理由「一覧から選ぶ」を集めて初期値の名前。初期値の無い欄
+    /// （空で始める欄）が空なら理由にせず、選ぶのを待つ（[`Self::wait`]）。どちらも埋め草は初期値の名前で、
+    /// 初期値の無い欄は一覧の先頭
     pub fn candidate(&mut self, field: F) -> String {
         let kind = field.definition().kind;
-        let Kind::Candidates { candidates, .. } = kind else {
+        let Kind::Candidates {
+            candidates,
+            initial,
+            ..
+        } = kind
+        else {
             panic!("{field:?} は一覧から選ぶ欄でない");
         };
+        let list = (candidates.0)();
         let text = self.inputs.value(field);
-        if (candidates.0)()
-            .iter()
-            .any(|candidate| candidate.name == text)
-        {
+        if list.iter().any(|candidate| candidate.name == text) {
             return text.to_string();
         }
-        self.refuse(field, "一覧から選ぶ");
-        kind.initial()
+        if initial.is_none() && text.trim().is_empty() {
+            self.wait(field);
+        } else {
+            self.refuse(field, "一覧から選ぶ");
+        }
+        initial.map_or_else(
+            || {
+                list.into_iter()
+                    .next()
+                    .expect("一覧から選ぶ欄の候補は 1 つ以上")
+                    .name
+            },
+            String::from,
+        )
+    }
+
+    /// 欄が空か（打った文字が空白だけ）
+    pub fn is_blank(&self, field: F) -> bool {
+        self.inputs.value(field).trim().is_empty()
+    }
+
+    /// 欄に入れるのを待つ。理由でなく、欄の枠も見出しも変えない。待つ欄があるあいだ、ページは結果を出さず
+    /// 「選ぶ」「入れる」と示す（[`InputRecord::waiting`]）
+    pub fn wait(&mut self, field: F) {
+        if !self.waiting.contains(&field) {
+            self.waiting.push(field);
+        }
+    }
+
+    /// 待つ欄があるか
+    pub fn has_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// 欄を待っているか
+    pub fn is_waiting(&self, field: F) -> bool {
+        self.waiting.contains(&field)
     }
 
     /// 計算核の入口が返した理由を足す。`field_of` が欄に写す理由はその欄の理由に、写らない理由（`None`）は
@@ -416,6 +462,7 @@ impl<'a, F: Field> Reading<'a, F> {
     pub fn finish(mut self) -> InputRecord<F> {
         let index = Inputs::<F>::index;
         self.reasons.sort_by_key(|(field, _)| index(*field));
+        self.waiting.sort_by_key(|field| index(*field));
         let refused: Vec<F> = self.reasons.iter().map(|(f, _)| *f).collect();
         // 関わる欄のどれかに欄ごとの理由があれば、欄をまたぐ理由は言わない（クライテリアが読めないときに
         // 「1 つも無い」と言わない）
@@ -429,6 +476,7 @@ impl<'a, F: Field> Reading<'a, F> {
             across: self.across,
             warnings: self.warnings,
             shown: self.shown,
+            waiting: self.waiting,
         }
     }
 
@@ -439,7 +487,7 @@ impl<'a, F: Field> Reading<'a, F> {
 
     /// 数値の欄の初期値
     fn initial(&self, field: F) -> Option<f64> {
-        let Kind::Number { blank, initial } = field.definition().kind else {
+        let Kind::Number { blank, initial, .. } = field.definition().kind else {
             panic!("{field:?} は数値の欄でない");
         };
         read_number(initial, blank).unwrap_or_else(|_| panic!("{field:?} の初期値は読める"))
@@ -459,9 +507,16 @@ pub struct InputRecord<F> {
     warnings: Vec<(Vec<F>, String)>,
     /// 読むだけの欄に出す値
     shown: Vec<(F, String)>,
+    /// 入れるのを待っている欄（空で始めた欄が空のまま）。欄の並びの順
+    waiting: Vec<F>,
 }
 
 impl<F: Copy + PartialEq> InputRecord<F> {
+    /// 入れるのを待っている欄。理由でなく、あるあいだ計算の結果の値は無い
+    pub fn waiting(&self) -> &[F] {
+        &self.waiting
+    }
+
     /// 欄ごとの理由。欄の並び（`Field::ALL`）の順
     pub fn reasons(&self) -> &[(F, Reason)] {
         &self.reasons
@@ -777,6 +832,7 @@ mod tests {
                     Kind::Number {
                         blank: false,
                         initial: "4.0",
+                        empty: false,
                     },
                 ),
                 Self::Load => (
@@ -784,6 +840,7 @@ mod tests {
                     Kind::Number {
                         blank: false,
                         initial: "1,800",
+                        empty: false,
                     },
                 ),
                 Self::Pressure => (
@@ -791,6 +848,7 @@ mod tests {
                     Kind::Number {
                         blank: false,
                         initial: "10",
+                        empty: false,
                     },
                 ),
                 Self::Ratio => (
@@ -798,6 +856,7 @@ mod tests {
                     Kind::Number {
                         blank: true,
                         initial: "",
+                        empty: false,
                     },
                 ),
                 Self::Name => ("名称", Kind::Text { initial: "S1" }),

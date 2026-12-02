@@ -356,8 +356,8 @@ impl Field for SpliceField {
         Self::ShortAxial,
     ];
 
-    /// 名前と種類と初期値（Issue #168・#177・#182）。断面は JIS `H-400×200×8×13`、SH は一覧の先頭、BH は
-    /// 600・200・9・19・0。条件は 400 級・S10T・M20・10 mm・自動入力オン・梁。フランジとウェブは初期の条件と
+    /// 名前と種類と初期値（Issue #168・#177・#182・#231）。断面は JIS `H-400×200×8×13`。SH と BH は空で始め
+    /// （欄が空のあいだは結果を出さない）、BH の 600・200・9・19・0 は読めないときの埋め草。条件は 400 級・S10T・M20・10 mm・自動入力オン・梁。フランジとウェブは初期の条件と
     /// 断面の標準の決め方の値（[`initial_joint_text`]）。存在応力は空欄
     fn definition(self) -> Definition {
         let (name, kind) = match self {
@@ -437,7 +437,7 @@ impl Field for SpliceField {
             }
             Self::BuiltUp(dimension) => (
                 dimension.name(),
-                Kind::number(false, dimension.built_up_initial()),
+                Kind::number_to_enter(dimension.built_up_initial()),
             ),
             Self::SectionKind => (
                 "断面の種類",
@@ -599,6 +599,12 @@ fn joint_texts(flange: &FlangeSplice, web: &WebSplice) -> Vec<(SpliceField, Stri
 
 /// 一覧から選ぶ欄で当たる断面が無いときの文言
 const NO_SECTION: &str = "当たる断面が無い";
+
+/// 圧延か外法一定の断面の欄が空のあいだ、結果の代わりに出す一言
+const CHOOSE_SECTION: &str = "断面を選ぶ";
+
+/// 溶接組立の寸法の欄が空のあいだ、結果の代わりに出す一言
+const ENTER_DIMENSIONS: &str = "断面の寸法を入れる";
 
 /// 要相談の断面を選んだときの警告（Issue #168）
 const ON_REQUEST_WARNING: &str = "常時圧延していない断面。入手を確かめる";
@@ -833,7 +839,7 @@ fn section(reading: &mut Reading<'_, SpliceField>) -> SectionRef {
     let name = reading.candidate(field);
     let listed = ListedHSection::find(list, &name).expect("候補の名前は一覧の断面の名");
     let dimensions = listed.dimensions();
-    if !reading.refused(field) {
+    if !reading.refused(field) && !reading.is_waiting(field) {
         for dimension in Dimension::ALL {
             reading.show(
                 SpliceField::Listed(dimension),
@@ -851,7 +857,8 @@ fn section(reading: &mut Reading<'_, SpliceField>) -> SectionRef {
     SectionRef::Listed(listed)
 }
 
-/// 溶接組立 H 形鋼の寸法の欄から断面。寸法の規則（`HSection::new`）を外れたら、理由の寸法の欄に理由を足して
+/// 溶接組立 H 形鋼の寸法の欄から断面。5 つとも空なら寸法を入れるのを待ち（[`Reading::wait`]）、初期値の断面で
+/// 埋める。そのほか、寸法の規則（`HSection::new`）を外れたら、理由の寸法の欄に理由を足して
 /// その欄を初期値に替え、作れるまで確かめ直す（規則を外れた欄をいっぺんに出す）。tw と B、tF と H の大小の
 /// 理由は 2 つの欄をまたぐ理由にする。断面の名は、読めない欄も規則を外れた欄も無いときだけ出す
 fn built_up(reading: &mut Reading<'_, SpliceField>) -> HSection {
@@ -859,6 +866,13 @@ fn built_up(reading: &mut Reading<'_, SpliceField>) -> HSection {
     let initial = |dimension: Dimension| -> f64 {
         dimension.built_up_initial().parse().expect("初期値は数")
     };
+    if Dimension::ALL.iter().all(|d| reading.is_blank(field(*d))) {
+        for dimension in Dimension::ALL {
+            reading.wait(field(dimension));
+        }
+        let [h, b, tw, tf, r] = Dimension::ALL.map(initial).map(Length::mm);
+        return HSection::new(h, b, tw, tf, r).expect("初期値は断面の規則を満たす");
+    }
     let mut values = Dimension::ALL.map(|dimension| reading.number(field(dimension)));
     let at = |dimension: Dimension| {
         Dimension::ALL
@@ -1125,7 +1139,7 @@ fn quantity_text(value: f64) -> String {
 
 /// 「開く」（ページの関数、Issue #184）。リストの継手を入れた値の置き場と、開いた継手。部材・条件・断面・自動入力・
 /// フランジとウェブ・存在応力を継手のとおりに入れ、埋め直さない（諸元は保存した方のまま）。選んでいない種類の
-/// 断面の欄は初期値のまま
+/// 断面の欄は新しい画面と同じ（圧延は既定の断面、外法一定と溶接組立は空）
 pub fn open(splice: &Splice) -> (SpliceInputs, Opened) {
     use SpliceField as F;
     let mut inputs = SpliceInputs::new();
@@ -1233,7 +1247,7 @@ fn refill(inputs: &mut SpliceInputs, tables: &TableState) {
     let found = {
         let mut reading = inputs.reading();
         let basis = basis(&mut reading);
-        if reading.has_reasons() {
+        if reading.has_reasons() || reading.has_waiting() {
             return;
         }
         let (flange, web, _) = joint(&mut reading);
@@ -1469,7 +1483,7 @@ impl BoltedSpliceOutcome {
         let basis = basis(&mut reading);
         let member = basis.member;
         let section_read = section_is_read(&reading, kind);
-        let basis_read = !reading.has_reasons();
+        let basis_read = !reading.has_reasons() && !reading.has_waiting();
         if section_read {
             let dimensions = basis.section.dimensions();
             if let Some(f) = dimensions.standard_strength(basis.grade) {
@@ -1481,7 +1495,7 @@ impl BoltedSpliceOutcome {
         }
         let (flange, web, paired) = joint(&mut reading);
         let forces = forces(&mut reading, member);
-        let read = !reading.has_reasons();
+        let read = !reading.has_reasons() && !reading.has_waiting();
         let auto = reading.checked(SpliceField::Auto);
         let (origin, out_of_range, table_marks, differs) = if !auto {
             (Some(Origin::Manual), None, None, None)
@@ -1602,6 +1616,14 @@ impl BoltedSpliceOutcome {
             .chain(marks)
             .chain(clearance)
             .collect()
+    }
+
+    /// 断面の欄が空のあいだ、結果の代わりに出す一言（[`CHOOSE_SECTION`]・[`ENTER_DIMENSIONS`]）。空でなければ無い
+    pub fn prompt(&self) -> Option<&'static str> {
+        self.record.waiting().first().map(|field| match field {
+            SpliceField::BuiltUp(_) => ENTER_DIMENSIONS,
+            _ => CHOOSE_SECTION,
+        })
     }
 
     /// 継手名称（[`joint_name`]）。理由があれば「—」
@@ -1739,14 +1761,14 @@ fn clearance_note(clearance: Length) -> Option<String> {
     ))
 }
 
-/// 断面の欄に理由が無いか（選んだ種類の欄だけを見る）
+/// 断面の欄に理由が無く、空でもないか（選んだ種類の欄だけを見る）
 fn section_is_read(reading: &Reading<'_, SpliceField>, kind: SectionKind) -> bool {
     match kind.listed() {
-        Some((_, field)) => !reading.refused(field),
+        Some((_, field)) => !reading.refused(field) && !reading.is_waiting(field),
         None => !Dimension::ALL
             .map(SpliceField::BuiltUp)
             .iter()
-            .any(|field| reading.refused(*field)),
+            .any(|field| reading.refused(*field) || reading.is_waiting(*field)),
     }
 }
 
@@ -1793,12 +1815,13 @@ enum Done {
 /// 「リストに足す」のボタンと、その下の一言、継手リストへのリンク。主ボタンは `ink` の塗りに `on-ink` の文字、
 /// 枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。リストの継手を開いていれば（`rewrite` が
 /// その今の番号）、「リストの 3 番を書き換える」を前に置いて主ボタンにし、「リストに足す」は枠のボタンにする。開いて
-/// いなければ「リストに足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（読めない欄がある）ときはどちらも使えず「読めない欄があるので
-/// 足せない」。押した後は、次に入力を変えるまで「継手リストの 4 番に足した」か「継手リストの 3 番を書き換えた」
+/// いなければ「リストに足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（読めない欄がある、
+/// 断面が空）ときはどちらも使えず、理由 `why_not`（「読めない欄があるので足せない」「断面を選ぶまで足せない」）。押した後は、次に入力を変えるまで「継手リストの 4 番に足した」か「継手リストの 3 番を書き換えた」
 /// （`done`）。リンクの数は今の件数で、WASM が起きる前（`count` が無い）は数を出さない
 #[component]
 fn AddToList(
     can_add: bool,
+    why_not: &'static str,
     rewrite: Option<usize>,
     done: Option<Done>,
     count: Option<usize>,
@@ -1835,7 +1858,7 @@ fn AddToList(
                     }
                 }
                 if !can_add {
-                    p { class: "text-label text-muted", "読めない欄があるので足せない" }
+                    p { class: "text-label text-muted", {why_not} }
                 }
                 match done {
                     Some(Done::Added(number)) => rsx! {
@@ -1985,6 +2008,11 @@ pub(crate) fn BoltedSplicePage() -> Element {
         done.set(None);
     };
     let can_add = outcome.read().splice.is_some();
+    let why_not = match outcome.read().prompt() {
+        Some(CHOOSE_SECTION) => "断面を選ぶまで足せない",
+        Some(_) => "断面の寸法を入れるまで足せない",
+        None => "読めない欄があるので足せない",
+    };
     let count = list.read().as_ref().map(SpliceListState::len);
     let rewrite = opened.read().as_ref().and_then(|opened| {
         list.read()
@@ -2016,6 +2044,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
     let name = outcome.read().joint_name();
     let origin = outcome.read().origin_label();
     let result = outcome.read().clone();
+    let prompt = result.prompt();
     let grade = grade(&inputs.read());
     let entered = tables::forces_entered(&inputs.read(), member);
     let mut force_notes = vec!["空欄の量は検定しない".to_string()];
@@ -2118,7 +2147,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             record: record.clone(),
                             onedit,
                             JointBlock { name, origin, notes,
-                                AddToList { can_add, rewrite, done: done(), count, onadd, onrewrite }
+                                AddToList { can_add, why_not, rewrite, done: done(), count, onadd, onrewrite }
                                 report::ReportButton {
                                     can_open: can_report,
                                     onopen: move |_| report_opened.set(Some(report::Opened::now())),
@@ -2126,20 +2155,30 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             }
                         }
                     }
-                    tables::PerformanceTables { outcome: result.clone(), grade }
+                    if let Some(prompt) = prompt {
+                        p { class: "text-body text-muted", {prompt} }
+                    } else {
+                        tables::PerformanceTables { outcome: result.clone(), grade }
+                    }
                     InputGroup {
                         inputs,
                         layout: Layout::RowHeads(force_rows(member)),
                         notes: force_notes,
                         record,
                         onedit,
-                        tables::DemandSummary { outcome: result.clone(), entered }
+                        if prompt.is_none() {
+                            tables::DemandSummary { outcome: result.clone(), entered }
+                        }
                     }
-                    tables::DemandTables { outcome: result.clone(), entered }
+                    if prompt.is_none() {
+                        tables::DemandTables { outcome: result.clone(), entered }
+                    }
                 }
-                Column {
-                    FigureBlock { figure: figure() }
-                    tables::BoltTables { outcome: result }
+                if prompt.is_none() {
+                    Column {
+                        FigureBlock { figure: figure() }
+                        tables::BoltTables { outcome: result }
+                    }
                 }
             }
         }
