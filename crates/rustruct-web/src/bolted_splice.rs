@@ -1821,7 +1821,7 @@ enum Done {
 #[component]
 fn AddToList(
     can_add: bool,
-    why_not: &'static str,
+    why_not: String,
     rewrite: Option<usize>,
     done: Option<Done>,
     count: Option<usize>,
@@ -2008,11 +2008,13 @@ pub(crate) fn BoltedSplicePage() -> Element {
         done.set(None);
     };
     let can_add = outcome.read().splice.is_some();
-    let why_not = match outcome.read().prompt() {
-        Some(CHOOSE_SECTION) => "断面を選ぶまで足せない",
-        Some(_) => "断面の寸法を入れるまで足せない",
-        None => "読めない欄があるので足せない",
+    let until = outcome.read().prompt();
+    let why_not = |done: &str| match until {
+        Some(prompt) => format!("{prompt}まで{done}"),
+        None => format!("読めない欄があるので{done}"),
     };
+    let why_not_add = why_not("足せない");
+    let why_not_open = why_not("開けない");
     let count = list.read().as_ref().map(SpliceListState::len);
     let rewrite = opened.read().as_ref().and_then(|opened| {
         list.read()
@@ -2147,9 +2149,10 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             record: record.clone(),
                             onedit,
                             JointBlock { name, origin, notes,
-                                AddToList { can_add, why_not, rewrite, done: done(), count, onadd, onrewrite }
+                                AddToList { can_add, why_not: why_not_add, rewrite, done: done(), count, onadd, onrewrite }
                                 report::ReportButton {
                                     can_open: can_report,
+                                    why_not: why_not_open,
                                     onopen: move |_| report_opened.set(Some(report::Opened::now())),
                                 }
                             }

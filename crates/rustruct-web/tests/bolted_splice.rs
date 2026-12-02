@@ -377,19 +377,22 @@ fn an_empty_section_shows_a_prompt_in_place_of_the_results() {
     assert!(!text.contains("断面を選ぶ"));
 }
 
-/// 断面が空のあいだは継手リストに足せない。ボタンは使えず、理由を添える
+/// 断面が空のあいだは継手リストに足せず、計算書も開けない。ボタンは使えず、理由を添える
 #[test]
 fn an_empty_section_cannot_be_added_to_the_list() {
     for (kind, reason) in [
-        (SectionKind::FixedOuter, "断面を選ぶまで足せない"),
-        (SectionKind::BuiltUp, "断面の寸法を入れるまで足せない"),
+        (SectionKind::FixedOuter, "断面を選ぶまで"),
+        (SectionKind::BuiltUp, "断面の寸法を入れるまで"),
     ] {
         let mut list = SpliceListState::default();
         assert_eq!(add_to_list(&mut list, &outcome(|i| choose(i, kind))), None);
         assert!(list.is_empty());
         let result = joint_result(|i| choose(i, kind));
         assert!(add_button(&result).get("disabled").is_some(), "{result}");
-        assert!(text_of(&result).contains(reason), "{result}");
+        let text = text_of(&result);
+        for done in ["足せない", "開けない"] {
+            assert!(text.contains(&format!("{reason}{done}")), "{text}");
+        }
     }
 }
 
