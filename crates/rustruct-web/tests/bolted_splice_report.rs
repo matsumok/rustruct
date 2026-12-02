@@ -11,7 +11,7 @@ use common::markup::{self, count_tags, element, elements, text_of};
 use rustruct_calc::bolted_splice::rounding;
 use rustruct_types::bolted_splice::{
     FixedOuterMarks, Origin, SectionDims, Splice, SpliceList, StandardSpliceRow,
-    StandardSpliceTable, StandardTable,
+    StandardSpliceTable, StandardTable, TableGoverns,
 };
 use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::quantity::Length;
@@ -860,6 +860,7 @@ fn fake_row(splice: &Splice, name: Option<&str>, shape: HSectionList) -> Standar
         flange,
         web: splice.web,
         marks: None,
+        governs: TableGoverns::NONE,
     }
 }
 
@@ -1162,6 +1163,7 @@ fn an_excerpt_lowers_its_figure_by_a_line_for_each_note() {
             origin: Origin::Standard {
                 table: StandardTable::FixedOuterBeam,
                 name: None,
+                governs: TableGoverns::NONE,
             },
             flange,
             ..filled

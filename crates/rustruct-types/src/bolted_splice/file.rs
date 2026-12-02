@@ -9,7 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{
     BoltSpec, FileError, FlangeSplice, ForceSet, Forces, InnerPlate, Loaded, Origin, OuterPlate,
-    Rejected, SectionRef, Splice, SpliceError, SpliceList, StandardTable, WebPlate, WebSplice,
+    Rejected, SectionRef, Splice, SpliceError, SpliceList, StandardTable, TableGoverns, WebPlate,
+    WebSplice,
 };
 use crate::h_section::{HSection, HSectionList, ListedHSection, Member};
 use crate::high_strength_bolt::{BoltKind, BoltSize};
@@ -184,11 +185,71 @@ struct BoltRecord {
     size: String,
 }
 
+/// 表の値を正とする例外の印の字の並び（表の行と出どころの `table_governs`）。字の並びでない値は印が無いとして、
+/// 並びの中の字でない値はその値だけを読み飛ばす（キーを知らない読み手が、印の無い行・継手として読むのと同じ）。
+/// 知らない字は [`TableGoverns`] が読み飛ばす
+#[derive(Debug, Default)]
+pub(super) struct GovernsWords(Vec<String>);
+
+impl GovernsWords {
+    /// 字の並びの印
+    pub(super) fn governs(&self) -> TableGoverns {
+        TableGoverns::from_keys(self.0.iter().map(String::as_str))
+    }
+
+    fn of(governs: TableGoverns) -> Self {
+        Self(governs.keys().into_iter().map(str::to_owned).collect())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Serialize for GovernsWords {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for GovernsWords {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// 並びの 1 つ。字でなければ読み飛ばす
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Word {
+            Word(String),
+            Other(IgnoredAny),
+        }
+        Ok(match Lenient::<Vec<Word>>::deserialize(deserializer)? {
+            Lenient::Read(words) => Self(
+                words
+                    .into_iter()
+                    .filter_map(|word| match word {
+                        Word::Word(word) => Some(word),
+                        Word::Other(_) => None,
+                    })
+                    .collect(),
+            ),
+            Lenient::Unread(_) => Self::default(),
+        })
+    }
+}
+
+/// 標準の継手の表の行の出どころは、表の値を正とする例外の印を `table_governs` に字の並びで持つ。印が無ければ
+/// 書かず、無いファイル（印を足す前の形）は印が無いと読む。形の誤った印は [`GovernsWords`] が読み飛ばす
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum OriginRecord {
-    Standard { table: String, name: Option<String> },
-    Rules { outside_table: bool },
+    Standard {
+        table: String,
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "GovernsWords::is_empty")]
+        table_governs: GovernsWords,
+    },
+    Rules {
+        outside_table: bool,
+    },
     Manual,
 }
 
@@ -322,9 +383,14 @@ impl From<SectionRef> for SectionRecord {
 impl From<&Origin> for OriginRecord {
     fn from(origin: &Origin) -> Self {
         match origin {
-            Origin::Standard { table, name } => Self::Standard {
+            Origin::Standard {
+                table,
+                name,
+                governs,
+            } => Self::Standard {
                 table: table.key().to_owned(),
                 name: name.clone(),
+                table_governs: GovernsWords::of(*governs),
             },
             Origin::Rules { outside_table } => Self::Rules {
                 outside_table: *outside_table,
@@ -452,11 +518,16 @@ impl SectionRecord {
 impl OriginRecord {
     fn into_origin(self) -> Result<Origin, SpliceError> {
         Ok(match self {
-            Self::Standard { table, name } => Origin::Standard {
+            Self::Standard {
+                table,
+                name,
+                table_governs,
+            } => Origin::Standard {
                 table: known(StandardTable::from_key(&table), || {
                     SpliceError::UnknownStandardTable(table.clone())
                 })?,
                 name,
+                governs: table_governs.governs(),
             },
             Self::Rules { outside_table } => Origin::Rules { outside_table },
             Self::Manual => Origin::Manual,

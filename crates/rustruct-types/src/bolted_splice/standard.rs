@@ -2,14 +2,15 @@
 //! 形（schema 1）だけを公開し、行は非公開のリポジトリにだけ置く。
 //! 継手の諸元のキーは継手リストの保存形式と同じで、保存形式の記録の型で読む。
 //! 行の `performance` は読まない（画面は性能を自分で計算する）。知らないキーは飛ばす。
+//! 行の `table_governs`（表の値を正とする例外の印）は字の並びで読み、知らない字と形の誤った値は飛ばす。
 
 use std::fmt;
 
 use serde::de::{self, IgnoredAny, IntoDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
-use super::file::{FlangeRecord, Number, WebPlateRecord, length};
-use super::{BoltSpec, FlangeSplice, Origin, SectionRef, StandardTable, WebSplice};
+use super::file::{FlangeRecord, GovernsWords, Number, WebPlateRecord, length};
+use super::{BoltSpec, FlangeSplice, Origin, SectionRef, StandardTable, TableGoverns, WebSplice};
 use crate::h_section::{HSectionList, Member};
 use crate::high_strength_bolt::{BoltKind, BoltSize};
 use crate::quantity::Length;
@@ -63,6 +64,8 @@ pub struct StandardSpliceRow {
     pub web: WebSplice,
     /// 外法一定 H 形鋼の梁継手の表の印。ほかの表は持たない
     pub marks: Option<FixedOuterMarks>,
+    /// 表の値を正とする例外の印（行の `table_governs`）。出どころに載る
+    pub governs: TableGoverns,
 }
 
 /// 表の行の断面の寸法。r は持たない（一覧の断面は H・B・tw・tF で決まる）
@@ -96,11 +99,12 @@ pub struct SpliceKey {
 }
 
 impl StandardSpliceRow {
-    /// `table` の行の出どころ。継手名称は行の `name`
+    /// `table` の行の出どころ。継手名称は行の `name`、表の値を正とする例外の印は行の印
     pub fn origin(&self, table: StandardTable) -> Origin {
         Origin::Standard {
             table,
             name: self.name.clone(),
+            governs: self.governs,
         }
     }
 
@@ -273,6 +277,9 @@ struct RowRecord {
     flange: FlangeRecord,
     web: WebRecord,
     marks: Option<FixedOuterMarks>,
+    /// 表の値を正とする例外の印の字の並び。無ければ印は無い。形の誤った値は [`GovernsWords`] が読み飛ばす
+    #[serde(default)]
+    table_governs: GovernsWords,
 }
 
 #[derive(Debug, Deserialize)]
@@ -331,6 +338,7 @@ impl RowRecord {
                 plate: self.web.plate.into_plate(),
             },
             marks: self.marks,
+            governs: self.table_governs.governs(),
         })
     }
 }

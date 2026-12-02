@@ -3,8 +3,8 @@
 
 use rustruct_types::bolted_splice::{
     BoltSpec, FileError, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate,
-    SectionRef, Splice, SpliceError, SpliceList, SpliceListFile, StandardTable, WebPlate,
-    WebSplice,
+    SectionRef, Splice, SpliceError, SpliceList, SpliceListFile, StandardTable, TableGoverns,
+    WebPlate, WebSplice,
 };
 use rustruct_types::h_section::{HSection, HSectionError, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
@@ -248,14 +248,22 @@ fn each_origin_round_trips() {
         Origin::Standard {
             table: StandardTable::Beam,
             name: Some("名の例-1".to_owned()),
+            governs: TableGoverns::NONE,
         },
         Origin::Standard {
             table: StandardTable::Column,
             name: Some("名の例-2".to_owned()),
+            governs: TableGoverns::NONE,
+        },
+        Origin::Standard {
+            table: StandardTable::Column,
+            name: Some("名の例-3".to_owned()),
+            governs: TableGoverns { web_axial: true },
         },
         Origin::Standard {
             table: StandardTable::FixedOuterBeam,
             name: None,
+            governs: TableGoverns::NONE,
         },
         Origin::Rules {
             outside_table: true,
@@ -284,6 +292,7 @@ fn origins_are_written_with_their_kind_first() {
     let standard = written(Origin::Standard {
         table: StandardTable::FixedOuterBeam,
         name: None,
+        governs: TableGoverns::NONE,
     });
     assert!(
         standard.contains(
@@ -301,9 +310,107 @@ fn origins_are_written_with_their_kind_first() {
         (StandardTable::Beam, "standard-beam"),
         (StandardTable::Column, "standard-column"),
     ] {
-        let text = written(Origin::Standard { table, name: None });
+        let text = written(Origin::Standard {
+            table,
+            name: None,
+            governs: TableGoverns::NONE,
+        });
         assert!(text.contains(&format!("\"table\": \"{key}\"")), "{text}");
     }
+}
+
+/// 表の値を正とする例外の印のある出どころは、名の後に `table_governs` を印の字の並びで書く。印の無い出どころは
+/// `table_governs` を書かない（`origins_are_written_with_their_kind_first`）
+#[test]
+fn a_standard_origin_with_table_governs_writes_the_marks_after_the_name() {
+    let text = write(&list_of(vec![Splice {
+        origin: Origin::Standard {
+            table: StandardTable::Column,
+            name: Some("名の例".to_owned()),
+            governs: TableGoverns { web_axial: true },
+        },
+        ..example_splice()
+    }]));
+    assert!(
+        text.contains(
+            "\"origin\": {\n        \"kind\": \"standard\",\n        \"table\": \"standard-column\",\n        \
+             \"name\": \"名の例\",\n        \"table_governs\": [\n          \"web_axial\"\n        ]\n      }"
+        ),
+        "{text}"
+    );
+}
+
+/// 例の継手の出どころを `origin`（JSON）に替えたファイルを読み、読んだ出どころを返す
+fn read_origin(origin: &str) -> Origin {
+    let text = EXAMPLE.replace(
+        r#""origin": {"kind": "rules", "outside_table": false}"#,
+        &format!(r#""origin": {origin}"#),
+    );
+    assert_ne!(text, EXAMPLE, "出どころを替えた");
+    read_all(&text).splices()[0].origin.clone()
+}
+
+/// 印を書かない今の形の出どころは、印の無い出どころとして読む
+#[test]
+fn a_standard_origin_without_table_governs_reads_without_the_marks() {
+    assert_eq!(
+        read_origin(r#"{"kind": "standard", "table": "standard-column", "name": "名の例"}"#),
+        Origin::Standard {
+            table: StandardTable::Column,
+            name: Some("名の例".to_owned()),
+            governs: TableGoverns::NONE,
+        }
+    );
+}
+
+/// 印の知らない字は読み飛ばし、継手は読む。知っている字は読む
+#[test]
+fn unknown_table_governs_words_are_skipped() {
+    let origin = |marks: &str| {
+        read_origin(&format!(
+            r#"{{"kind": "standard", "table": "standard-column", "name": null, "table_governs": {marks}}}"#
+        ))
+    };
+    let standard = |governs| Origin::Standard {
+        table: StandardTable::Column,
+        name: None,
+        governs,
+    };
+    assert_eq!(origin(r#"["later_item"]"#), standard(TableGoverns::NONE));
+    assert_eq!(
+        origin(r#"["later_item", "web_axial"]"#),
+        standard(TableGoverns { web_axial: true })
+    );
+    assert_eq!(origin("[]"), standard(TableGoverns::NONE));
+}
+
+/// `table_governs` が字の並びでない出どころは、印を読み飛ばして印の無い出どころとして読み、継手は読む。
+/// 並びの中の字でない値も読み飛ばす
+#[test]
+fn table_governs_that_is_not_a_list_of_words_is_skipped_in_a_file() {
+    let origin = |marks: &str| {
+        read_origin(&format!(
+            r#"{{"kind": "standard", "table": "standard-column", "name": null, "table_governs": {marks}}}"#
+        ))
+    };
+    let standard = |governs| Origin::Standard {
+        table: StandardTable::Column,
+        name: None,
+        governs,
+    };
+    for marks in [
+        r#""web_axial""#,
+        "3",
+        "null",
+        r#"{"web_axial": true}"#,
+        "[1, null]",
+    ] {
+        assert_eq!(origin(marks), standard(TableGoverns::NONE), "{marks}");
+    }
+    assert_eq!(
+        origin(r#"[1, "web_axial"]"#),
+        standard(TableGoverns { web_axial: true })
+    );
 }
 
 #[test]

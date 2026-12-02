@@ -15,12 +15,15 @@ use rustruct_calc::bolted_splice::column::{
 use rustruct_calc::bolted_splice::{Field, Readings, Reason, SectionInput};
 use rustruct_types::bolted_splice::{
     BoltSpec, Choice, FlangeForceRounding, FlangeSplice, ForceSet, Forces, InnerPlate, Method,
-    OuterPlate, SectionRef, StandardTable, WeakAxisHoles, WebPlate, WebSplice,
+    Origin, OuterPlate, SectionDims, SectionRef, StandardSpliceRow, StandardSpliceTable,
+    StandardTable, TABLE_CLEARANCE, TableException, TableGoverns, WeakAxisHoles, WebPlate,
+    WebSplice,
 };
 use rustruct_types::h_section::HSection;
+use rustruct_types::h_section::HSectionList;
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
-use rustruct_types::report::{Row, Stage};
+use rustruct_types::report::{Check, Row, Stage};
 use rustruct_types::steel::SteelClass;
 
 /// 丸めない値の相対の許容。式の項の順の違いによる 2 進の誤差だけを許す
@@ -1197,4 +1200,213 @@ fn column_stages_name_the_rule_they_follow() {
             );
         }
     }
+}
+
+/// 試験の中で作った柱継手の表（架空の 2 行）。どちらも手計算の継手の断面と継手で、ウェブのボルトを 4×2（8 本）に
+/// したもの。TEST-7 は表の値を正とする例外の印 `web_axial` を持ち、TEST-8 は持たない。
+/// 断面の寸法は手計算の継手の溶接組立 H 形鋼のもので、一覧の種類は形のためだけ（試験は行から直に継手を作る）
+fn governed_table() -> StandardSpliceTable {
+    let base = case();
+    let row = |name: &str, governs| StandardSpliceRow {
+        name: Some(name.to_owned()),
+        grade: base.grade,
+        shape: HSectionList::Rolled,
+        section: SectionDims {
+            h: mm(500.0),
+            b: mm(250.0),
+            tw: mm(12.0),
+            tf: mm(22.0),
+        },
+        bolt: base.bolt.size,
+        flange: base.flange,
+        web: WebSplice { m_w: 4, ..base.web },
+        marks: None,
+        governs,
+    };
+    StandardSpliceTable {
+        schema: 1,
+        table: StandardTable::Column,
+        revision: "2000-01-05".to_owned(),
+        rows: vec![
+            row("TEST-7", TableGoverns { web_axial: true }),
+            row("TEST-8", TableGoverns::NONE),
+        ],
+    }
+}
+
+/// 表の名 `name` の行から入れた柱継手と、その出どころ。c は表の c
+fn from_row(table: &StandardSpliceTable, name: &str) -> (ColumnSpliceInput, Origin) {
+    let row = table
+        .rows
+        .iter()
+        .find(|row| row.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("表に {name} が無い"));
+    let (flange, web) = row.at_clearance(TABLE_CLEARANCE);
+    let input = ColumnSpliceInput {
+        flange,
+        web,
+        ..case()
+    };
+    (input, row.origin(table.table))
+}
+
+/// 計算方法 `method` で、出どころ `origin` の継手として解く
+fn solve_from(input: &ColumnSpliceInput, method: Method, origin: &Origin) -> ColumnSpliceSolution {
+    evaluate_with(
+        &check(input).expect("検査を通る継手"),
+        Readings::for_origin(method, origin),
+    )
+}
+
+/// 段 `name` の判定の行のうち、名が `check` のもの
+fn checks<'a>(stages: &'a [Stage], name: &str, check: &str) -> Vec<&'a Check> {
+    stage(stages, name)
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Check(c) if c.name() == check => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 段 `name` に `text` を含む注記があるか
+fn has_note(stages: &[Stage], name: &str, text: &str) -> bool {
+    notes(stage(stages, name))
+        .iter()
+        .any(|note| note.contains(text))
+}
+
+/// 表の値を正とする例外の印 `web_axial` のある行（TEST-7）から入れた柱継手。ウェブのボルトが 4×2（8 本）で、
+/// NW,cap = min(8·Rs = 1,368,477.76, PL_AeW·F = 2·12·(320 − 4·24)·325 = 1,747,200) = 1,368,477.76 が
+/// NW = 12·(456 − 4·24)·325 = 1,404,000 に届かず、ρNw = 0.9746993 → 0.975（b3 320 は 60·3 + 56 = 236 以上 424 以下）。
+/// Ae = 16472 − 2112 − 4·24·12 = 13208、NyB = 4,292,600。フランジは手計算の継手と同じで、Fcap = 1,578,200 は
+/// NF1 = 1,444,300 にも、表に合わせて丸めた 1,440,000 にも届く。
+/// 表に合わせると ρNw の判定は満たすとし（判定の行の代わりに注記）、Ny = NyB = 4,292,600 → 4290 kN。
+/// 丸めないと計算どおりで、ρNw の判定は否、Ny = NyB·NW,cap/NW = 4,183,994.04 → 4180 kN。
+/// ρNw の値はどちらも計算どおり
+#[test]
+fn a_marked_row_takes_the_table_value_of_the_web_axial_transfer_only_when_matching_the_table() {
+    let table = governed_table();
+    let (input, origin) = from_row(&table, "TEST-7");
+    let matched = solve_from(&input, Method::MATCH_TABLE, &origin);
+    let unrounded = solve_from(&input, Method::UNROUNDED, &origin);
+
+    for s in [&matched, &unrounded] {
+        assert_relative(s.axial.base.as_n(), 4_292_600.0, REL, "NyB");
+        assert_relative(s.forces.web.as_n(), 1_404_000.0, REL, "NW");
+        assert_relative(
+            s.axial_parts.web.as_n(),
+            1_368_477.759_903_714,
+            REL,
+            "NW,cap",
+        );
+        assert_relative(s.axial_ratios.web, 0.974_699_259_190_679_6, REL, "ρNw");
+        assert_eq!(s.shown.axial_ratios.web, 0.975);
+    }
+
+    assert_eq!(matched.readings.governs, TableGoverns { web_axial: true });
+    assert_relative(
+        matched.joint.ny.short_term.as_n(),
+        4_292_600.0,
+        REL,
+        "Ny = NyB",
+    );
+    assert_eq!(matched.shown.joint.ny.short_term.as_kn(), 4290.0);
+    let stages = matched.stages();
+    assert!(checks(&stages, "伝達の比", "ウェブの軸力").is_empty());
+    assert!(has_note(&stages, "伝達の比", "表の値を正とする"));
+    assert!(has_note(&stages, "継手の許容耐力", "表の値を正とする"));
+    assert!(
+        checks(&stages, "伝達の比", "フランジの軸力")
+            .iter()
+            .all(|c| c.ok())
+    );
+
+    assert_eq!(unrounded.readings.governs, TableGoverns::NONE);
+    assert_relative(
+        unrounded.joint.ny.short_term.as_n(),
+        4_183_994.040_001_910_6,
+        REL,
+        "Ny = NyB·NW,cap/NW",
+    );
+    assert_eq!(unrounded.shown.joint.ny.short_term.as_kn(), 4180.0);
+    assert!(!unrounded.shown.transfers, "ρNw < 1 なので伝えない");
+    let stages = unrounded.stages();
+    let web = checks(&stages, "伝達の比", "ウェブの軸力");
+    assert_eq!(web.len(), 1);
+    assert!(!web[0].ok(), "ρNw の判定は否");
+    assert!(!has_note(&stages, "伝達の比", "表の値を正とする"));
+    assert!(!has_note(&stages, "継手の許容耐力", "表の値を正とする"));
+}
+
+/// 表に合わせると、印のある継手の伝達の判定は ρNw を満たすとし、ほかの伝達の比（ρM・ρQb・ρQp・ρI・ρA・ρNf）で
+/// 決まる。印の無い同じ継手（TEST-8）は ρNw < 1 なので伝えない
+#[test]
+fn a_marked_row_transfers_as_far_as_the_other_ratios_say() {
+    let table = governed_table();
+    let (input, marked) = from_row(&table, "TEST-7");
+    let (_, unmarked) = from_row(&table, "TEST-8");
+    let governed = solve_from(&input, Method::MATCH_TABLE, &marked);
+    let plain = solve_from(&input, Method::MATCH_TABLE, &unmarked);
+    let shown = plain.shown;
+    let others = [
+        shown.ratios.moment,
+        shown.ratios.web_bolt_shear,
+        shown.ratios.web_plate_shear,
+        shown.ratios.second_moment,
+        shown.ratios.area,
+        shown.axial_ratios.flange,
+    ];
+    assert!(others.iter().all(|&ratio| ratio >= 1.0), "{others:?}");
+    assert!(!plain.shown.transfers, "ρNw < 1 なので伝えない");
+    assert!(governed.shown.transfers, "ρNw を満たすとする");
+}
+
+/// 印の無い行（TEST-8）の継手は、表に合わせても丸めなくても今と同じ（[`Readings::new`] で出どころの表から解いた値）。
+/// 標準の決め方と手で入れた継手は印を持たず、表に無い継手として式どおり
+#[test]
+fn joints_without_the_mark_keep_their_values() {
+    let table = governed_table();
+    let (input, unmarked) = from_row(&table, "TEST-8");
+    for method in [Method::MATCH_TABLE, Method::UNROUNDED] {
+        assert_eq!(
+            Readings::for_origin(method, &unmarked),
+            Readings::new(method, Some(StandardTable::Column))
+        );
+        let s = solve_from(&input, method, &unmarked);
+        assert_eq!(s, solve_as(&input, method, Some(StandardTable::Column)));
+        assert_eq!(s.readings.governs, TableGoverns::NONE);
+    }
+    let formula = solve(&input);
+    for origin in [
+        Origin::Rules {
+            outside_table: true,
+        },
+        Origin::Rules {
+            outside_table: false,
+        },
+        Origin::Manual,
+    ] {
+        for method in [Method::MATCH_TABLE, Method::UNROUNDED] {
+            assert_eq!(Readings::for_origin(method, &origin), Readings::FORMULA);
+            assert_eq!(solve_from(&input, method, &origin), formula, "{origin:?}");
+        }
+    }
+}
+
+/// 細かい選択で表の値を正とする例外を使わないと、印のある継手も印の無い継手と同じ値（ほかの項目は表に合わせたまま）
+#[test]
+fn the_exception_can_be_left_unused_alone() {
+    let table = governed_table();
+    let (input, marked) = from_row(&table, "TEST-7");
+    let (_, unmarked) = from_row(&table, "TEST-8");
+    let unused = Method {
+        table_exception: Choice::Always(TableException::Unused),
+        ..Method::MATCH_TABLE
+    };
+    assert_eq!(
+        solve_from(&input, unused, &marked),
+        solve_from(&input, Method::MATCH_TABLE, &unmarked)
+    );
 }
