@@ -44,12 +44,12 @@ pub struct Definition {
 pub enum Kind {
     Number {
         /// 空欄を受ける（空欄は「無し」と読む）
-        blank: bool,
+        accepts_blank: bool,
         /// 読める値。読めない欄の埋め草にもなる（[`Reading`]）
         initial: &'static str,
         /// 空で始める（`initial` は埋め草だけで、欄には入れない）。空欄を受けない欄が空のあいだは、
         /// ページが [`Reading::wait`] で入れるのを待つ
-        empty: bool,
+        starts_empty: bool,
     },
     Text {
         initial: &'static str,
@@ -78,27 +78,29 @@ pub enum Kind {
 
 impl Kind {
     /// 数値の欄
-    pub const fn number(blank: bool, initial: &'static str) -> Self {
+    pub const fn number(accepts_blank: bool, initial: &'static str) -> Self {
         Self::Number {
-            blank,
+            accepts_blank,
             initial,
-            empty: false,
+            starts_empty: false,
         }
     }
 
     /// 空で始める、空欄を受けない数値の欄。`fallback` は読めないときの埋め草
     pub const fn number_to_enter(fallback: &'static str) -> Self {
         Self::Number {
-            blank: false,
+            accepts_blank: false,
             initial: fallback,
-            empty: true,
+            starts_empty: true,
         }
     }
 
     /// 置き場に入れる初期値の文字
     fn initial(&self) -> String {
         match self {
-            Self::Number { empty: true, .. } => String::new(),
+            Self::Number {
+                starts_empty: true, ..
+            } => String::new(),
             Self::Number { initial, .. } | Self::Text { initial } => (*initial).into(),
             Self::Check { initial } => initial.to_string(),
             Self::Choice { initial, .. } => (*initial).into(),
@@ -230,10 +232,10 @@ impl<F: Field> Inputs<F> {
     /// 数値の欄。空欄を受ける欄の空欄は `None`。3 桁区切りの「,」は読み飛ばす。0 や負も読む
     /// （値の規則は計算核の入口が見る）
     pub fn optional_number(&self, field: F) -> Result<Option<f64>, Reason> {
-        let Kind::Number { blank, .. } = field.definition().kind else {
+        let Kind::Number { accepts_blank, .. } = field.definition().kind else {
             panic!("{field:?} は数値の欄でない");
         };
-        read_number(self.value(field), blank).map_err(Reason::from)
+        read_number(self.value(field), accepts_blank).map_err(Reason::from)
     }
 
     /// 空欄を受けない数値の欄
@@ -274,11 +276,11 @@ pub(crate) fn use_inputs<F: Field>() -> Signal<Inputs<F>> {
     use_signal(|| try_consume_context::<Inputs<F>>().unwrap_or_default())
 }
 
-/// 数値の文字を読む。空欄は `blank` なら `None`。読めなければ理由の文言
-fn read_number(text: &str, blank: bool) -> Result<Option<f64>, &'static str> {
+/// 数値の文字を読む。空欄は `accepts_blank` なら `None`。読めなければ理由の文言
+fn read_number(text: &str, accepts_blank: bool) -> Result<Option<f64>, &'static str> {
     let text = text.trim().replace(',', "");
     if text.is_empty() {
-        return if blank {
+        return if accepts_blank {
             Ok(None)
         } else {
             Err("値を入れる")
@@ -401,14 +403,15 @@ impl<'a, F: Field> Reading<'a, F> {
         }
     }
 
-    /// 待つ欄があるか
-    pub fn has_waiting(&self) -> bool {
-        !self.waiting.is_empty()
+    /// 欄が読めていないか（理由があるか、入れるのを待っているか）。欄の理由として出すかどうかは理由だけで決め、
+    /// 結果を出せるかどうかはこちらで決める
+    pub fn is_unread(&self, field: F) -> bool {
+        self.refused(field) || self.waiting.contains(&field)
     }
 
-    /// 欄を待っているか
-    pub fn is_waiting(&self, field: F) -> bool {
-        self.waiting.contains(&field)
+    /// 結果を出せるか（理由が 1 つも無く、入れるのを待つ欄も無い）
+    pub fn is_complete(&self) -> bool {
+        !self.has_reasons() && self.waiting.is_empty()
     }
 
     /// 計算核の入口が返した理由を足す。`field_of` が欄に写す理由はその欄の理由に、写らない理由（`None`）は
@@ -487,10 +490,15 @@ impl<'a, F: Field> Reading<'a, F> {
 
     /// 数値の欄の初期値
     fn initial(&self, field: F) -> Option<f64> {
-        let Kind::Number { blank, initial, .. } = field.definition().kind else {
+        let Kind::Number {
+            accepts_blank,
+            initial,
+            ..
+        } = field.definition().kind
+        else {
             panic!("{field:?} は数値の欄でない");
         };
-        read_number(initial, blank).unwrap_or_else(|_| panic!("{field:?} の初期値は読める"))
+        read_number(initial, accepts_blank).unwrap_or_else(|_| panic!("{field:?} の初期値は読める"))
     }
 }
 
@@ -830,33 +838,33 @@ mod tests {
                 Self::Positive => (
                     "Lx（m）",
                     Kind::Number {
-                        blank: false,
+                        accepts_blank: false,
                         initial: "4.0",
-                        empty: false,
+                        starts_empty: false,
                     },
                 ),
                 Self::Load => (
                     "積載荷重（N/m²）",
                     Kind::Number {
-                        blank: false,
+                        accepts_blank: false,
                         initial: "1,800",
-                        empty: false,
+                        starts_empty: false,
                     },
                 ),
                 Self::Pressure => (
                     "p（kN/m²）",
                     Kind::Number {
-                        blank: false,
+                        accepts_blank: false,
                         initial: "10",
-                        empty: false,
+                        starts_empty: false,
                     },
                 ),
                 Self::Ratio => (
                     "変形角 1/",
                     Kind::Number {
-                        blank: true,
+                        accepts_blank: true,
                         initial: "",
-                        empty: false,
+                        starts_empty: false,
                     },
                 ),
                 Self::Name => ("名称", Kind::Text { initial: "S1" }),

@@ -839,7 +839,7 @@ fn section(reading: &mut Reading<'_, SpliceField>) -> SectionRef {
     let name = reading.candidate(field);
     let listed = ListedHSection::find(list, &name).expect("候補の名前は一覧の断面の名");
     let dimensions = listed.dimensions();
-    if !reading.refused(field) && !reading.is_waiting(field) {
+    if !reading.is_unread(field) {
         for dimension in Dimension::ALL {
             reading.show(
                 SpliceField::Listed(dimension),
@@ -1247,7 +1247,7 @@ fn refill(inputs: &mut SpliceInputs, tables: &TableState) {
     let found = {
         let mut reading = inputs.reading();
         let basis = basis(&mut reading);
-        if reading.has_reasons() || reading.has_waiting() {
+        if !reading.is_complete() {
             return;
         }
         let (flange, web, _) = joint(&mut reading);
@@ -1483,7 +1483,7 @@ impl BoltedSpliceOutcome {
         let basis = basis(&mut reading);
         let member = basis.member;
         let section_read = section_is_read(&reading, kind);
-        let basis_read = !reading.has_reasons() && !reading.has_waiting();
+        let basis_read = reading.is_complete();
         if section_read {
             let dimensions = basis.section.dimensions();
             if let Some(f) = dimensions.standard_strength(basis.grade) {
@@ -1495,7 +1495,7 @@ impl BoltedSpliceOutcome {
         }
         let (flange, web, paired) = joint(&mut reading);
         let forces = forces(&mut reading, member);
-        let read = !reading.has_reasons() && !reading.has_waiting();
+        let read = reading.is_complete();
         let auto = reading.checked(SpliceField::Auto);
         let (origin, out_of_range, table_marks, differs) = if !auto {
             (Some(Origin::Manual), None, None, None)
@@ -1764,11 +1764,11 @@ fn clearance_note(clearance: Length) -> Option<String> {
 /// 断面の欄に理由が無く、空でもないか（選んだ種類の欄だけを見る）
 fn section_is_read(reading: &Reading<'_, SpliceField>, kind: SectionKind) -> bool {
     match kind.listed() {
-        Some((_, field)) => !reading.refused(field) && !reading.is_waiting(field),
+        Some((_, field)) => !reading.is_unread(field),
         None => !Dimension::ALL
             .map(SpliceField::BuiltUp)
             .iter()
-            .any(|field| reading.refused(*field) || reading.is_waiting(*field)),
+            .any(|field| reading.is_unread(*field)),
     }
 }
 
