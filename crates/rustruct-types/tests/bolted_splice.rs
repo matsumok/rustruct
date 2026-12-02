@@ -384,6 +384,35 @@ fn unknown_table_governs_words_are_skipped() {
     assert_eq!(origin("[]"), standard(TableGoverns::NONE));
 }
 
+/// `table_governs` が字の並びでない出どころは、印を読み飛ばして印の無い出どころとして読み、継手は読む。
+/// 並びの中の字でない値も読み飛ばす
+#[test]
+fn table_governs_that_is_not_a_list_of_words_is_skipped_in_a_file() {
+    let origin = |marks: &str| {
+        read_origin(&format!(
+            r#"{{"kind": "standard", "table": "standard-column", "name": null, "table_governs": {marks}}}"#
+        ))
+    };
+    let standard = |governs| Origin::Standard {
+        table: StandardTable::Column,
+        name: None,
+        governs,
+    };
+    for marks in [
+        r#""web_axial""#,
+        "3",
+        "null",
+        r#"{"web_axial": true}"#,
+        "[1, null]",
+    ] {
+        assert_eq!(origin(marks), standard(TableGoverns::NONE), "{marks}");
+    }
+    assert_eq!(
+        origin(r#"[1, "web_axial"]"#),
+        standard(TableGoverns { web_axial: true })
+    );
+}
+
 #[test]
 fn a_flange_without_inner_plates_and_with_g2_round_trips() {
     let example = example_splice();

@@ -762,18 +762,32 @@ fn a_column_from_a_marked_row_takes_the_marks_into_its_origin() {
     );
 }
 
-/// `table_governs` が字の並びでない行は読めない（表を読まない）
+/// `table_governs` が字の並びでない行は、印を読み飛ばして印の無い行として読む（キーを知らない読み手と同じ）。
+/// 並びの中の字でない値も読み飛ばし、並びの字は読む
 #[test]
-fn table_governs_that_is_not_a_list_of_words_is_refused() {
-    let text = COLUMN_GOVERNED.replacen(
-        r#""table_governs": ["web_axial"]"#,
-        r#""table_governs": "web_axial""#,
-        1,
-    );
-    assert_ne!(text, COLUMN_GOVERNED);
-    let error = read_error(&text);
-    assert!(
-        error.contains("rows") || error.contains("sequence"),
-        "{error}"
-    );
+fn table_governs_that_is_not_a_list_of_words_is_skipped() {
+    for (value, governs) in [
+        (r#""web_axial""#, TableGoverns::NONE),
+        ("3", TableGoverns::NONE),
+        ("null", TableGoverns::NONE),
+        (r#"{"web_axial": true}"#, TableGoverns::NONE),
+        (r#"[1, "web_axial"]"#, TableGoverns { web_axial: true }),
+        ("[1, null]", TableGoverns::NONE),
+    ] {
+        let text = COLUMN_GOVERNED.replacen(
+            r#""table_governs": ["web_axial"]"#,
+            &format!(r#""table_governs": {value}"#),
+            1,
+        );
+        assert_ne!(text, COLUMN_GOVERNED);
+        let table = read(&text);
+        assert_eq!(table.rows.len(), 3, "{value}");
+        assert_eq!(table.rows[0].name.as_deref(), Some("TEST-4"), "{value}");
+        assert_eq!(table.rows[0].governs, governs, "{value}");
+        assert_eq!(
+            table.rows[1].governs,
+            TableGoverns { web_axial: true },
+            "{value}"
+        );
+    }
 }
