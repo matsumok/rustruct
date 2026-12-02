@@ -205,7 +205,7 @@ pub fn standard_beam_splice(
     standard_beam_splice_with(section, grade, bolt, clearance, WebMomentShare::STANDARD)
 }
 
-/// [`standard_beam_splice`] を、ウェブの曲げモーメントの負担率 `web_share`（η）で決める。
+/// [`standard_beam_splice`] を、ウェブの曲げ負担率 `web_share`（η）で決める。
 /// η は決めるときの分担 ZeF = (1 − η·Iw/I0)·Ze、ZeW = η·(Iw/I0)·Ze と、決めた継手の性能の判定に使う
 pub fn standard_beam_splice_with(
     section: &SectionInput,
@@ -266,7 +266,7 @@ pub fn standard_column_splice(
     standard_column_splice_with(section, grade, bolt, clearance, WebMomentShare::STANDARD)
 }
 
-/// [`standard_column_splice`] を、ウェブの曲げモーメントの負担率 `web_share`（η）で決める
+/// [`standard_column_splice`] を、ウェブの曲げ負担率 `web_share`（η）で決める
 pub fn standard_column_splice_with(
     section: &SectionInput,
     grade: SteelClass,
@@ -472,7 +472,7 @@ struct Rules {
     rs_web: f64,
     /// クリアランス c [mm]
     clearance: f64,
-    /// ウェブの曲げモーメントの負担率 η
+    /// ウェブの曲げ負担率 η
     web_share: f64,
 }
 

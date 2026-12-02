@@ -274,7 +274,7 @@ impl Readout {
             Self::RhoI => Some(c.ratios.second_moment),
             Self::RhoA => Some(c.ratios.area),
             Self::RhoF => Some(c.ratios.flange_share),
-            Self::RhoW => Some(c.ratios.web_share),
+            Self::RhoW => c.ratios.web_share,
             Self::RhoNf => column.map(|s| s.axial_ratios.flange),
             Self::RhoNw => column.map(|s| s.axial_ratios.web),
             Self::Mu => Some(c.mu.as_knm()),

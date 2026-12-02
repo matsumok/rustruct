@@ -2074,7 +2074,7 @@ fn share(value: f64) -> WebMomentShare {
 
 fn solve_with_share(input: &BeamSpliceInput, value: f64) -> BeamSpliceSolution {
     let method = Method {
-        web_share: Choice::Always(share(value)),
+        web_share: share(value),
         ..Method::MATCH_TABLE
     };
     evaluate_with(
@@ -2094,8 +2094,8 @@ fn half_share_is_the_default() {
         assert_eq!(chosen.shown, default.shown);
         assert_eq!(chosen.stages(), default.stages());
     }
-    assert_eq!(Method::MATCH_TABLE.web_share, Choice::MatchTable);
-    assert_eq!(Method::UNROUNDED.web_share, Choice::MatchTable);
+    assert_eq!(Method::MATCH_TABLE.web_share, WebMomentShare::STANDARD);
+    assert_eq!(Method::UNROUNDED.web_share, WebMomentShare::STANDARD);
     assert_eq!(
         Readings::new(Method::MATCH_TABLE, None).web_share,
         WebMomentShare::STANDARD
@@ -2170,6 +2170,30 @@ fn share_note_appears_only_when_changed() {
     assert!(share_notes(&solve_with_share(&input, 0.5)).is_empty());
     assert_eq!(
         share_notes(&solve_with_share(&input, 0.25)),
-        ["ウェブの曲げモーメントの負担率 η は計算方法の選択で 0.5 から 0.25 に変えている"]
+        ["ウェブの曲げ負担率 η を計算方法で 0.5 から 0.25 に変えた"]
     );
+}
+
+/// η = 0 ではウェブが負担する曲げが無く、ウェブの分担に対する比 ρW は求めない（値なし）。
+/// 計算書に ρW の行は無く、判定する比は有限で、伝達の判定は変わらない
+#[test]
+fn zero_share_has_no_web_share_ratio() {
+    for input in [case_1(), case_2()] {
+        let s = solve_with_share(&input, 0.0);
+        assert_eq!(s.shares.web_moment.as_nmm(), 0.0);
+        assert_eq!(s.shown.ratios.web_share, None);
+        assert!(s.shown.ratios.flange_share.is_finite());
+        assert!(s.shown.ratios.moment.is_finite());
+        let has_rho_w = s.stages().iter().flat_map(|stage| &stage.rows).any(
+            |row| matches!(row, Row::Step(step) if step.symbol().is_some_and(|x| x.to_string() == "ρW")),
+        );
+        assert!(!has_rho_w);
+        assert!(
+            solve_with_share(&input, 0.5)
+                .shown
+                .ratios
+                .web_share
+                .is_some()
+        );
+    }
 }

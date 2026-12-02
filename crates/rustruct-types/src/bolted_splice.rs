@@ -221,8 +221,9 @@ pub struct Method {
     pub flange_forces: Choice<FlangeForceRounding>,
     /// 表の値を正とする例外（表の行の印 [`TableGoverns`]）
     pub table_exception: Choice<TableException>,
-    /// ウェブの曲げモーメントの負担率 η。表に合わせるときも既定の [`WebMomentShare::STANDARD`]（表の規則は無い）
-    pub web_share: Choice<WebMomentShare>,
+    /// ウェブの曲げ負担率 η。標準の継手の表に規則が無いので、表に合わせる組も丸めない組も 0.5
+    /// （[`WebMomentShare::STANDARD`]）
+    pub web_share: WebMomentShare,
 }
 
 impl Method {
@@ -233,7 +234,7 @@ impl Method {
         weak_holes: Choice::MatchTable,
         flange_forces: Choice::MatchTable,
         table_exception: Choice::MatchTable,
-        web_share: Choice::MatchTable,
+        web_share: WebMomentShare::STANDARD,
     };
 
     /// 丸めない: どの継手も、どの項目も式どおり
@@ -243,7 +244,7 @@ impl Method {
         weak_holes: Choice::Always(WeakAxisHoles::Deduct),
         flange_forces: Choice::Always(FlangeForceRounding::Unrounded),
         table_exception: Choice::Always(TableException::Unused),
-        web_share: Choice::MatchTable,
+        web_share: WebMomentShare::STANDARD,
     };
 }
 
@@ -309,7 +310,7 @@ pub enum TableException {
     Unused,
 }
 
-/// ウェブの曲げモーメントの負担率 η。0 以上 1 以下で、範囲の外は作れない。標準の決め方と継手の性能の
+/// ウェブの曲げ負担率 η。0 以上 1 以下で、範囲の外は作れない。標準の決め方と継手の性能の
 /// MW = η·(Iw/I0)·MyB に使う。表から入れた継手の諸元は η で変わらない
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WebMomentShare(f64);

@@ -242,7 +242,7 @@ pub struct Readings {
     pub flange_forces: Reading<FlangeForceRounding>,
     /// 表の値を正とする項目。表の値を正とする例外を表に合わせ、出どころが印のある標準の継手の表の行のときだけ立つ
     pub governs: TableGoverns,
-    /// ウェブの曲げモーメントの負担率 η。表に合わせるときは既定の 0.5
+    /// ウェブの曲げ負担率 η。表に合わせるときは既定の 0.5
     pub web_share: WebMomentShare,
 }
 
@@ -266,10 +266,7 @@ impl Readings {
             weak_holes: reading(method.weak_holes, table),
             flange_forces: reading(method.flange_forces, table),
             governs: TableGoverns::NONE,
-            web_share: match method.web_share {
-                Choice::MatchTable => WebMomentShare::STANDARD,
-                Choice::Always(share) => share,
-            },
+            web_share: method.web_share,
         }
     }
 
