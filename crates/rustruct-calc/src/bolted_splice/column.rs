@@ -318,7 +318,7 @@ pub struct ColumnShown {
     pub alpha_j: f64,
     /// αJ を小数 2 桁に四捨五入した値が α 以上
     pub alpha_j_holds: bool,
-    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満
+    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満。丸めの読みは αJ と同じ
     pub base_below_alpha: bool,
     /// Lq（m で小数 2 桁に切り上げ）。軸力 0 の値で、保有耐力接合を満たす最小の柱の長さ
     pub lq: Length,

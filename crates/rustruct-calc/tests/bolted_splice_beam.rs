@@ -1943,3 +1943,69 @@ fn joint_display_rounds_half_up() {
     assert_eq!(rounding::SECTION_PROPERTY.apply(242.5), 242.0);
     assert_eq!(rounding::REPORT_VALUE.apply(20.125), 20.12);
 }
+
+/// M1/Mp が小数 3 桁で丸めの境を越える継手。溶接組立 H-300×150×4.6×12（r = 0）、490 級、S10T M22（dh 24）、
+/// フランジ 4×2・g1 90・外添板 19×530・内添板 19×60、ウェブ 2×1・Pc 60・添板 9×160×170、c 10。
+/// F = 325（最大の板厚 19）、σu = 490。nF = 4 ≥ nW + 2 = 3 なのでウェブの孔は控除しない。
+/// Zp0 = 150·12·288 + 4.6·276²/4 = 606,002.4、Zpe = Zp0 − 2·24·12·288 = 440,114.4、
+/// M1 = Zpe·490 = 215,656,056、Mp = Zp0·325 = 196,950,780、M1/Mp = 1.0949744。
+/// FP = A3 = (150·19 + 2·60·19 − 2·24·38)·490 = 1,619,940 で M2 ≥ FP·288 > M1 なので Mu = M1、αJ = M1/Mp
+fn base_alpha_case() -> BeamSpliceInput {
+    BeamSpliceInput {
+        section: built_up(300.0, 150.0, 4.6, 12.0),
+        grade: SteelClass::C490,
+        bolt: BoltSpec {
+            kind: BoltKind::S10T,
+            size: BoltSize::M22,
+        },
+        clearance: mm(10.0),
+        flange: FlangeSplice {
+            n_f: 4,
+            m_f: 2,
+            g1: mm(90.0),
+            g2: None,
+            outer: OuterPlate {
+                t: mm(19.0),
+                length: mm(530.0),
+            },
+            inner: Some(InnerPlate {
+                t: mm(19.0),
+                width: mm(60.0),
+            }),
+        },
+        web: WebSplice {
+            m_w: 2,
+            n_w: 1,
+            p_c: Some(mm(60.0)),
+            shifted: false,
+            plate: WebPlate {
+                t: mm(9.0),
+                width: mm(160.0),
+                length: mm(170.0),
+            },
+        },
+        forces: Forces::default(),
+    }
+}
+
+/// 表に合わせると、母材の有効断面で決まるかの判定（M1/Mp）も αJ と同じく小数 3 桁を経て小数 2 桁に丸める。
+/// M1/Mp = 1.0949744 は 1.095 を経て 1.10 で α = 1.1 に届き、αJ（= M1/Mp）も 1.10 で満たすので、
+/// 「満たす」と「継手では満たせない」が同時に出ない。式どおりは今のまま 1.09 で、どちらも満たさない側
+/// （[`base_alpha_case`]）
+#[test]
+fn base_below_alpha_follows_the_alpha_j_reading() {
+    let input = base_alpha_case();
+    let matched = solve_as(&input, Method::MATCH_TABLE, Some(StandardTable::Beam));
+    let formula = solve(&input);
+    assert_relative(matched.ultimate.base.as_nmm(), 215_656_056.0, REL, "M1");
+    assert_relative(matched.ultimate.mp.as_nmm(), 196_950_780.0, REL, "Mp");
+    assert_relative(matched.ultimate.alpha_j, 1.094_974_368_723, REL, "αJ");
+
+    assert!(matched.shown.alpha_j_holds);
+    assert!(!matched.shown.base_below_alpha);
+    assert_eq!(matched.shown.alpha_j, 1.1);
+
+    assert!(!formula.shown.alpha_j_holds);
+    assert!(formula.shown.base_below_alpha);
+    assert_eq!(formula.shown.alpha_j, 1.09);
+}

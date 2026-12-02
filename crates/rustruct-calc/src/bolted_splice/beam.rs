@@ -937,7 +937,8 @@ pub struct Shown {
     pub alpha_j: f64,
     /// αJ を小数 2 桁に四捨五入した値が α 以上
     pub alpha_j_holds: bool,
-    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満。母材の有効断面で決まり、継手では α を満たせない
+    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満。母材の有効断面で決まり、継手では α を満たせない。
+    /// 標準の継手の表の規則では、αJ と同じく小数 3 桁に四捨五入した値を小数 2 桁に四捨五入する
     pub base_below_alpha: bool,
     /// Lq（m で小数 2 桁に切り上げ）
     pub lq: Length,
@@ -1983,7 +1984,8 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
         inp(sym::ALPHA, limits.alpha),
     );
     let alpha_j_holds = alpha_j_check.ok();
-    let base_below_alpha = rounding::ALPHA_J_CHECK.apply(m1.value() / mp.value()) < limits.alpha;
+    let base_below_alpha =
+        rounding::alpha_j_judged(readings.ultimate.value, m1.value() / mp.value()) < limits.alpha;
     ultimate_rows.push(Row::Check(alpha_j_check));
     ultimate_rows.push(Row::Note(format!(
         "Mu・αJ の丸めの順: {}。{}",

@@ -82,6 +82,14 @@ pub fn alpha_j_three_places(reading: UltimateOrder) -> Option<Rounding> {
     }
 }
 
+/// αJ の判定に比べる値: 比 `ratio`（Mu/Mp か M1/Mp）を、αJ3 を経る読みでは [`ALPHA_J_THREE_PLACES`] で丸めてから
+/// [`ALPHA_J_CHECK`] で小数 2 桁に丸める。母材の有効断面で決まるかの判定（M1/Mp）も αJ と同じ読みで丸める
+/// （ADR bolted-splice-0006）
+pub fn alpha_j_judged(reading: UltimateOrder, ratio: f64) -> f64 {
+    let ratio = alpha_j_three_places(reading).map_or(ratio, |rule| rule.apply(ratio));
+    ALPHA_J_CHECK.apply(ratio)
+}
+
 /// 計算書の最大曲げ耐力の段に書く、Mu・αJ の丸めの順の読み
 pub fn ultimate_text(reading: UltimateOrder) -> &'static str {
     match reading {
