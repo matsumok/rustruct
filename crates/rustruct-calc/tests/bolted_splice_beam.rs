@@ -2009,3 +2009,61 @@ fn base_below_alpha_follows_the_alpha_j_reading() {
     assert!(formula.shown.base_below_alpha);
     assert_eq!(formula.shown.alpha_j, 1.09);
 }
+
+/// ボルトの行が収まらないときに言う Pc の上限は、room/(mW − 1) を f64 のまま 10 倍して切り捨て 10 で割った値で、
+/// 言った値を入れたときに検査を通る側に切り捨てる（101.1/3 は 33.6。2 進の誤差を落としてから切り捨てると 33.7 で、
+/// 33.7·3 は f64 で 101.1 を超える）。room 100.0〜499.9 mm の 0.1 刻みと、割る数 1〜9 の全部の組で、この値と同じ
+#[test]
+fn row_pitch_limit_rounds_down_on_the_binary_value() {
+    assert_eq!(rounding::row_pitch_limit(101.1 / 3.0), 33.6);
+    for tenths in 1000..5000 {
+        let room = f64::from(tenths) / 10.0;
+        for divisor in 1..=9 {
+            let pitch = room / f64::from(divisor);
+            assert_eq!(
+                rounding::row_pitch_limit(pitch),
+                (pitch * 10.0).floor() / 10.0,
+                "room {room}、割る数 {divisor}"
+            );
+        }
+    }
+}
+
+/// 標準の継手の表に無い継手に、どの継手にも表の読みを使う組を選ぶと、継手は表から来ていないので段の注記に表の
+/// 規則の名を書かず、読みだけを書く（「L1・L2 の丸め: m で小数 2 桁に切り上げ」）。表の継手に同じ組を選ぶと
+/// 標準の継手の表の規則と書く
+#[test]
+fn a_chosen_table_reading_off_the_tables_names_only_the_reading() {
+    let method = Method {
+        ultimate: Choice::Always(UltimateOrder::RatioFirst),
+        bracing: Choice::Always(BracingRounding::Up),
+        ..Method::UNROUNDED
+    };
+    for table in [None, Some(StandardTable::FixedOuterBeam)] {
+        let s = solve_as(&case_1(), method, table);
+        assert_eq!(s.readings.bracing.rule, Rule::Chosen, "{table:?}");
+        assert_eq!(s.readings.ultimate.rule, Rule::Chosen, "{table:?}");
+        let stages = s.stages();
+        assert!(
+            stage_notes(&stages, "横補剛")
+                .contains(&"L1・L2 の丸め: m で小数 2 桁に切り上げ".to_string()),
+            "{table:?}: {:?}",
+            stage_notes(&stages, "横補剛")
+        );
+        for stage in ["最大曲げ耐力", "横補剛"] {
+            assert!(
+                stage_notes(&stages, stage)
+                    .iter()
+                    .all(|note| !note.contains("規則") && !note.contains("式どおり")),
+                "{table:?} の段 {stage}: {:?}",
+                stage_notes(&stages, stage)
+            );
+        }
+    }
+    let s = solve_as(&case_1(), method, Some(StandardTable::Beam));
+    assert_eq!(s.readings.bracing.rule, Rule::StandardTables);
+    assert!(
+        stage_notes(&s.stages(), "横補剛")
+            .contains(&"L1・L2 の丸め: 標準の継手の表の規則。m で小数 2 桁に切り上げ".to_string())
+    );
+}

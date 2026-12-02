@@ -34,9 +34,6 @@ use rustruct_types::steel::SteelClass;
 
 pub use section::{FullSection, SectionInput};
 
-/// 以前の名。継手リストと計算書の画面が使っているので、[`rounding`] を同じものとして残す
-pub use self::rounding as display;
-
 /// ボルトのせん断の破断強さの、引張強さ bσu に対する比。1 本・1 面の破断の力は
 /// この比·ねじ部の有効断面積 Abe·bσu
 const BOLT_SHEAR_FRACTURE_RATIO: f64 = 0.75;
@@ -78,15 +75,19 @@ pub enum Rule {
     FixedOuterTable,
     /// 式どおり
     Formula,
+    /// 標準の継手の表（梁・柱）に無い継手に、計算方法で表の読みを選んだ。継手は表から来ていないので、規則の名を
+    /// 書かず読みだけを書く
+    Chosen,
 }
 
 impl Rule {
-    /// 計算書の文言
-    pub fn name(self) -> &'static str {
+    /// 計算書の文言。[`Rule::Chosen`] は名を持たない
+    pub fn name(self) -> Option<&'static str> {
         match self {
-            Self::StandardTables => "標準の継手の表の規則",
-            Self::FixedOuterTable => "外法一定 H 形鋼の梁継手の表の規則",
-            Self::Formula => "式どおり",
+            Self::StandardTables => Some("標準の継手の表の規則"),
+            Self::FixedOuterTable => Some("外法一定 H 形鋼の梁継手の表の規則"),
+            Self::Formula => Some("式どおり"),
+            Self::Chosen => None,
         }
     }
 }
@@ -98,49 +99,92 @@ pub struct Reading<T> {
     pub rule: Rule,
 }
 
-/// 計算方法の項目の、標準の継手の表（梁・柱）の規則の読みと、式どおりの読み
+/// 計算方法の項目の、標準の継手の表（梁・柱）の規則の読み、式どおりの読み、計算書に書く項目の名と読みの文言。
+/// 読みから文言への対応はここだけに置く
 trait TableReading: Copy + PartialEq {
     /// 標準の継手の表（梁・柱）の規則の読み
     const STANDARD_TABLES: Self;
     /// 式どおりの読み
     const FORMULA: Self;
+    /// 外法一定 H 形鋼の梁継手の表がこの項目の規則を持つか（Mu・αJ と L1・L2 は持ち、式どおりと同じ読み。
+    /// 柱だけの項目は持たない）
+    const IN_FIXED_OUTER_TABLE: bool;
+    /// 計算書の注記の頭に書く項目の名
+    const ITEM: &'static str;
 
-    /// どの継手にも同じ読みを使うときの規則。標準の継手の表の読みならその規則、ほかは式どおり
-    fn rule(self) -> Rule {
-        if self == Self::STANDARD_TABLES {
-            Rule::StandardTables
-        } else {
-            Rule::Formula
-        }
-    }
+    /// 計算書の注記に書く読みの文言
+    fn text(self) -> &'static str;
 }
 
 impl TableReading for UltimateOrder {
     const STANDARD_TABLES: Self = Self::RatioFirst;
     const FORMULA: Self = Self::MomentFirst;
+    const IN_FIXED_OUTER_TABLE: bool = true;
+    const ITEM: &'static str = "Mu・αJ の丸めの順";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::RatioFirst => {
+                "αJ と M1/Mp を小数 3 桁に四捨五入してから小数 2 桁に四捨五入して判定し、Mu は Mu3 = αJ3·Mp を有効 3 桁に切り捨てて出す"
+            }
+            Self::MomentFirst => {
+                "αJ と M1/Mp を小数 2 桁に四捨五入して判定し、Mu は丸めない値を有効 3 桁に切り捨てて出す"
+            }
+        }
+    }
 }
 
 impl TableReading for BracingRounding {
     const STANDARD_TABLES: Self = Self::Up;
     const FORMULA: Self = Self::Down;
+    const IN_FIXED_OUTER_TABLE: bool = true;
+    const ITEM: &'static str = "L1・L2 の丸め";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::Up => "m で小数 2 桁に切り上げ",
+            Self::Down => "m で小数 2 桁に切り捨て",
+        }
+    }
 }
 
 impl TableReading for WeakAxisHoles {
     const STANDARD_TABLES: Self = Self::AsTable;
     const FORMULA: Self = Self::Deduct;
+    const IN_FIXED_OUTER_TABLE: bool = false;
+    const ITEM: &'static str = "弱軸の孔の控除";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::AsTable => {
+                "ウェブの孔の項 mW·dh·tw³/12 を引かずに足し（千鳥と 4 列は Γ を掛ける）、2 列はフランジの孔の自身の項を軸径 d で読む"
+            }
+            Self::Deduct => "フランジとウェブの孔を引く",
+        }
+    }
 }
 
 impl TableReading for FlangeForceRounding {
     const STANDARD_TABLES: Self = Self::ThreeFigures;
     const FORMULA: Self = Self::Unrounded;
+    const IN_FIXED_OUTER_TABLE: bool = false;
+    const ITEM: &'static str = "フランジの設計用の力の丸め";
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::ThreeFigures => "NF1・NF2・NF は kN で有効 3 桁に切り捨ててから ρNf と Ny に使う",
+            Self::Unrounded => "NF1・NF2・NF は丸めずに ρNf と Ny に使う",
+        }
+    }
 }
 
-/// 計算方法の項目のうち、外法一定 H 形鋼の梁継手の表が規則を持つもの（Mu・αJ と L1・L2。どちらも式どおりと同じ
-/// 読み）と、持たないもの（柱だけの項目）
-#[derive(Clone, Copy)]
-enum FixedOuterRule {
-    Has,
-    None,
+/// 計算書の段に書く、項目をどの規則のどの読みで計算したかの注記。「〈項目〉: 〈規則の名〉。〈読み〉」、規則の名の無い
+/// [`Rule::Chosen`] は「〈項目〉: 〈読み〉」
+fn reading_note<T: TableReading>(reading: Reading<T>) -> String {
+    match reading.rule.name() {
+        Some(rule) => format!("{}: {rule}。{}", T::ITEM, reading.value.text()),
+        None => format!("{}: {}", T::ITEM, reading.value.text()),
+    }
 }
 
 /// 項目の式どおりの読み
@@ -152,27 +196,35 @@ const fn formula<T: TableReading>() -> Reading<T> {
 }
 
 /// 項目の選び方 `choice` を、出どころの表 `table` で読みにする。表に合わせるときは、標準の継手の表（梁・柱）の
-/// 継手にその表の規則、外法一定 H 形鋼の梁継手の表の継手に式どおりの読み（規則を持つ項目はその表の規則と書く）、
-/// 表に無い継手に式どおり
-fn reading<T: TableReading>(
-    choice: Choice<T>,
-    table: Option<StandardTable>,
-    fixed_outer: FixedOuterRule,
-) -> Reading<T> {
-    match (choice, table, fixed_outer) {
-        (Choice::Always(value), _, _) => Reading {
+/// 継手にその表の規則、外法一定 H 形鋼の梁継手の表の継手に式どおりの読み（その表が規則を持つ項目はその表の規則と
+/// 書く）、表に無い継手に式どおり。どの継手にも同じ読みを選んだときは、式どおりの読みは式どおり、表の読みは標準の
+/// 継手の表（梁・柱）の継手でその表の規則、ほかの継手で [`Rule::Chosen`]
+fn reading<T: TableReading>(choice: Choice<T>, table: Option<StandardTable>) -> Reading<T> {
+    let standard = matches!(table, Some(StandardTable::Beam | StandardTable::Column));
+    match choice {
+        Choice::Always(value) => Reading {
             value,
-            rule: value.rule(),
+            rule: if value == T::FORMULA {
+                Rule::Formula
+            } else if standard {
+                Rule::StandardTables
+            } else {
+                Rule::Chosen
+            },
         },
-        (Choice::MatchTable, Some(StandardTable::Beam | StandardTable::Column), _) => Reading {
+        Choice::MatchTable if standard => Reading {
             value: T::STANDARD_TABLES,
             rule: Rule::StandardTables,
         },
-        (Choice::MatchTable, Some(StandardTable::FixedOuterBeam), FixedOuterRule::Has) => Reading {
-            value: T::FORMULA,
-            rule: Rule::FixedOuterTable,
-        },
-        (Choice::MatchTable, _, _) => formula(),
+        Choice::MatchTable
+            if T::IN_FIXED_OUTER_TABLE && table == Some(StandardTable::FixedOuterBeam) =>
+        {
+            Reading {
+                value: T::FORMULA,
+                rule: Rule::FixedOuterTable,
+            }
+        }
+        Choice::MatchTable => formula(),
     }
 }
 
@@ -202,10 +254,10 @@ impl Readings {
     /// 読みにする
     pub fn new(method: Method, table: Option<StandardTable>) -> Self {
         Self {
-            ultimate: reading(method.ultimate, table, FixedOuterRule::Has),
-            bracing: reading(method.bracing, table, FixedOuterRule::Has),
-            weak_holes: reading(method.weak_holes, table, FixedOuterRule::None),
-            flange_forces: reading(method.flange_forces, table, FixedOuterRule::None),
+            ultimate: reading(method.ultimate, table),
+            bracing: reading(method.bracing, table),
+            weak_holes: reading(method.weak_holes, table),
+            flange_forces: reading(method.flange_forces, table),
         }
     }
 }

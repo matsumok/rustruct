@@ -19,7 +19,7 @@ use super::standard::{
 };
 use super::{
     Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Readings,
-    Reason, SectionInput, Warning, ductility, min_edge_distance, rounding,
+    Reason, SectionInput, Warning, ductility, min_edge_distance, reading_note, rounding,
 };
 
 /// 梁継手の入力。断面・母材の級・高力ボルト・クリアランスと継手の諸元、存在応力。
@@ -459,7 +459,7 @@ fn rows_that_fit(web: &WebSplice, room: f64, min_spacing: f64) -> (Field, Reason
         max += 1;
     }
     if max == 1 && web.n_w == 1 {
-        let pitch = rounding::ROW_PITCH_LIMIT.apply(room / f64::from(web.m_w.max(2) - 1));
+        let pitch = rounding::row_pitch_limit(room / f64::from(web.m_w.max(2) - 1));
         if pitch >= min_spacing {
             return (
                 Field::RowPitch,
@@ -878,7 +878,7 @@ impl DemandRatios {
 /// 表示する存在応力の検定。丸めた検定比とその可否を一組で持つ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DemandCheck {
-    /// 検定比（小数 2 桁に切り上げ）。空欄の量は `None`
+    /// 検定比（[`rounding::DEMAND_RATIO`]）。空欄の量は `None`
     pub ratios: Allowable<DemandRatios>,
     /// 丸めた検定比がすべて 1.00 以下
     pub ok: bool,
@@ -899,52 +899,51 @@ impl DemandCheck {
     }
 }
 
-/// 表示値。[`display`] の規則で丸めた値。
+/// 表示値。[`rounding`] の規則で丸めた値。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown {
-    /// 設計用断面係数 dZ（cm³ で有効 3 桁）
+    /// 設計用断面係数 dZ（cm³、[`rounding::DESIGN_SECTION_MODULUS`]）
     pub dz: SectionModulus,
-    /// 設計用せん断断面積 dAw（cm² で有効 4 桁）
+    /// 設計用せん断断面積 dAw（cm²、[`rounding::DESIGN_SHEAR_AREA`]）
     pub daw: Area,
-    /// 断面積 A（有効 4 桁）
+    /// 断面積 A（[`rounding::SECTION_AREA`]）
     pub area: Area,
-    /// I0（有効 3 桁）
+    /// I0（[`rounding::SECTION_PROPERTY`]）
     pub i0: SecondMomentOfArea,
-    /// Iw（有効 3 桁）
+    /// Iw（[`rounding::SECTION_PROPERTY`]）
     pub iw: SecondMomentOfArea,
-    /// Zp0（有効 3 桁）
+    /// Zp0（[`rounding::SECTION_PROPERTY`]）
     pub zp0: SectionModulus,
-    /// iy（有効 3 桁）
+    /// iy（[`rounding::SECTION_PROPERTY`]）
     pub iy: Length,
-    /// Af（有効 4 桁）
+    /// Af（[`rounding::SECTION_AREA`]）
     pub af: Area,
-    /// Rs（kN で有効 3 桁に切り捨て）
+    /// Rs（kN、[`rounding::CAPACITY`]）
     pub rs: BoltShear,
-    /// 母材の有効断面の短期許容耐力（有効 3 桁に切り捨て）
+    /// 母材の有効断面の短期許容耐力（[`rounding::CAPACITY`]）
     pub base: BaseCapacity,
-    /// 継手の許容耐力（有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を切り捨て）
+    /// 継手の許容耐力（[`rounding::CAPACITY`]。長期は短期の丸めない値 / 1.5 を丸める）
     pub joint: JointCapacity,
-    /// 伝達の比（有効 3 桁、規則 A）
+    /// 伝達の比（[`rounding::TRANSFER_RATIO`]）
     pub ratios: TransferRatios,
     /// 丸めた伝達の比（参考の 2 つを除く 5 つ）がすべて 1.00 以上。母材の有効断面の耐力を伝える
     pub transfers: bool,
-    /// Mu（kN·m で有効 3 桁に切り捨て）。標準の継手の表の規則では、αJ を小数 3 桁に四捨五入した値·Mp を切り捨てる
+    /// Mu（kN·m、[`rounding::CAPACITY`]）。αJ3 を経る読みでは Mu3 = αJ3·Mp を丸める（[`rounding::alpha_j_three_places`]）
     pub mu: Moment,
-    /// Mp（kN·m で有効 3 桁に切り捨て）
+    /// Mp（kN·m、[`rounding::CAPACITY`]）
     pub mp: Moment,
-    /// αJ。α を満たせば、小数 2 桁に四捨五入した値を小数 1 桁に切り捨てた値。満たさなければ小数 2 桁に
-    /// 四捨五入した値。標準の継手の表の規則では、小数 3 桁に四捨五入した値を小数 2 桁に四捨五入する
+    /// αJ。判定の値（[`rounding::alpha_j_judged`]）で、α を満たせばそれを [`rounding::ALPHA_J_HOLDS`] で丸めた値
     pub alpha_j: f64,
-    /// αJ を小数 2 桁に四捨五入した値が α 以上
+    /// αJ の判定の値（[`rounding::alpha_j_judged`]）が α 以上
     pub alpha_j_holds: bool,
-    /// M1/Mp を小数 2 桁に四捨五入した値が α 未満。母材の有効断面で決まり、継手では α を満たせない。
-    /// 標準の継手の表の規則では、αJ と同じく小数 3 桁に四捨五入した値を小数 2 桁に四捨五入する
+    /// M1/Mp を αJ と同じく丸めた値（[`rounding::alpha_j_judged`]）が α 未満。母材の有効断面で決まり、継手では
+    /// α を満たせない
     pub base_below_alpha: bool,
-    /// Lq（m で小数 2 桁に切り上げ）
+    /// Lq（m、[`rounding::LQ`]）
     pub lq: Length,
-    /// L1（m で小数 2 桁に切り捨て。標準の継手の表の規則では切り上げ）
+    /// L1（m、[`rounding::bracing`]）
     pub l1: Length,
-    /// L2（m で小数 2 桁に切り捨て。標準の継手の表の規則では切り上げ）
+    /// L2（m、[`rounding::bracing`]）
     pub l2: Length,
     /// 存在応力の検定（丸めた検定比と可否）。存在応力の M・Q が全部空欄なら `None`
     pub demand: Option<DemandCheck>,
@@ -1121,11 +1120,7 @@ pub fn evaluate_with(checked: &CheckedBeamSplice, readings: Readings) -> BeamSpl
         vec![
             Row::Step(l1.clone()),
             Row::Step(l2.clone()),
-            Row::Note(format!(
-                "L1・L2 の丸め: {}。{}",
-                readings.bracing.rule.name(),
-                rounding::bracing_text(readings.bracing.value)
-            )),
+            Row::Note(reading_note(readings.bracing)),
         ],
     );
     let (demand, demand_stage) = demand(input.forces, &common_shown.joint);
@@ -1987,11 +1982,7 @@ pub(super) fn evaluate_common(input: &BeamSpliceInput, readings: &Readings) -> C
     let base_below_alpha =
         rounding::alpha_j_judged(readings.ultimate.value, m1.value() / mp.value()) < limits.alpha;
     ultimate_rows.push(Row::Check(alpha_j_check));
-    ultimate_rows.push(Row::Note(format!(
-        "Mu・αJ の丸めの順: {}。{}",
-        readings.ultimate.rule.name(),
-        rounding::ultimate_text(readings.ultimate.value)
-    )));
+    ultimate_rows.push(Row::Note(reading_note(readings.ultimate)));
     if base_below_alpha {
         ultimate_rows.push(Row::Note(
             "母材の有効断面で決まり、継手では満たせない".into(),
@@ -2419,12 +2410,12 @@ fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
     found
 }
 
-/// 耐力の表示値（kN で有効 3 桁に切り捨て）
+/// 耐力の表示値（kN、[`rounding::CAPACITY`]）
 pub(super) fn cap_force(f: Force) -> Force {
     Force::kn(rounding::CAPACITY.apply(f.as_kn()))
 }
 
-/// 曲げの耐力の表示値（kN·m で有効 3 桁に切り捨て）
+/// 曲げの耐力の表示値（kN·m、[`rounding::CAPACITY`]）
 pub(super) fn cap_moment(m: Moment) -> Moment {
     Moment::knm(rounding::CAPACITY.apply(m.as_knm()))
 }
