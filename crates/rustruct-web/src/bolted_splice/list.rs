@@ -21,9 +21,8 @@ use dioxus_primitives::alert_dialog::{
     AlertDialogDescription, AlertDialogRoot, AlertDialogTitle,
 };
 use numerus::{fixed, significant};
-use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput};
-use rustruct_calc::bolted_splice::column::{self, ColumnSpliceInput, ShearRatio};
-use rustruct_calc::bolted_splice::{InvalidInput, SectionInput};
+use rustruct_calc::bolted_splice::InvalidInput;
+use rustruct_calc::bolted_splice::column::ShearRatio;
 use rustruct_types::bolted_splice::{
     FileError, Loaded, Origin, Rejected, Splice, SpliceList, SpliceListFile, StandardTable,
 };
@@ -33,8 +32,8 @@ use rustruct_types::quantity::Length;
 use super::report;
 use super::storage::{ListStore, Saving, Storage, Unread};
 use super::{
-    BoltedSpliceOutcome, TableState, designation, joint_name, millimetres, origin_label,
-    standard_differs, use_tables,
+    BoltedSpliceOutcome, SpliceSolution, TableState, designation, joint_name, millimetres,
+    origin_label, standard_differs, use_tables,
 };
 use crate::Route;
 use crate::page::Page;
@@ -407,22 +406,13 @@ struct Performance {
     demand: Option<(Option<f64>, bool)>,
 }
 
-/// 継手の性能を計算核で求める。計算核の入口が不正とした欄があれば、その欄と理由
+/// 継手の性能を計算核で求める。計算方法は継手の画面と同じ（[`super::solve_splice`]）。計算核の入口が不正とした
+/// 欄があれば、その欄と理由
 fn performance(splice: &Splice) -> Result<Performance, Vec<InvalidInput>> {
-    let section = SectionInput::from(splice.section);
-    match splice.member {
-        Member::Beam => {
-            let input = BeamSpliceInput {
-                section,
-                grade: splice.grade,
-                bolt: splice.bolt,
-                clearance: splice.clearance,
-                flange: splice.flange,
-                web: splice.web,
-                forces: splice.forces,
-            };
-            let shown = beam::evaluate(&beam::check(&input)?).shown;
-            Ok(Performance {
+    Ok(match super::solve_splice(splice)? {
+        SpliceSolution::Beam(solution) => {
+            let shown = &solution.shown;
+            Performance {
                 my: shown.joint.my.short_term.as_knm(),
                 qy: shown.joint.qy.short_term.as_kn(),
                 ny: None,
@@ -437,20 +427,11 @@ fn performance(splice: &Splice) -> Result<Performance, Vec<InvalidInput>> {
                         .flatten();
                     (largest(ratios), demand.ok)
                 }),
-            })
+            }
         }
-        Member::Column => {
-            let input = ColumnSpliceInput {
-                section,
-                grade: splice.grade,
-                bolt: splice.bolt,
-                clearance: splice.clearance,
-                flange: splice.flange,
-                web: splice.web,
-                forces: splice.forces,
-            };
-            let shown = column::evaluate(&column::check(&input)?).shown;
-            Ok(Performance {
+        SpliceSolution::Column(solution) => {
+            let shown = &solution.shown;
+            Performance {
                 my: shown.joint.my.short_term.as_knm(),
                 qy: shown.joint.qy.short_term.as_kn(),
                 ny: Some(shown.joint.ny.short_term.as_kn()),
@@ -472,9 +453,9 @@ fn performance(splice: &Splice) -> Result<Performance, Vec<InvalidInput>> {
                         .flatten();
                     (largest(ratios), demand.ok)
                 }),
-            })
+            }
         }
-    }
+    })
 }
 
 /// いちばん大きい値。無ければ `None`

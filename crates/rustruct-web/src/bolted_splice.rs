@@ -1634,6 +1634,21 @@ impl BoltedSpliceOutcome {
     }
 }
 
+/// 継手の解。継手の出どころの標準の継手の表で解く（[`solve`]）。継手リストの性能はここから読み、継手の画面と
+/// 同じ読みで求める
+fn solve_splice(splice: &Splice) -> Result<SpliceSolution, Vec<InvalidInput>> {
+    let input = BeamSpliceInput {
+        section: SectionInput::from(splice.section),
+        grade: splice.grade,
+        bolt: splice.bolt,
+        clearance: splice.clearance,
+        flange: splice.flange,
+        web: splice.web,
+        forces: splice.forces,
+    };
+    solve(splice.member, input, splice.origin.table())
+}
+
 /// 部材の計算核で、検査を通れば解、通らなければ不正な欄。計算方法は既定（表に合わせる）で、`table` は継手の
 /// 出どころの標準の継手の表（ADR bolted-splice-0006）
 fn solve(

@@ -15,12 +15,12 @@ use std::rc::Rc;
 use common::markup::{self, elements};
 use common::{assert_in_order, element, text_of};
 use numerus::{fixed, significant};
-use rustruct_calc::bolted_splice::SectionInput;
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput};
 use rustruct_calc::bolted_splice::column::{self, ColumnSpliceInput};
 use rustruct_calc::bolted_splice::standard::standard_beam_splice;
+use rustruct_calc::bolted_splice::{Readings, SectionInput};
 use rustruct_types::bolted_splice::{
-    BoltSpec, ForceSet, Forces, Origin, SectionRef, Splice, SpliceList, StandardTable,
+    BoltSpec, ForceSet, Forces, Method, Origin, SectionRef, Splice, SpliceList, StandardTable,
 };
 use rustruct_types::bolted_splice::{
     FlangeSplice, Rejected, SectionDims, SpliceError, StandardSpliceRow, StandardSpliceTable,
@@ -1137,4 +1137,162 @@ fn a_splice_unlike_the_current_table_is_noted_on_its_row() {
         "{joints:?}"
     );
     assert!(!joints[0].contains("違う"), "{joints:?}");
+}
+
+/// 標準の決め方の継手の入力の組（梁の入力。柱は同じ欄で組み替える）
+fn beam_input(s: &Splice) -> BeamSpliceInput {
+    BeamSpliceInput {
+        section: SectionInput::from(s.section),
+        grade: s.grade,
+        bolt: s.bolt,
+        clearance: s.clearance,
+        flange: s.flange,
+        web: s.web,
+        forces: s.forces,
+    }
+}
+
+fn column_input(s: &Splice) -> ColumnSpliceInput {
+    ColumnSpliceInput {
+        section: SectionInput::from(s.section),
+        grade: s.grade,
+        bolt: s.bolt,
+        clearance: s.clearance,
+        flange: s.flange,
+        web: s.web,
+        forces: s.forces,
+    }
+}
+
+/// 梁の表示値。`table` が `Some` なら継手の画面と同じ、その表に合わせた読み、`None` なら式どおり
+fn beam_shown(s: &Splice, table: Option<StandardTable>) -> beam::Shown {
+    let checked = beam::check(&beam_input(s)).expect("通る");
+    beam::evaluate_with(&checked, Readings::new(Method::default(), table)).shown
+}
+
+fn column_shown(s: &Splice, table: Option<StandardTable>) -> column::ColumnShown {
+    let checked = column::check(&column_input(s)).expect("通る");
+    column::evaluate_with(&checked, Readings::new(Method::default(), table)).shown
+}
+
+/// 圧延 H 形鋼の `name` の標準の決め方の継手を、出どころ `origin` で。標準の決め方の範囲外なら `None`
+fn rolled(member: Member, name: &str, origin: Origin) -> Option<Splice> {
+    let section = SectionRef::Listed(ListedHSection::find(HSectionList::Rolled, name)?);
+    let (flange, web, _) = standard_beam_splice(
+        &SectionInput::from(section),
+        SteelClass::C400,
+        BOLT,
+        Length::mm(10.0),
+    )
+    .ok()?;
+    Some(Splice {
+        id: 0,
+        member,
+        section,
+        grade: SteelClass::C400,
+        bolt: BOLT,
+        clearance: Length::mm(10.0),
+        auto: true,
+        origin,
+        flange,
+        web,
+        forces: Forces::default(),
+        remark: String::new(),
+        detailed: false,
+    })
+}
+
+/// 梁の標準の継手の表の継手で、表に合わせた読みと式どおりの読みで Mu・L1・L2 のどれかが違うもの
+fn beam_that_differs() -> Splice {
+    let origin = Origin::Standard {
+        table: StandardTable::Beam,
+        name: None,
+    };
+    ListedHSection::all(HSectionList::Rolled)
+        .filter_map(|s| rolled(Member::Beam, &s.designation(), origin.clone()))
+        .find(|s| {
+            let table = beam_shown(s, s.origin.table());
+            let formula = beam_shown(s, None);
+            (table.mu, table.l1, table.l2) != (formula.mu, formula.l1, formula.l2)
+        })
+        .expect("違う継手がある")
+}
+
+fn column_that_differs() -> Splice {
+    let origin = Origin::Standard {
+        table: StandardTable::Column,
+        name: None,
+    };
+    ListedHSection::all(HSectionList::Rolled)
+        .filter_map(|s| rolled(Member::Column, &s.designation(), origin.clone()))
+        .find(|s| {
+            let table = column_shown(s, s.origin.table());
+            let formula = column_shown(s, None);
+            (table.mu, table.joint.ny.short_term) != (formula.mu, formula.joint.ny.short_term)
+        })
+        .expect("違う継手がある")
+}
+
+fn performance_rows(splice: Splice) -> Vec<Vec<String>> {
+    let mut list = SpliceList::default();
+    list.add(splice);
+    table_rows(&render_path_with(PATH, list), "継手の性能")
+}
+
+/// 標準の継手の表（梁）の継手の Mu・αJ・L1・L2 は、継手の画面と同じ表に合わせた読みで求める
+#[test]
+fn a_beam_from_the_standard_table_has_the_screens_mu_alpha_j_l1_and_l2() {
+    let splice = beam_that_differs();
+    let shown = beam_shown(&splice, splice.origin.table());
+    let row = &performance_rows(splice)[0];
+    assert_eq!(row[6], significant(shown.mu.as_knm(), 3));
+    assert_eq!(
+        row[7],
+        fixed(shown.alpha_j, if shown.alpha_j_holds { 1 } else { 2 })
+    );
+    assert_eq!(row[10], fixed(shown.l1.as_m(), 2));
+    assert_eq!(row[11], fixed(shown.l2.as_m(), 2));
+}
+
+/// 標準の継手の表（柱）の継手の Mu・αJ・Ny は、継手の画面と同じ表に合わせた読みで求める
+#[test]
+fn a_column_from_the_standard_table_has_the_screens_mu_alpha_j_and_ny() {
+    let splice = column_that_differs();
+    let shown = column_shown(&splice, splice.origin.table());
+    let row = &performance_rows(splice)[0];
+    assert_eq!(row[5], significant(shown.joint.ny.short_term.as_kn(), 3));
+    assert_eq!(row[6], significant(shown.mu.as_knm(), 3));
+    assert_eq!(
+        row[7],
+        fixed(shown.alpha_j, if shown.alpha_j_holds { 1 } else { 2 })
+    );
+}
+
+/// 標準の決め方・手で入れた継手・外法一定 H 形鋼の梁継手の表の継手は、式どおりの読みのまま
+#[test]
+fn the_other_origins_keep_the_formula_reading() {
+    let table = beam_that_differs();
+    for origin in [
+        RULES,
+        Origin::Manual,
+        Origin::Standard {
+            table: StandardTable::FixedOuterBeam,
+            name: None,
+        },
+    ] {
+        let splice = Splice {
+            origin,
+            ..table.clone()
+        };
+        let shown = beam_shown(&splice, splice.origin.table());
+        let formula = beam_shown(&splice, None);
+        assert_eq!(
+            (shown.mu, shown.l1, shown.l2),
+            (formula.mu, formula.l1, formula.l2)
+        );
+        let row = &performance_rows(splice)[0];
+        assert_eq!(row[6], significant(formula.mu.as_knm(), 3));
+        assert_eq!(row[10], fixed(formula.l1.as_m(), 2));
+        assert_eq!(row[11], fixed(formula.l2.as_m(), 2));
+    }
 }
