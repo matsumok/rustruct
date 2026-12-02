@@ -414,7 +414,9 @@ pub(crate) fn SheetCombobox(
             .map(|candidate| (candidate.name.clone(), candidate.keys()))
             .collect::<HashMap<_, _>>()
     });
-    let selected = use_memo(use_reactive!(|value| Some(value.clone())));
+    let selected = use_memo(use_reactive!(
+        |value| Some(value.clone()).filter(|v| !v.is_empty())
+    ));
     if !awake() {
         return rsx! {
             ComboboxFrame { error,

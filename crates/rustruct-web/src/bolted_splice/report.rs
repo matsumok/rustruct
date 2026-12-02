@@ -116,9 +116,9 @@ fn print() {
     }
 }
 
-/// 継手の画面の結果の「継手」に置く、枠のボタン「計算書」。読めない欄があれば使えない状態で、理由を添える
+/// 継手の画面の結果の「継手」に置く、枠のボタン「計算書」。読めない欄があるか断面が空なら使えない状態で、理由 `why_not` を添える
 #[component]
-pub(super) fn ReportButton(can_open: bool, onopen: EventHandler<()>) -> Element {
+pub(super) fn ReportButton(can_open: bool, why_not: String, onopen: EventHandler<()>) -> Element {
     rsx! {
         div { class: "flex flex-col items-start gap-1",
             button {
@@ -129,7 +129,7 @@ pub(super) fn ReportButton(can_open: bool, onopen: EventHandler<()>) -> Element 
                 "計算書"
             }
             if !can_open {
-                p { class: "text-label text-muted", "読めない欄があるので開けない" }
+                p { class: "text-label text-muted", {why_not} }
             }
         }
     }

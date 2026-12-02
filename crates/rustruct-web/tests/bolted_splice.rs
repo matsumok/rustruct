@@ -190,9 +190,55 @@ fn the_section_and_the_marks_take_the_rest_of_their_rows() {
     );
 }
 
+/// 断面の種類を切り替えると、断面と寸法の欄は選んだ種類のものに替わる。初めて選ぶ SH と BH は空で、系列と
+/// 幅厚比種別などの読むだけの欄は「—」。空は理由でないので、組に理由は出ない
 #[test]
-fn switching_to_sh_and_bh_replaces_the_fields_and_back_to_jis_restores_the_section() {
+fn switching_to_sh_and_bh_replaces_the_fields_with_empty_ones() {
     let fixed_outer = section_group(|i| choose(i, SectionKind::FixedOuter));
+    assert_eq!(
+        field_values(&fixed_outer),
+        pairs(&[
+            ("断面", ""),
+            ("H（mm）", "—"),
+            ("B（mm）", "—"),
+            ("tw（mm）", "—"),
+            ("tF（mm）", "—"),
+            ("r（mm）", "—"),
+            ("系列", "—"),
+            ("印", "—"),
+            ("F（N/mm²）", "—"),
+            ("幅厚比種別", "—"),
+        ])
+    );
+    assert_eq!(paragraphs(&fixed_outer), Vec::<String>::new());
+    assert_eq!(flagged_heads(&fixed_outer), 0);
+    let built_up = section_group(|i| choose(i, SectionKind::BuiltUp));
+    assert_eq!(
+        field_values(&built_up),
+        pairs(&[
+            ("断面", "—"),
+            ("H（mm）", ""),
+            ("B（mm）", ""),
+            ("tw（mm）", ""),
+            ("tF（mm）", ""),
+            ("r（mm）", ""),
+            ("系列", "—"),
+            ("印", "—"),
+            ("F（N/mm²）", "—"),
+            ("幅厚比種別", "—"),
+        ])
+    );
+    assert_eq!(paragraphs(&built_up), Vec::<String>::new());
+    assert_eq!(flagged_heads(&built_up), 0);
+}
+
+/// SH の断面を選ぶか BH の寸法を入れると、断面の寸法・系列・F・幅厚比種別が出る
+#[test]
+fn a_chosen_sh_section_and_entered_bh_dimensions_show_their_readings() {
+    let fixed_outer = section_group(|i| {
+        choose(i, SectionKind::FixedOuter);
+        i.set(SpliceField::FixedOuterSection, "H-400×200×9×12");
+    });
     assert_eq!(
         field_values(&fixed_outer),
         pairs(&[
@@ -208,7 +254,18 @@ fn switching_to_sh_and_bh_replaces_the_fields_and_back_to_jis_restores_the_secti
             ("幅厚比種別", "FA"),
         ])
     );
-    let built_up = section_group(|i| choose(i, SectionKind::BuiltUp));
+    let built_up = section_group(|i| {
+        choose(i, SectionKind::BuiltUp);
+        for (dimension, text) in [
+            (Dimension::H, "600"),
+            (Dimension::B, "200"),
+            (Dimension::Tw, "9"),
+            (Dimension::Tf, "19"),
+            (Dimension::R, "0"),
+        ] {
+            i.set(SpliceField::BuiltUp(dimension), text);
+        }
+    });
     assert_eq!(
         field_values(&built_up),
         pairs(&[
@@ -224,26 +281,204 @@ fn switching_to_sh_and_bh_replaces_the_fields_and_back_to_jis_restores_the_secti
             ("幅厚比種別", "FB"),
         ])
     );
-    let back = section_group(|i| {
-        i.set(SpliceField::RolledSection, "H-194×150×6×9");
-        choose(i, SectionKind::FixedOuter);
-        i.set(SpliceField::FixedOuterSection, "H-400×200×9×16");
-        choose(i, SectionKind::BuiltUp);
-        choose(i, SectionKind::Rolled);
-    });
+}
+
+/// 種類ごとに最後の値を覚え、戻すと前の断面と寸法に戻る。初めて選ぶ種類は空
+#[test]
+fn each_kind_remembers_its_last_section_and_a_kind_not_chosen_yet_is_empty() {
+    let remembered = |last: SectionKind| {
+        let mut inputs = SpliceInputs::new();
+        type_in(&mut inputs, SpliceField::RolledSection, "H-194×150×6×9");
+        choose_in(&mut inputs, SectionKind::FixedOuter);
+        assert_eq!(inputs.value(SpliceField::FixedOuterSection), "");
+        type_in(
+            &mut inputs,
+            SpliceField::FixedOuterSection,
+            "H-400×200×9×16",
+        );
+        choose_in(&mut inputs, SectionKind::BuiltUp);
+        assert_eq!(inputs.value(SpliceField::BuiltUp(Dimension::H)), "");
+        for (dimension, text) in [
+            (Dimension::H, "500"),
+            (Dimension::B, "250"),
+            (Dimension::Tw, "10"),
+            (Dimension::Tf, "20"),
+            (Dimension::R, "0"),
+        ] {
+            type_in(&mut inputs, SpliceField::BuiltUp(dimension), text);
+        }
+        choose_in(&mut inputs, last);
+        section_group(|i| *i = inputs.clone())
+    };
+    let rolled = remembered(SectionKind::Rolled);
     assert_eq!(
-        field_values(&back)[..2],
+        field_values(&rolled)[..2],
         pairs(&[("断面", "H-194×150×6×9"), ("H（mm）", "194")])
     );
-    let back = section_group(|i| {
-        i.set(SpliceField::FixedOuterSection, "H-400×200×9×16");
-        choose(i, SectionKind::BuiltUp);
-        choose(i, SectionKind::FixedOuter);
-    });
+    let fixed_outer = remembered(SectionKind::FixedOuter);
     assert_eq!(
-        field_values(&back)[..2],
+        field_values(&fixed_outer)[..2],
         pairs(&[("断面", "H-400×200×9×16"), ("H（mm）", "400")])
     );
+    let built_up = remembered(SectionKind::BuiltUp);
+    assert_eq!(
+        field_values(&built_up)[..3],
+        pairs(&[
+            ("断面", "BH-500×250×10×20"),
+            ("H（mm）", "500"),
+            ("B（mm）", "250")
+        ])
+    );
+}
+
+/// 値の置き場に種類の切り替えを入れる（表なし）
+fn choose_in(inputs: &mut SpliceInputs, kind: SectionKind) {
+    type_in(inputs, SpliceField::SectionKind, &kind.symbol().to_string());
+}
+
+/// 結果の表と姿図の見出し。断面が空のあいだは出ない
+const GONE_WHILE_EMPTY: [&str; 6] = [
+    "設計用断面",
+    "許容耐力",
+    "継手の姿図（mm）",
+    "ボルト配置の寸法",
+    "最大の検定比",
+    "曲げの検定",
+];
+
+/// 断面が空のあいだは、性能の表・姿図・検定の代わりに「断面を選ぶ」（BH は寸法を入れる）。継手名称は「—」で、
+/// 継手は読めず解も無い
+#[test]
+fn an_empty_section_shows_a_prompt_in_place_of_the_results() {
+    for (kind, prompt) in [
+        (SectionKind::FixedOuter, "断面を選ぶ"),
+        (SectionKind::BuiltUp, "断面の寸法を入れる"),
+    ] {
+        let main = page(|i| {
+            choose(i, kind);
+            type_in(i, SpliceField::ShortMoment, "100");
+        });
+        let text = text_of(&main);
+        assert!(text.contains(prompt), "{kind:?}: {text}");
+        for caption in GONE_WHILE_EMPTY {
+            assert!(!text.contains(caption), "{kind:?}: {caption} が出ている");
+        }
+        let o = outcome(|i| choose(i, kind));
+        assert_eq!(o.section, None);
+        assert_eq!(o.splice, None);
+        assert_eq!(o.solution, None);
+        assert_eq!(o.joint_name(), "—");
+        assert!(o.record.reasons().is_empty());
+    }
+    let text = text_of(&page(|_| {}));
+    for caption in GONE_WHILE_EMPTY.iter().take(4) {
+        assert!(text.contains(caption), "{caption} が無い");
+    }
+    assert!(!text.contains("断面を選ぶ"));
+}
+
+/// 断面が空のあいだは継手リストに足せず、計算書も開けない。ボタンは使えず、理由を添える
+#[test]
+fn an_empty_section_cannot_be_added_to_the_list() {
+    for (kind, reason) in [
+        (SectionKind::FixedOuter, "断面を選ぶまで"),
+        (SectionKind::BuiltUp, "断面の寸法を入れるまで"),
+    ] {
+        let mut list = SpliceListState::default();
+        assert_eq!(add_to_list(&mut list, &outcome(|i| choose(i, kind))), None);
+        assert!(list.is_empty());
+        let result = joint_result(|i| choose(i, kind));
+        assert!(add_button(&result).get("disabled").is_some(), "{result}");
+        let text = text_of(&result);
+        for done in ["足せない", "開けない"] {
+            assert!(text.contains(&format!("{reason}{done}")), "{text}");
+        }
+    }
+}
+
+/// 空のあいだは自動入力でも継手の欄を埋め直さず前の値のまま。断面を入れると、自動入力がオンなら埋め直し、
+/// オフなら継手の欄を残して検定する。BH は寸法を 5 つ入れたときから
+#[test]
+fn choosing_a_section_into_an_empty_one_fills_again_when_auto_is_on_and_checks_when_off() {
+    let mut inputs = SpliceInputs::new();
+    let before = joint_fields(&inputs);
+    choose_in(&mut inputs, SectionKind::FixedOuter);
+    type_in(
+        &mut inputs,
+        SpliceField::BoltSize,
+        &size_symbol(BoltSize::M22).to_string(),
+    );
+    assert_eq!(joint_fields(&inputs), before);
+    type_in(
+        &mut inputs,
+        SpliceField::FixedOuterSection,
+        "H-400×200×9×16",
+    );
+    let fixed = listed(HSectionList::FixedOuter, "H-400×200×9×16");
+    let (f, w) = rules(fixed, SteelClass::C400, bolt(BoltKind::S10T, BoltSize::M22));
+    assert_eq!(joint_fields(&inputs), joint_text(&f, &w));
+    let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+    assert!(o.solution.is_some());
+    assert_eq!(o.joint_name(), "H-400×200×9×16　S10T M22");
+
+    let mut inputs = SpliceInputs::new();
+    type_in(&mut inputs, SpliceField::Auto, "false");
+    choose_in(&mut inputs, SectionKind::FixedOuter);
+    type_in(
+        &mut inputs,
+        SpliceField::FixedOuterSection,
+        "H-400×200×9×16",
+    );
+    assert_eq!(
+        joint_fields(&inputs),
+        joint_text(&initial_rules().0, &initial_rules().1)
+    );
+    let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+    assert!(o.solution.is_some());
+    assert_eq!(o.origin_label().as_deref(), Some("入れた継手（検定）"));
+
+    let mut inputs = SpliceInputs::new();
+    choose_in(&mut inputs, SectionKind::BuiltUp);
+    for (dimension, text) in [
+        (Dimension::H, "600"),
+        (Dimension::B, "200"),
+        (Dimension::Tw, "9"),
+        (Dimension::Tf, "19"),
+    ] {
+        type_in(&mut inputs, SpliceField::BuiltUp(dimension), text);
+    }
+    let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+    assert_eq!(o.solution, None);
+    assert_eq!(
+        said(&o.record).reasons,
+        [(SpliceField::BuiltUp(Dimension::R), "値を入れる")]
+    );
+    type_in(&mut inputs, SpliceField::BuiltUp(Dimension::R), "0");
+    let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+    assert_eq!(o.joint_name(), "BH-600×200×9×19　S10T M20");
+}
+
+/// 継手リストから開いた SH と BH の継手は、その種類の欄にその断面が入り、ほかの種類は新しい画面と同じ
+/// （SH と BH は空、JIS は既定の断面）
+#[test]
+fn opening_a_splice_fills_its_kind_and_leaves_the_others_as_on_a_new_page() {
+    let mut inputs = SpliceInputs::new();
+    choose_in(&mut inputs, SectionKind::FixedOuter);
+    type_in(
+        &mut inputs,
+        SpliceField::FixedOuterSection,
+        "H-400×200×9×16",
+    );
+    let splice = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default())
+        .splice
+        .expect("継手を読む");
+    let (opened, _) = open(&splice);
+    assert_eq!(
+        opened.value(SpliceField::FixedOuterSection),
+        "H-400×200×9×16"
+    );
+    assert_eq!(opened.value(SpliceField::RolledSection), "H-400×200×8×13");
+    assert_eq!(opened.value(SpliceField::BuiltUp(Dimension::H)), "");
 }
 
 /// 一覧に無い文字は「一覧から選ぶ」で、欄の枠と見出しが ng。読むだけの欄は「—」
@@ -277,7 +512,18 @@ fn a_name_not_in_the_list_is_told_to_be_chosen_from_the_list() {
 /// いっぺんに出す。断面の名は「—」
 #[test]
 fn built_up_dimensions_out_of_the_rules_are_told_under_their_fields() {
-    let built_up = |i: &mut SpliceInputs| choose(i, SectionKind::BuiltUp);
+    let built_up = |i: &mut SpliceInputs| {
+        choose(i, SectionKind::BuiltUp);
+        for (dimension, text) in [
+            (Dimension::H, "600"),
+            (Dimension::B, "200"),
+            (Dimension::Tw, "9"),
+            (Dimension::Tf, "19"),
+            (Dimension::R, "0"),
+        ] {
+            i.set(SpliceField::BuiltUp(dimension), text);
+        }
+    };
     let o = outcome(|i| {
         built_up(i);
         i.set(SpliceField::BuiltUp(Dimension::H), "0");
@@ -663,10 +909,12 @@ fn changing_the_section_grade_bolt_or_size_fills_again() {
     );
     // 断面の種類を変えても埋め直す
     type_in(&mut inputs, SpliceField::SectionKind, "S");
-    let fixed = listed(
-        HSectionList::FixedOuter,
-        inputs.value(SpliceField::FixedOuterSection),
+    type_in(
+        &mut inputs,
+        SpliceField::FixedOuterSection,
+        "H-400×200×9×12",
     );
+    let fixed = listed(HSectionList::FixedOuter, "H-400×200×9×12");
     let (f, w) = rules(fixed, SteelClass::C490, bolt(BoltKind::F8T, BoltSize::M22));
     assert_eq!(joint_fields(&inputs), joint_text(&f, &w));
 }
@@ -737,6 +985,15 @@ fn f8t_and_built_up_sections_are_filled_too() {
         &kind_symbol(BoltKind::F8T).to_string(),
     );
     type_in(&mut inputs, SpliceField::SectionKind, "B");
+    for (dimension, text) in [
+        (Dimension::H, "600"),
+        (Dimension::B, "200"),
+        (Dimension::Tw, "9"),
+        (Dimension::Tf, "19"),
+        (Dimension::R, "0"),
+    ] {
+        type_in(&mut inputs, SpliceField::BuiltUp(dimension), text);
+    }
     let built_up = SectionRef::BuiltUp(
         HSection::new(
             Length::mm(600.0),
