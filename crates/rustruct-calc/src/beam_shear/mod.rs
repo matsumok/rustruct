@@ -1,0 +1,295 @@
+//! 梁のせん断保証設計。RC 造の梁 1 本の両端が曲げ終局に達したときのせん断力 Qd_Mu を割増しても、せん断終局強度
+//! Qsu が上回るかを確かめる。言葉は `docs/tools/beam-shear/GLOSSARY.md`、範囲・表・適用式・判定の判断は
+//! ADR beam-shear-0001。
+//!
+//! 入口は [`evaluate`] の 1 つ。確かめた入力（`rustruct_types::beam_shear` の [`CheckedBeam`]）から、計算書の段
+//! （[`Evaluation::stages`]）と、画面と逆算が使う値（Qd_Mu・Qsu・検定値・適用式・決定・判定）を返す。
+//! 段の値は式の木（`rustruct_types::report`）から求め、返す値は段の値と同じもの。判定は [`judge`] の 1 つから出す。
+//! 内部の計算は長さ mm、応力 N/mm²、力 kN、モーメント kN·m の f64 で、途中で丸めない。丸めは [`rounding`] の規則だけ。
+
+mod flexure;
+mod judge;
+pub mod rounding;
+mod strength;
+mod sym;
+
+use std::fmt;
+
+use rustruct_types::beam_shear::{BarKind, CheckedBeam, Ends};
+use rustruct_types::quantity::{Force, Moment};
+use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
+
+pub use judge::{Failure, Judgement, RATIO_LIMIT, judge};
+
+/// 割増係数 n。Qd_Mu に掛けて、せん断終局強度に求める余裕を見る
+pub const AMPLIFICATION: f64 = 1.2;
+
+/// 塑性理論の式の Fc の適用範囲の下限 [N/mm²]。外でもその Fc のまま式を使い、注記だけする
+pub const PLASTIC_FC_MIN: f64 = 21.0;
+
+/// 塑性理論の式の Fc の適用範囲の上限 [N/mm²]。外でもその Fc のまま式を使い、注記だけする
+pub const PLASTIC_FC_MAX: f64 = 60.0;
+
+/// 適用式。あばら筋の種類の頭で決まる（大文字小文字を区別しない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Formula {
+    /// トラス・アーチの式。Qsu = min(Vu, Vbu)
+    TrussArch,
+    /// 塑性理論の式（UB）。種類の頭が UB。Qsu = min(Q_SU, Q_BU)
+    PlasticUb,
+    /// 塑性理論の式（SPR）。種類の頭が SPR。Qsu = min(Q_SU, Q_BU)
+    PlasticSpr,
+}
+
+impl Formula {
+    /// あばら筋の種類から: 頭が UB なら塑性理論の式（UB）、SPR なら塑性理論の式（SPR）、ほかはトラス・アーチの式
+    pub fn of(stirrup: BarKind) -> Self {
+        if stirrup.is_ulbon() {
+            Self::PlasticUb
+        } else if stirrup.is_spr() {
+            Self::PlasticSpr
+        } else {
+            Self::TrussArch
+        }
+    }
+
+    /// 名前
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TrussArch => "トラス・アーチの式",
+            Self::PlasticUb => "塑性理論の式（UB）",
+            Self::PlasticSpr => "塑性理論の式（SPR）",
+        }
+    }
+
+    /// 塑性理論の式（UB・SPR）か
+    pub fn is_plastic(self) -> bool {
+        !matches!(self, Self::TrussArch)
+    }
+}
+
+/// せん断強度を見る側
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// 上端
+    Top,
+    /// 下端
+    Bottom,
+}
+
+impl Side {
+    /// 「上」か「下」
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Top => "上",
+            Self::Bottom => "下",
+        }
+    }
+}
+
+/// Qsu を決めた強度
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Governing {
+    /// トラス・アーチの式の Vu（Vu ≦ Vbu）
+    Vu,
+    /// トラス・アーチの式の Vbu（Vu > Vbu）
+    Vbu,
+    /// 塑性理論の式の Q_SU（Q_SU ≦ Q_BU）
+    QSu,
+    /// 塑性理論の式の Q_BU（Q_SU > Q_BU）
+    QBu,
+}
+
+impl Governing {
+    /// 記号の名
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Vu => "Vu",
+            Self::Vbu => "Vbu",
+            Self::QSu => "Q_SU",
+            Self::QBu => "Q_BU",
+        }
+    }
+}
+
+/// 適用式の 2 つの強度。Qsu はその小さい方
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Strength {
+    /// トラス・アーチの式の Vu（トラス機構とアーチ機構）と Vbu（付着破壊を考えた強度）
+    TrussArch { vu: Force, vbu: Force },
+    /// 塑性理論の式の Q_SU（せん断破壊）と Q_BU（付着割裂破壊）
+    Plastic { q_su: Force, q_bu: Force },
+}
+
+/// Fc が塑性理論の式の適用範囲（[`PLASTIC_FC_MIN`]〜[`PLASTIC_FC_MAX`]）の外であることの注記。判定には使わない
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FcOutsideRange;
+
+impl fmt::Display for FcOutsideRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Fc が塑性理論の式の適用範囲（{PLASTIC_FC_MIN}〜{PLASTIC_FC_MAX} N/mm²）の外。その Fc のまま式を使う"
+        )
+    }
+}
+
+/// 梁 1 本の計算の結果。[`evaluate`] だけが作る。値は計算書の段の値と同じ
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evaluation {
+    formula: Formula,
+    mu_top: Moment,
+    mu_bottom: Moment,
+    qd_mu: Force,
+    side: Side,
+    strength: Strength,
+    qsu: Force,
+    governing: Governing,
+    qo: Force,
+    ratio: f64,
+    fc_outside_range: Option<FcOutsideRange>,
+    stages: Vec<Stage>,
+}
+
+impl Evaluation {
+    /// 適用式
+    pub fn formula(&self) -> Formula {
+        self.formula
+    }
+
+    /// Mu上（上端引張、スラブ筋を含む）
+    pub fn mu_top(&self) -> Moment {
+        self.mu_top
+    }
+
+    /// Mu下（下端引張、スラブ筋なし）
+    pub fn mu_bottom(&self) -> Moment {
+        self.mu_bottom
+    }
+
+    /// 曲げ終局時のせん断力 Qd_Mu
+    pub fn qd_mu(&self) -> Force {
+        self.qd_mu
+    }
+
+    /// せん断強度を見る側
+    pub fn side(&self) -> Side {
+        self.side
+    }
+
+    /// 適用式の 2 つの強度
+    pub fn strength(&self) -> Strength {
+        self.strength
+    }
+
+    /// せん断終局強度 Qsu
+    pub fn qsu(&self) -> Force {
+        self.qsu
+    }
+
+    /// Qsu を決めた強度
+    pub fn governing(&self) -> Governing {
+        self.governing
+    }
+
+    /// 検定値 n·Qd_Mu/(Qsu − Qo)。Qsu = Qo ちょうどは +∞。丸めない値
+    pub fn ratio(&self) -> f64 {
+        self.ratio
+    }
+
+    /// 判定（上限 [`RATIO_LIMIT`]）
+    pub fn judgement(&self) -> Judgement {
+        self.judgement_with(RATIO_LIMIT)
+    }
+
+    /// 上限 `limit` での判定。逆算は目標値を渡す
+    pub fn judgement_with(&self, limit: f64) -> Judgement {
+        judge(self.qsu, self.qo, self.ratio, limit)
+    }
+
+    /// Fc が塑性理論の式の適用範囲の外なら、その注記。トラス・アーチの式では出さない
+    pub fn fc_outside_range(&self) -> Option<FcOutsideRange> {
+        self.fc_outside_range
+    }
+
+    /// 計算書の段: スラブ筋の断面積、Mu（上・下）、Qd_Mu、Qsu、検定値
+    pub fn stages(&self) -> &[Stage] {
+        &self.stages
+    }
+}
+
+/// 梁 1 本の計算。入力は確かめてあるので失敗しない
+pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
+    let inp = beam.input();
+    let formula = Formula::of(inp.stirrups.kind);
+    let flexure = flexure::flexure(beam);
+    let shear = strength::shear(beam, formula, &flexure);
+    let fc = inp.concrete.fc().as_n_per_mm2();
+    let fc_outside_range = (formula.is_plastic()
+        && !(PLASTIC_FC_MIN..=PLASTIC_FC_MAX).contains(&fc))
+    .then_some(FcOutsideRange);
+
+    let qo_kn = inp.qo.as_kn();
+    let qsu = Force::kn(shear.qsu.value());
+    let qo = inp.qo;
+    let n = sym::step("割増係数", sym::N, "", Expr::num(AMPLIFICATION));
+    let qo_leaf = || Expr::sym(sym::QO, qo_kn);
+    let required = sym::step(
+        "必要な Qsu",
+        sym::QSU_REQUIRED,
+        "kN",
+        sym::leaf(&n) * sym::leaf(&flexure.qd_mu) + qo_leaf(),
+    );
+    let ratio_step = Step::new(
+        "検定値",
+        sym::leaf(&n) * sym::leaf(&flexure.qd_mu) / (sym::leaf(&shear.qsu) - qo_leaf()),
+    );
+    // Qsu = Qo ちょうどは ∞。判定と同じく力の型で比べる
+    let ratio = if qsu == qo {
+        f64::INFINITY
+    } else {
+        ratio_step.value()
+    };
+    let judgement = judge(qsu, qo, ratio, RATIO_LIMIT);
+    let mut check_rows = vec![Row::Step(n), Row::Step(required), Row::Step(ratio_step)];
+    if qsu == qo {
+        check_rows.push(Row::Note("Qsu = Qo なので検定値は ∞".into()));
+    }
+    check_rows.push(Row::Note(format!("判定: {judgement}")));
+
+    let mut shear_rows = shear.rows;
+    if let Some(note) = fc_outside_range {
+        shear_rows.insert(0, Row::Note(note.to_string()));
+    }
+    let mut stages = flexure.stages;
+    stages.push(Stage::new("Qsu", shear_rows));
+    stages.push(Stage::new("検定値", check_rows));
+
+    Evaluation {
+        formula,
+        mu_top: Moment::knm(flexure.mu_top.value()),
+        mu_bottom: Moment::knm(flexure.mu_bottom.value()),
+        qd_mu: Force::kn(flexure.qd_mu.value()),
+        side: shear.side,
+        strength: shear.strength,
+        qsu,
+        governing: shear.governing,
+        qo,
+        ratio,
+        fc_outside_range,
+        stages,
+    }
+}
+
+/// 端の条件の文言（計算書の注記）
+fn ends_note(ends: Ends) -> &'static str {
+    match ends {
+        Ends::Both => "端の条件: 両端（両端が曲げ終局に達する）",
+        Ends::Pinned => "端の条件: ピン（片端がピン）",
+    }
+}
+
+/// 入力の値の葉
+fn input(symbol: Symbol, value: f64) -> Expr {
+    Expr::sym(symbol, value)
+}
