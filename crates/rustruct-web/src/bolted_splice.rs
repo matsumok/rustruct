@@ -41,8 +41,8 @@ use rustruct_calc::bolted_splice::{
 };
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, ForceSet, Forces, InnerPlate, Method, Origin,
-    OuterPlate, SectionRef, Splice, StandardSpliceTable, StandardTable, TABLE_CLEARANCE, WebPlate,
-    WebSplice, clearance_shift, rules_origin, standard_row,
+    OuterPlate, SectionRef, Splice, SpliceList, StandardSpliceTable, StandardTable,
+    TABLE_CLEARANCE, WebPlate, WebSplice, clearance_shift, rules_origin, standard_row,
 };
 use rustruct_types::h_section::{
     Availability, HDimension, HSection, HSectionError, HSectionList, HSeries, ListedHSection,
@@ -1113,6 +1113,15 @@ impl Opened {
         }
     }
 
+    /// 開いた継手のリスト `list` の中の番号（1 から、今の並び。Issue #225）。リストの同じ id の継手が開いた継手と
+    /// 同じ継手（[`saved_form`] が同じ。備考・詳細の印・順番の違いは問わない）のときだけ。消されたか、同じ id が
+    /// 別の継手に付いていれば（別のタブで消して足したか、読み込んだ）`None`
+    fn number_in(&self, list: &SpliceListState) -> Option<usize> {
+        let number = list.number(self.id)?;
+        let current = &list.list().splices()[number - 1];
+        (saved_form(current) == saved_form(&self.saved)).then_some(number)
+    }
+
     /// 前提とフランジ・ウェブが保存した継手のままか
     fn holds(&self, basis: &Basis, flange: FlangeSplice, web: WebSplice) -> bool {
         let saved = &*self.saved;
@@ -1134,6 +1143,18 @@ impl Opened {
             web,
         )
     }
+}
+
+/// 継手の保存形式（ADR bolted-splice-0001）の値から、id・備考・詳細の印を除いたもの。保存形式は数を有効数字
+/// 15 桁に丸めるので、保存から読み直した継手（別のタブの変更、読み込み）も読み直す前と同じ値になる
+fn saved_form(splice: &Splice) -> serde_json::Value {
+    let bare = Splice {
+        id: 0,
+        remark: String::new(),
+        detailed: false,
+        ..splice.clone()
+    };
+    serde_json::to_value(SpliceList::from_splices(vec![bare])).expect("継手リストは JSON に書ける")
 }
 
 /// 量の欄に入れる文字。単位の換算の 2 進の誤差を落とし（[`BINARY_ERROR`]）、f64 の最短の書き方で
@@ -1757,14 +1778,15 @@ pub fn add_to_list(list: &mut SpliceListState, outcome: &BoltedSpliceOutcome) ->
 
 /// 「リストの N 番を書き換える」（ページの関数、Issue #184）。開いた継手（`opened`）を、読めた継手
 /// （`outcome.splice`）に書き換え、その番号（1 から、今の並び）を返す。id・備考・詳細の印はリストのまま。開いた
-/// 継手がリストから消されていたか、読めない欄があって継手が無ければ、書き換えずに `None`
+/// 継手がリストから消されていたか、同じ id が別の継手に付いていたか（[`Opened::number_in`]、Issue #225）、読めない
+/// 欄があって継手が無ければ、書き換えずに `None`
 pub fn rewrite_in_list(
     list: &mut SpliceListState,
     opened: &Opened,
     outcome: &BoltedSpliceOutcome,
 ) -> Option<usize> {
     let splice = outcome.splice.clone()?;
-    list.number(opened.id)?;
+    opened.number_in(list)?;
     let id = list.change(ListChange::Rewrite(opened.id, Box::new(splice)))?;
     list.number(id)
 }
@@ -2001,9 +2023,9 @@ fn use_table_requests(outcome: Memo<BoltedSpliceOutcome>, inputs: Signal<SpliceI
 /// [`tables_read`] で埋め直す。
 ///
 /// リストの「開く」で来たときは（アプリの context の [`OpenSlot`] に継手がある）、その継手を [`open`] で欄に入れて
-/// 始め、開いた継手を覚えて「リストの N 番を書き換える」を出す。開いた継手の諸元は、条件・断面・自動入力・
-/// フランジ・ウェブの欄を変えるまで、表を読み終えても埋め直さない。開けない継手（[`Unopenable`]）は開かず、
-/// 新しい画面で始める
+/// 始め、開いた継手を覚えて、リストにまだあるあいだ（[`Opened::number_in`]）「リストの N 番を書き換える」を
+/// 出す。開いた継手の諸元は、条件・断面・自動入力・フランジ・ウェブの欄を変えるまで、表を読み終えても埋め直さない。
+/// 開けない継手（[`Unopenable`]）は開かず、新しい画面で始める
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
     let opening = use_hook(|| {
@@ -2051,7 +2073,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
     let rewrite = opened.read().as_ref().and_then(|opened| {
         list.read()
             .as_ref()
-            .and_then(|state| state.number(opened.id))
+            .and_then(|state| opened.number_in(state))
     });
     let onadd = move |_| {
         if let Some(state) = list.write().as_mut() {
