@@ -1,6 +1,6 @@
 # 部品の振る舞いは Dioxus Components の primitives に任せ、見た目は tokens と Tailwind で書く
 
-Dioxus Components（DioxusLabs/components）に当てはまる部品があるものは、それを使う（2026-10-16、本人が決めた）。それまでは比べずに、ヘッダー・メニュー・表・入力欄をすべて手で組んでいた。最初に置き換えたのは #28 のメニュー（dialog と collapsible）。
+Dioxus Components（DioxusLabs/components）に当てはまる部品があるものは、それを使う（2026-10-16、本人が決めた）。例外は一覧から選ぶ欄で、数百行の一覧が primitives の Combobox では開くたびに固まるので、自前の行で組む（2026-12-02、ADR site-0028）。それまでは比べずに、ヘッダー・メニュー・表・入力欄をすべて手で組んでいた。最初に置き換えたのは #28 のメニュー（dialog と collapsible）。
 
 ## 決めたこと
 

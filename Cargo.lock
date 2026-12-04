@@ -3029,6 +3029,7 @@ version = "0.1.0"
 dependencies = [
  "charta",
  "dioxus",
+ "dioxus-html",
  "dioxus-primitives",
  "dioxus-ssr",
  "js-sys",

@@ -6,19 +6,23 @@
 //! - 読むだけの欄と、1 欄だけの行の空きは書けないので `fill`
 //!
 //! 単位は見出しに括弧で書く（「Lx（m）」）。入力の組の上の切り替えと、分布図の量の切替（[`Switch`]）もここに置く。
+//! 一覧から選ぶ欄（[`SheetCombobox`]）は `combobox.rs`。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use dioxus::prelude::*;
 use dioxus_primitives::checkbox::{Checkbox, CheckboxIndicator, CheckboxState};
-use dioxus_primitives::combobox::{
-    Combobox, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxOption,
-};
 use dioxus_primitives::select::{Select, SelectList, SelectOption, SelectTrigger};
 use dioxus_primitives::toggle_group::{ToggleGroup, ToggleItem};
 
 use crate::icons::{CheckIcon, ChevronIcon};
-use crate::inputs::{CandidateList, fold, hits};
+
+mod combobox;
+mod later;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use combobox::SheetCombobox;
 
 /// 入力の Sheet の枠。中に `thead`・`tbody` を置く。列は等分（入力で幅が動かない）
 #[component]
@@ -354,131 +358,6 @@ pub(crate) fn SheetInput(
             "aria-invalid": error.then_some("true"),
             value,
             oninput: move |e| oninput.call(e),
-        }
-    }
-}
-
-/// 一覧を開いた一覧から選ぶ欄で、キーボードで移った行（`aria-activedescendant` が指す行）を一覧の中で見える所まで
-/// 動かす。primitives の combobox はフォーカスを欄に残したまま行を指すので、ブラウザは行を見せに動かさない。
-/// ブラウザの外（SSG とテスト）では何もしない
-fn reveal_active_option() {
-    #[cfg(target_arch = "wasm32")]
-    {
-        use web_sys::{ScrollIntoViewOptions, ScrollLogicalPosition};
-
-        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-            return;
-        };
-        let Some(option) = document
-            .active_element()
-            .and_then(|focused| focused.get_attribute("aria-activedescendant"))
-            .and_then(|id| document.get_element_by_id(&id))
-        else {
-            return;
-        };
-        let options = ScrollIntoViewOptions::new();
-        options.set_block(ScrollLogicalPosition::Nearest);
-        option.scroll_into_view_with_scroll_into_view_options(&options);
-    }
-}
-
-/// Sheet のセルに入れる一覧から選ぶ欄（ADR site-0022）。振る舞いは `dioxus-primitives` の
-/// combobox（打つと一覧が開いて絞られ、矢印で行を移り、Enter・クリック・タップで決め、Esc で閉じて決める前の
-/// 値に戻す。フォーカスは欄に残る）。器はほかの書ける欄と同じ `paper` の地で、文字は `num` の等幅で左寄せ、
-/// 右に開く印（`chevron--down`）。欄の全体が `label` なので、印を押しても欄が開く。
-///
-/// 一覧は選択の欄と同じく位置を指定しない `absolute` でセルの真下に重ね、高さは 8 行（`max-h-listbox`）で、
-/// それより多ければ一覧の中だけ縦に動く。行は左に候補の名前（`num`）、右に添え書き（`label` の `muted`）。
-/// 選んでいる行は `ink` で塗り、キーボードやポインタで指している行は `ink` の内枠（`highlighted:`）。
-/// 絞り方は `Candidate::matches` と同じ（名前か別名に部分一致）。
-///
-/// primitives の欄の文字は、選んだ候補を一覧の行が描いた後の effect で登録してから出るので、SSG の HTML と
-/// hydration の初回は空になる（ADR site-0017 の `SelectValue` と同じ）。そこで、WASM が起きるまで（初回の
-/// 描画の後の effect まで）は同じ形の素の欄に値の文字だけを出し、起きてから primitives の欄に替える
-#[component]
-pub(crate) fn SheetCombobox(
-    label: String,
-    candidates: CandidateList,
-    empty: &'static str,
-    value: String,
-    error: bool,
-    onchange: EventHandler<String>,
-) -> Element {
-    let mut awake = use_signal(|| false);
-    use_effect(move || awake.set(true));
-    let list = use_memo(use_reactive!(|candidates| (candidates.0)()));
-    // 絞り込みは打つたびに候補ごとに呼ばれるので、当てる文字は一覧ごとに 1 度だけそろえておく
-    let keys = use_memo(move || {
-        list.read()
-            .iter()
-            .map(|candidate| (candidate.name.clone(), candidate.keys()))
-            .collect::<HashMap<_, _>>()
-    });
-    let selected = use_memo(use_reactive!(
-        |value| Some(value.clone()).filter(|v| !v.is_empty())
-    ));
-    if !awake() {
-        return rsx! {
-            ComboboxFrame { error,
-                input {
-                    class: "h-6 min-w-0 flex-1 bg-paper pl-2 font-mono text-num outline-hidden",
-                    r#type: "text",
-                    role: "combobox",
-                    "aria-expanded": "false",
-                    "aria-label": label,
-                    "aria-invalid": error.then_some("true"),
-                    value,
-                }
-            }
-        };
-    }
-    rsx! {
-        Combobox::<String> {
-            value: ReadSignal::from(selected),
-            on_value_change: move |name: Option<String>| {
-                if let Some(name) = name {
-                    onchange.call(name);
-                }
-            },
-            filter: Callback::new(move |(query, name): (String, String)| {
-                keys.read().get(&name).is_some_and(|keys| hits(keys, &fold(&query)))
-            }),
-            ComboboxFrame { error,
-                ComboboxInput {
-                    class: "h-6 min-w-0 flex-1 bg-paper pl-2 font-mono text-num outline-hidden",
-                    aria_label: label,
-                    aria_invalid: error.then_some("true"),
-                }
-            }
-            ComboboxList { class: "absolute z-10 max-h-listbox overflow-y-auto border border-line bg-paper",
-                for (index , candidate) in list.read().iter().enumerate() {
-                    ComboboxOption::<String> {
-                        class: "group flex h-6 items-center justify-between gap-4 whitespace-nowrap px-2 highlighted:outline-2 highlighted:-outline-offset-2 highlighted:outline-ink aria-selected:bg-ink aria-selected:text-paper aria-selected:highlighted:outline-paper",
-                        index,
-                        value: candidate.name.clone(),
-                        text_value: candidate.name.clone(),
-                        span { class: "font-mono text-num", {candidate.name.clone()} }
-                        span { class: "text-label text-muted group-aria-selected:text-paper", {candidate.note.clone()} }
-                    }
-                }
-                ComboboxEmpty { class: "flex h-6 items-center whitespace-nowrap px-2 text-body text-muted", {empty} }
-            }
-        }
-    }
-}
-
-/// 一覧から選ぶ欄の器。中の文字の欄（`children`）と右の開く印を `label` で包むので、印を押しても欄が押される。
-/// フォーカスは欄の中にあるあいだ `ink` の内枠、読めない値は `ng` の内枠。キーを離すたびに、一覧で指した行を
-/// 見える所まで動かす
-#[component]
-fn ComboboxFrame(error: bool, children: Element) -> Element {
-    rsx! {
-        label {
-            class: "flex h-6 w-full items-center gap-1 bg-paper pr-2 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ink error:outline-2 error:-outline-offset-2 error:outline-ng",
-            "data-state": error.then_some("error"),
-            onkeyup: move |_| reveal_active_option(),
-            {children}
-            ChevronIcon { class: "size-4 text-muted" }
         }
     }
 }
