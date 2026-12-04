@@ -109,12 +109,18 @@ fn series_order(series: HSeries) -> usize {
 /// 裏サイズの記号。意味は表の下の凡例で言う（JIS と SH で同じ記号）
 const BACK_SIZE_SYMBOL: &str = "*";
 
-/// 要相談の記号。常時圧延している断面は無し。意味は表の下の凡例で言う（JIS と SH で同じ記号）
+/// 要相談の記号。意味は表の下の凡例で言う（JIS と SH で同じ記号）
+const ON_REQUEST_SYMBOL: &str = "△";
+
+/// SS 材・SM 材でだけ作られる要相談の記号。意味は表の下の凡例で言う（JIS と SH で同じ記号）
+const ON_REQUEST_NOT_SN_SYMBOL: &str = "▲";
+
+/// 要相談の記号。常時圧延している断面は無し
 fn availability_symbol(availability: Availability) -> Option<&'static str> {
     match availability {
         Availability::Regular => None,
-        Availability::OnRequestNotSn => Some("▲"),
-        Availability::OnRequest => Some("△"),
+        Availability::OnRequestNotSn => Some(ON_REQUEST_NOT_SN_SYMBOL),
+        Availability::OnRequest => Some(ON_REQUEST_SYMBOL),
     }
 }
 
@@ -382,9 +388,9 @@ fn HSectionsTable(
                         "{BACK_SIZE_SYMBOL} 裏サイズ。寸法の H・B のどちらかが呼称の H×B と違う断面（呼称 200×150 の H-194×150×6×9 など）"
                     }
                     li {
-                        "△ 要相談。常時は圧延しておらず、注文の前に製造所との相談が要る断面"
+                        "{ON_REQUEST_SYMBOL} 要相談。常時は圧延しておらず、注文の前に製造所との相談が要る断面"
                     }
-                    li { "▲ 要相談で、SS 材・SM 材でだけ作られる断面" }
+                    li { "{ON_REQUEST_NOT_SN_SYMBOL} 要相談で、SS 材・SM 材でだけ作られる断面" }
                     li {
                         "断面性能はフィレットを含めて寸法から求め、A は有効数字 4 桁、ほかは 3 桁に JIS Z 8401 の規則 A で丸める"
                     }
