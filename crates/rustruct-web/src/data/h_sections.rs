@@ -5,10 +5,12 @@
 use dioxus::prelude::*;
 use numerus::{fixed, significant};
 use rustruct_types::h_section::{
-    AREA_FIGURES, AREA_ROUNDING, Availability, HPlate, HSection, HSectionList, HSeries,
-    ListedHSection, Member, Rank,
+    Availability, HPlate, HSection, HSectionList, HSeries, ListedHSection, Member, Rank,
 };
-use rustruct_types::rounding::{Mode, Rounding};
+use rustruct_types::rounding::Rounding;
+use rustruct_types::rounding_rules::{
+    SECTION_AREA, SECTION_AREA_FIGURES, SECTION_PROPERTY, SECTION_PROPERTY_FIGURES,
+};
 use rustruct_types::steel::SteelClass;
 
 use crate::Route;
@@ -18,10 +20,6 @@ use crate::table::{
     Block, Caption, Cell, Column, Columns, Formula, Notes, SortKey, SortableRow, SortableTable,
     Table, TableColumn,
 };
-
-/// 断面積のほかの断面性能と単位質量の表示の丸め: 有効数字 3 桁、JIS Z 8401 の規則 A
-const PROPERTY_ROUNDING: Rounding = Rounding::significant(PROPERTY_FIGURES, Mode::HalfEven);
-const PROPERTY_FIGURES: u32 = 3;
 
 /// 切り替えに並べる一覧。初めは最初の一覧（圧延 H 形鋼）
 const LISTS: [HSectionList; 2] = [HSectionList::Rolled, HSectionList::FixedOuter];
@@ -221,7 +219,7 @@ impl HColumn {
             Self::WebThickness => dimension(d.tw().as_mm()),
             Self::FlangeThickness => dimension(d.tf().as_mm()),
             Self::Fillet => dimension(d.r().as_mm()),
-            Self::Area => rounded(d.area().as_cm2(), AREA_ROUNDING, AREA_FIGURES),
+            Self::Area => rounded(d.area().as_cm2(), SECTION_AREA, SECTION_AREA_FIGURES),
             Self::UnitMass => property(d.unit_mass().as_kg_per_m()),
             Self::SecondMomentX => property(d.second_moment_x().as_cm4()),
             Self::SecondMomentY => property(d.second_moment_y().as_cm4()),
@@ -243,7 +241,7 @@ fn dimension(mm: f64) -> (Cell, SortKey) {
 
 /// 断面積のほかの断面性能と単位質量。有効数字 3 桁
 fn property(x: f64) -> (Cell, SortKey) {
-    rounded(x, PROPERTY_ROUNDING, PROPERTY_FIGURES)
+    rounded(x, SECTION_PROPERTY, SECTION_PROPERTY_FIGURES)
 }
 
 /// `rounding` で丸めた値を有効数字 `figures` 桁で書く。並べ替えは丸めた値で（表で同じに見える値は一覧の順）
