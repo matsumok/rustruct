@@ -1693,18 +1693,27 @@ impl BoltedSpliceOutcome {
             .map(|splice| origin_label(&splice.origin))
     }
 
-    /// 継手の姿図。部材は継手の部材で、ボルト配置は計算核の解から取る。理由があれば無い
+    /// 継手の姿図。部材は継手の部材で、ボルト配置と警告は計算核の解から取る。理由があれば無い
     pub fn figure(&self) -> Option<SpliceFigure> {
         let splice = self.splice.as_ref()?;
         let solution = self.solution.as_ref()?;
-        Some(SpliceFigure::new(splice, solution.layout()))
+        Some(SpliceFigure::new(
+            splice,
+            solution.layout(),
+            solution.warnings(),
+        ))
     }
 
-    /// 高さが `height` 以下の継手の姿図（抜粋の計算書）。理由があれば無い
+    /// 図と下の注記の行を合わせて高さが `height` 以下の継手の姿図（抜粋の計算書）。理由があれば無い
     fn figure_within(&self, height: f64) -> Option<SpliceFigure> {
         let splice = self.splice.as_ref()?;
         let solution = self.solution.as_ref()?;
-        Some(SpliceFigure::within(splice, solution.layout(), height))
+        Some(SpliceFigure::within(
+            splice,
+            solution.layout(),
+            solution.warnings(),
+            height,
+        ))
     }
 }
 
@@ -1935,7 +1944,8 @@ fn AddToList(
     }
 }
 
-/// 右の列の「継手の姿図（mm）」。図と注記、理由があれば図の代わりに「—」
+/// 右の列の「継手の姿図（mm）」。図と注記、理由があれば図の代わりに「—」。図の注記（内添板のフィレットへの
+/// 重なり）があれば、注記の先頭に警告として「!」を付けて置く
 #[component]
 fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
     rsx! {
@@ -1943,8 +1953,11 @@ fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
             Caption { "継手の姿図（mm）" }
             match figure {
                 Some(figure) => rsx! {
-                    Drawing { figure }
+                    Drawing { figure: figure.clone() }
                     Notes {
+                        if let Some(note) = figure.note {
+                            li { "! {note}" }
+                        }
                         li { "破線は見えない線" }
                         li { "ピッチ・ゲージは表「ボルト配置の寸法」" }
                     }
