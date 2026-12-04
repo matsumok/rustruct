@@ -504,31 +504,51 @@ pub enum Warning {
     ThinFlangePlate,
     /// ウェブ添板が 6 mm より薄い
     ThinWebPlate,
-    /// 内添板がフィレットに重なる（χ = cI − tw/2 − r < 0）。`overlap` は |χ|
+    /// 内添板がフィレットに重なり（χ = cI − tw/2 − r < 0）、重なり `overlap` = −χ が
+    /// [`CHAMFER_OVERLAP`] より小さい
     InnerPlateOverFillet { overlap: Length },
-    /// 第 1 ボルトと内添板の間 Lw が 55 mm より狭く、半ピッチずらしでない
+    /// 内添板がフィレットに [`CHAMFER_OVERLAP`] 以上重なり、面取りが要る。`overlap` は −χ
+    InnerPlateNeedsChamfer { overlap: Length },
+    /// 第 1 ボルトと内添板の間 Lw が [`standard::WEB_BOLT_CLEARANCE`] より狭く、半ピッチずらしでない
     WebBoltsNearInnerPlate,
     /// 呼び径が呼称幅の標準の組の外
     NonStandardBoltSize,
     /// はしあき・へりあきが 12·t か 150 mm を超える
     EdgeDistanceTooLarge,
+    /// 梁継手のウェブ添板のせい b3 が梁せい H の [`MIN_WEB_PLATE_DEPTH_RATIO`] 倍より小さい。柱継手には出さない
+    ShallowWebPlate,
 }
+
+/// 内添板がフィレットに重なるとき、面取りが要る重なりの下限
+pub const CHAMFER_OVERLAP: Length = Length::mm(2.0);
+
+/// 梁継手のウェブ添板のせい b3 の、梁せい H に対する比の下限
+pub const MIN_WEB_PLATE_DEPTH_RATIO: f64 = 0.6;
 
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ThinFlangePlate => f.write_str("フランジ添板が 9 mm より薄い"),
             Self::ThinWebPlate => f.write_str("ウェブ添板が 6 mm より薄い"),
-            Self::InnerPlateOverFillet { overlap } => write!(
+            Self::InnerPlateOverFillet { overlap } => {
+                write!(f, "内添板がフィレットに {} mm 重なる", mm(*overlap))
+            }
+            Self::InnerPlateNeedsChamfer { overlap } => write!(
                 f,
-                "内添板がフィレットに {} mm 重なる。2 mm 以上は面取りが要る",
+                "内添板がフィレットに {} mm 重なる。面取りが要る",
                 mm(*overlap)
             ),
-            Self::WebBoltsNearInnerPlate => {
-                f.write_str("第 1 ボルトと内添板の間が 55 mm より狭い。半ピッチずらしを考える")
-            }
+            Self::WebBoltsNearInnerPlate => write!(
+                f,
+                "第 1 ボルトと内添板の間が {} mm より狭い。半ピッチずらしを考える",
+                mm(standard::WEB_BOLT_CLEARANCE)
+            ),
             Self::NonStandardBoltSize => f.write_str("この呼称幅の標準の呼び径の外"),
             Self::EdgeDistanceTooLarge => f.write_str("縁端距離が大きすぎる"),
+            Self::ShallowWebPlate => write!(
+                f,
+                "ウェブ添板のせいが梁せいの {MIN_WEB_PLATE_DEPTH_RATIO} 倍より小さい"
+            ),
         }
     }
 }

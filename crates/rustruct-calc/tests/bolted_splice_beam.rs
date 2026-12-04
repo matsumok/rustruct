@@ -830,9 +830,10 @@ fn case_1_bolt_layout() {
 }
 
 /// 警告の文言。薄い添板は外添板 8・ウェブ添板 5。フィレットの重なりは r = 13、tw 9、内添板の幅 90 で
-/// χ = (100 − 90) − 4.5 − 13 = −7.5（g1/2 − cI = 60 − 10 = 50 ≥ 26 で置き方は正しい）。Lw は H-250×200×9×12、
-/// 内添板 9 で h2 = 226 − 18 = 208、ウェブ 2×1・Pc 120 で Lw = (208 − 120)/2 = 44 < 55。半ピッチずらしなら
-/// 出ない。縁端距離は外添板を長くして、はしあき 40 + (L − 410)/2 が 12·12 = 144 を超える L = 620
+/// χ = (100 − 90) − 4.5 − 13 = −7.5（g1/2 − cI = 60 − 10 = 50 ≥ 26 で置き方は正しい）、2 mm 以上なので面取り。
+/// Lw は H-250×200×9×12、内添板 9 で h2 = 226 − 18 = 208、ウェブ 2×1・Pc 120 で Lw = (208 − 120)/2 = 44 < 60。
+/// 半ピッチずらしなら出ない。ウェブ添板のせいは手計算 1 の b3 を 236 にして 236/400 = 0.59 < 0.6。
+/// 縁端距離は外添板を長くして、はしあき 40 + (L − 410)/2 が 12·12 = 144 を超える L = 620
 #[test]
 fn warnings_are_worded() {
     let texts = |w: &[Warning]| w.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -855,7 +856,7 @@ fn warnings_are_worded() {
     });
     assert_eq!(
         texts(&solve(&input).warnings),
-        ["内添板がフィレットに 7.5 mm 重なる。2 mm 以上は面取りが要る"]
+        ["内添板がフィレットに 7.5 mm 重なる。面取りが要る"]
     );
 
     let mut input = case_1();
@@ -869,7 +870,7 @@ fn warnings_are_worded() {
     input.web.plate.width = mm(180.0);
     assert_eq!(
         texts(&solve(&input).warnings),
-        ["第 1 ボルトと内添板の間が 55 mm より狭い。半ピッチずらしを考える"]
+        ["第 1 ボルトと内添板の間が 60 mm より狭い。半ピッチずらしを考える"]
     );
     input.web.shifted = true;
     input.web.plate.length = mm(230.0);
@@ -883,8 +884,82 @@ fn warnings_are_worded() {
     );
 
     let mut input = case_1();
+    input.web.plate.width = mm(236.0);
+    assert_eq!(
+        texts(&solve(&input).warnings),
+        ["ウェブ添板のせいが梁せいの 0.6 倍より小さい"]
+    );
+
+    let mut input = case_1();
     input.flange.outer.length = mm(620.0);
     assert_eq!(texts(&solve(&input).warnings), ["縁端距離が大きすぎる"]);
+}
+
+/// 内添板とフィレットの余裕 χ = cI − tw/2 − r の境。H-400×200×9×16（r = 13）、内添板の幅 b2 で cI = 100 − b2。
+/// b2 82.5 で χ = 17.5 − 4.5 − 13 = 0 は出ない。b2 84 で χ = −1.5 は重なるだけ。b2 84.5 で χ = −2 は面取りが要る
+#[test]
+fn inner_plate_overlap_needs_a_chamfer_from_2_mm() {
+    let warnings_with_inner_width = |width: f64| {
+        let mut input = case_1();
+        input.section = built_up_with_fillet(400.0, 200.0, 9.0, 16.0, 13.0);
+        input.flange.inner = Some(InnerPlate {
+            t: mm(12.0),
+            width: mm(width),
+        });
+        solve(&input).warnings
+    };
+    assert_eq!(warnings_with_inner_width(82.5), []);
+    assert_eq!(
+        warnings_with_inner_width(84.0),
+        [Warning::InnerPlateOverFillet { overlap: mm(1.5) }]
+    );
+    assert_eq!(
+        warnings_with_inner_width(84.5),
+        [Warning::InnerPlateNeedsChamfer { overlap: mm(2.0) }]
+    );
+    assert_eq!(
+        Warning::InnerPlateOverFillet { overlap: mm(1.5) }.to_string(),
+        "内添板がフィレットに 1.5 mm 重なる"
+    );
+}
+
+/// 手で入れた継手の Lw の警告の境は 60。H-250×200×9×12、内添板 9 で h2 = 208、ウェブ 2×1 で
+/// Lw = (208 − Pc)/2。Pc 88 で Lw = 60 は出ない。Pc 90 で Lw = 59 は出る
+#[test]
+fn web_bolts_near_the_inner_plate_below_60_mm() {
+    let warnings_with_row_pitch = |p_c: f64| {
+        let mut input = case_1();
+        input.section = built_up(250.0, 200.0, 9.0, 12.0);
+        input.flange.inner = Some(InnerPlate {
+            t: mm(9.0),
+            width: mm(80.0),
+        });
+        input.web.m_w = 2;
+        input.web.p_c = Some(mm(p_c));
+        input.web.plate.width = mm(180.0);
+        solve(&input).warnings
+    };
+    assert_eq!(warnings_with_row_pitch(88.0), []);
+    assert_eq!(
+        warnings_with_row_pitch(90.0),
+        [Warning::WebBoltsNearInnerPlate]
+    );
+}
+
+/// ウェブ添板のせい b3 と梁せい H の比の境は 0.6。手計算 1（H 400、ウェブ 4×1・Pc 60）の b3 を 240 にすると
+/// 240/400 = 0.6 で出ない。239 にすると出る（へりあき (239 − 180)/2 = 29.5 ≥ 26）
+#[test]
+fn web_plate_shallower_than_six_tenths_of_the_beam_depth() {
+    let warnings_with_web_plate_width = |b3: f64| {
+        let mut input = case_1();
+        input.web.plate.width = mm(b3);
+        solve(&input).warnings
+    };
+    assert_eq!(warnings_with_web_plate_width(240.0), []);
+    assert_eq!(
+        warnings_with_web_plate_width(239.0),
+        [Warning::ShallowWebPlate]
+    );
 }
 
 /// 存在応力の空欄は不正にしない

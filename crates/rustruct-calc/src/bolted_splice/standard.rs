@@ -30,12 +30,9 @@ pub const SHIFT_EXTRA_LENGTH: Length = Length::mm(60.0);
 pub const CLEARANCE_MAX: Length = Length::mm(20.0);
 /// 内添板が無いフランジの呼称幅の上限
 pub const OUTER_PLATE_ONLY_WIDTH: Length = Length::mm(125.0);
-/// 第 1 ボルトと内添板の間 Lw の下限。梁継手の標準の決め方はこれをあけてウェブのボルトを並べ、
-/// 決めた配列でこれより狭ければ半ピッチずらしにする。手で入れた継手では警告の境
-pub const WEB_BOLT_CLEARANCE: Length = Length::mm(55.0);
-/// 柱継手の標準の決め方で、一番外のボルトと内添板の間 Lw の下限。これをあけてウェブのボルトを並べ、
-/// 決めた配列でこれより狭ければ半ピッチずらしにする
-pub const COLUMN_WEB_BOLT_CLEARANCE: Length = Length::mm(60.0);
+/// 第 1 ボルト（一番外のボルト）と内添板の間 Lw の下限。梁継手・柱継手の標準の決め方はこれをあけてウェブの
+/// ボルトを並べ、決めた配列でこれより狭ければ半ピッチずらしにする。手で入れた継手では警告の境
+pub const WEB_BOLT_CLEARANCE: Length = Length::mm(60.0);
 
 /// 呼称幅ごとの標準の値の行。
 struct WidthRow {
@@ -760,7 +757,7 @@ impl Rules {
     /// `min_bolts` より少ない配列は飛ばす
     fn column_web_bolts(&self, h2: f64, ze_w: f64, min_bolts: u32) -> Result<WebBolts, OutOfRange> {
         let rows_within = |room: f64| (room / ROW_PITCHES[0]).floor() + 1.0;
-        let usual = rows_within(h2 - 2.0 * COLUMN_WEB_BOLT_CLEARANCE.as_mm());
+        let usual = rows_within(h2 - 2.0 * WEB_BOLT_CLEARANCE.as_mm());
         let widened = rows_within(h2 - 2.0 * WEB_PLATE_EDGE);
         let moment = ze_w * self.f;
         for n in 2u32.. {
@@ -794,18 +791,10 @@ impl Rules {
         unreachable!("n を増やせば nW は 6 を超える")
     }
 
-    /// 一番外のボルトと内添板の間 Lw の下限 [mm]。梁継手は 55、柱継手は 60
-    fn web_bolt_clearance(&self) -> f64 {
-        match self.member {
-            Member::Beam => WEB_BOLT_CLEARANCE.as_mm(),
-            Member::Column => COLUMN_WEB_BOLT_CLEARANCE.as_mm(),
-        }
-    }
-
-    /// せい方向のピッチ Pc。P = (h2 − 2·Lw の下限)/(mW − 1)（梁継手は (h2 − 110)、柱継手は (h2 − 120)）が
-    /// 90 未満は 60、120 未満は 90、ほかは 120（mW ≥ 2）
+    /// せい方向のピッチ Pc。P = (h2 − 2·Lw の下限)/(mW − 1) = (h2 − 120)/(mW − 1) が 90 未満は 60、
+    /// 120 未満は 90、ほかは 120（mW ≥ 2）
     fn row_pitch(&self, h2: f64, m_w: u32) -> f64 {
-        let p = (h2 - 2.0 * self.web_bolt_clearance()) / f64::from(m_w - 1);
+        let p = (h2 - 2.0 * WEB_BOLT_CLEARANCE.as_mm()) / f64::from(m_w - 1);
         ROW_PITCHES
             .iter()
             .rev()
@@ -891,7 +880,7 @@ impl Rules {
             m_w: bolts.m_w,
             n_w: bolts.n_w,
             p_c: bolts.p_c.map(mm),
-            shifted: (h2 - bolts.span()) / 2.0 < self.web_bolt_clearance(),
+            shifted: (h2 - bolts.span()) / 2.0 < WEB_BOLT_CLEARANCE.as_mm(),
             plate: WebPlate {
                 t: mm(decided.t3),
                 width: mm(self.web_plate_width(bolts)),

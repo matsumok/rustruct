@@ -12,7 +12,7 @@ use rustruct_calc::bolted_splice::column::{
     ColumnDemandRatios, ColumnSpliceInput, ColumnSpliceSolution, ShearRatio, check, evaluate,
     evaluate_with,
 };
-use rustruct_calc::bolted_splice::{Field, Readings, Reason, SectionInput};
+use rustruct_calc::bolted_splice::{Field, Readings, Reason, SectionInput, Warning};
 use rustruct_types::bolted_splice::{
     BoltSpec, Choice, FlangeForceRounding, FlangeSplice, ForceSet, Forces, InnerPlate, Method,
     Origin, OuterPlate, SectionDims, SectionRef, StandardSpliceRow, StandardSpliceTable,
@@ -1440,4 +1440,15 @@ fn zero_share_has_no_web_share_ratio_in_a_column() {
     assert_eq!(at("ρNw"), at("ρNf") + 1);
     let at_half = solve(&input);
     assert!(at_half.shown.ratios.web_share.is_some());
+}
+
+/// ウェブ添板のせいと部材のせいの比の警告は梁継手だけ。手計算の継手の b3 を 296 にすると
+/// 296/500 = 0.592 < 0.6（へりあき (296 − 240)/2 = 28 = emin）。同じ寸法の梁継手には出て、柱継手には出ない
+#[test]
+fn shallow_web_plate_is_warned_only_for_beams() {
+    let mut input = case();
+    input.web.plate.width = mm(296.0);
+    let as_beam = beam::evaluate(&beam::check(&BeamSpliceInput::from(&input)).expect("検査を通る"));
+    assert!(as_beam.warnings.contains(&Warning::ShallowWebPlate));
+    assert!(!solve(&input).warnings.contains(&Warning::ShallowWebPlate));
 }
