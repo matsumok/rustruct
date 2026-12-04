@@ -4,11 +4,12 @@
 mod common;
 use common::assert_close;
 use rustruct_types::h_section::{
-    AREA_ROUNDING, Availability, HDimension, HPlate, HSection, HSectionError, HSectionList,
-    HSeries, ListedHSection, Member, Rank,
+    Availability, HDimension, HPlate, HSection, HSectionError, HSectionList, HSeries,
+    ListedHSection, Member, Rank,
 };
 use rustruct_types::quantity::{Length, Stress};
 use rustruct_types::rounding::{Mode, Rounding};
+use rustruct_types::rounding_rules::SECTION_AREA;
 use rustruct_types::steel::SteelClass;
 
 fn count(list: HSectionList, keep: impl Fn(ListedHSection) -> bool) -> usize {
@@ -437,7 +438,7 @@ fn moduli_and_radii_follow_from_the_second_moments_on_every_listed_section() {
             );
             assert_close(
                 s.unit_mass().as_kg_per_m(),
-                7.85e-3 * AREA_ROUNDING.apply(s.area().as_mm2()),
+                7.85e-3 * SECTION_AREA.apply(s.area().as_mm2()),
                 &format!("{name} の w"),
             );
             assert!(

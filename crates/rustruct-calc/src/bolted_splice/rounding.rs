@@ -20,10 +20,9 @@ pub const DESIGN_SHEAR_AREA: Rounding = Rounding::significant(4, Mode::HalfUp);
 pub const DESIGN_AREA: Rounding = Rounding::significant(4, Mode::HalfUp);
 /// 柱の弱軸の設計用断面係数 dZy（cm³）の表示。有効 3 桁、規則 B（ADR bolted-splice-0006）
 pub const DESIGN_WEAK_SECTION_MODULUS: Rounding = Rounding::significant(3, Mode::HalfUp);
-/// 断面性能の断面積（A・Af、cm²）の表示。有効 4 桁、規則 A（ADR bolted-splice-0004）
-pub const SECTION_AREA: Rounding = Rounding::significant(4, Mode::HalfEven);
-/// 断面積でない断面性能（cm³・cm⁴・cm）の表示。有効 3 桁、規則 A（ADR bolted-splice-0004）
-pub const SECTION_PROPERTY: Rounding = Rounding::significant(3, Mode::HalfEven);
+/// 断面性能の表示の規則（断面積は有効 4 桁、それ以外は有効 3 桁、規則 A。ADR bolted-splice-0004）は形鋼の
+/// Tool をまたぐ規則で、`rustruct-types` の `rounding_rules` に置く。ここから同じ名前で呼べるようにする
+pub use rustruct_types::rounding_rules::{SECTION_AREA, SECTION_PROPERTY};
 /// 耐力（My・Qy・Ny・Myy・Mu・Mp・Rs、kN·m・kN）の表示。有効 3 桁に切り捨て。長期は短期の丸めない値 / 1.5 を
 /// 切り捨てる（ADR bolted-splice-0004）
 pub const CAPACITY: Rounding = Rounding::significant(3, Mode::Down);

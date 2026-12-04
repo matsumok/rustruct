@@ -11,7 +11,7 @@ use std::f64::consts::PI;
 use std::fmt;
 
 use crate::quantity::{Area, Length, LinearMass, SecondMomentOfArea, SectionModulus, Stress};
-use crate::rounding::{Mode, Rounding};
+use crate::rounding_rules::{SECTION_AREA, SECTION_AREA_FOR_RADIUS};
 use crate::steel::{SteelClass, SteelGrade};
 
 /// H 形鋼の断面の寸法。寸法の規則（H・B・tw・tF が正、r が 0 以上、tw < B、2·tF < H）は
@@ -137,15 +137,6 @@ impl HSection {
 /// 鋼材の密度 7.85 × 10⁻³ kg/(m·mm²)。断面積 1 mm² の材が長さ 1 m で持つ質量
 const STEEL_KG_PER_M_PER_MM2: f64 = 7.85e-3;
 
-/// 断面積の表示の桁（有効数字）
-pub const AREA_FIGURES: u32 = 4;
-
-/// 断面積の表示の丸め: 有効数字 4 桁、JIS Z 8401 の規則 A。単位質量はこの桁に丸めた A から出す
-pub const AREA_ROUNDING: Rounding = Rounding::significant(AREA_FIGURES, Mode::HalfEven);
-
-/// 断面二次半径の A の丸め: 1 mm²（0.01 cm²）、JIS Z 8401 の規則 A
-const RADIUS_AREA_ROUNDING: Rounding = Rounding::places(0, Mode::HalfEven);
-
 /// フランジとウェブの付け根の 1 つのフィレット。板の面の交点から r × r の正方形から、
 /// 半径 r の四分円を除いた形。4 隅とも同じ形で、板の和に足す
 struct Fillet {
@@ -203,15 +194,15 @@ impl HSection {
         Area::mm2(2.0 * b * tf + tw * self.web_height() + 4.0 * self.fillet().area)
     }
 
-    /// 単位質量 w = 7.85 × 10⁻³ kg/(m·mm²) × A。A は表示の桁（[`AREA_ROUNDING`]、有効数字 4 桁）に丸めた値。
+    /// 単位質量 w = 7.85 × 10⁻³ kg/(m·mm²) × A。A は表示の桁（[`SECTION_AREA`]、有効数字 4 桁）に丸めた値。
     /// 丸めるのは A だけで、w は丸めない
     pub fn unit_mass(self) -> LinearMass {
-        LinearMass::kg_per_m(STEEL_KG_PER_M_PER_MM2 * AREA_ROUNDING.apply(self.area().as_mm2()))
+        LinearMass::kg_per_m(STEEL_KG_PER_M_PER_MM2 * SECTION_AREA.apply(self.area().as_mm2()))
     }
 
     /// 断面二次半径に使う A [mm²]。1 mm² に丸めた値
     fn area_for_radius(self) -> f64 {
-        RADIUS_AREA_ROUNDING.apply(self.area().as_mm2())
+        SECTION_AREA_FOR_RADIUS.apply(self.area().as_mm2())
     }
 
     /// 強軸の断面二次モーメント Ix = B·H³/12 − (B − tw)·h³/12 + 4·(if + af·(h/2 − cf)²)
