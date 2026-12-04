@@ -701,6 +701,9 @@
   .text-ink {
     color: var(--color-ink);
   }
+  .text-line-strong {
+    color: var(--color-line-strong);
+  }
   .text-muted {
     color: var(--color-muted);
   }
@@ -732,6 +735,11 @@
   .outline-none {
     --tw-outline-style: none;
     outline-style: none;
+  }
+  .\*\:flex-1 {
+    :is(& > *) {
+      flex: 1;
+    }
   }
   .\*\:not-last\:mr-3 {
     :is(& > *) {

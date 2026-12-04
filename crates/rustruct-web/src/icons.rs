@@ -129,6 +129,20 @@ pub fn ChevronUpIcon(class: &'static str) -> Element {
     }
 }
 
+/// 上下（`chevron--sort`）。並べ替えられる表の、並べていない列の見出しの印
+#[component]
+pub fn ChevronSortIcon(class: &'static str) -> Element {
+    rsx! {
+        Icon {
+            class: "{class}",
+            paths: &[
+                ("M16 28 9 21 10.41 19.59 16 25.17 21.59 19.59 23 21 16 28z", ""),
+                ("M16 4 23 11 21.59 12.41 16 6.83 10.41 12.41 9 11 16 4z", ""),
+            ],
+        }
+    }
+}
+
 /// チェック（`checkmark`）。Sheet のチェックの欄のオンの印
 #[component]
 pub fn CheckIcon(class: &'static str) -> Element {

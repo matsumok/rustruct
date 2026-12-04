@@ -406,7 +406,7 @@ impl Field for SpliceField {
             Self::RolledSection => (
                 "断面",
                 Kind::Candidates {
-                    candidates: CandidateList(rolled_candidates),
+                    candidates: section_candidates(HSectionList::Rolled),
                     initial: Some(INITIAL_ROLLED_SECTION),
                     empty: NO_SECTION,
                 },
@@ -414,7 +414,7 @@ impl Field for SpliceField {
             Self::FixedOuterSection => (
                 "断面",
                 Kind::Candidates {
-                    candidates: CandidateList(fixed_outer_candidates),
+                    candidates: section_candidates(HSectionList::FixedOuter),
                     initial: None,
                     empty: NO_SECTION,
                 },
@@ -745,6 +745,15 @@ fn force_rows(member: Member) -> Vec<Row<SpliceField>> {
         rows.push(vec![S::LongAxial, S::ShortAxial].into());
     }
     rows
+}
+
+/// 一覧 `list` の断面の候補の一覧。断面の欄と、Data の H 形鋼のページの表の行を絞る欄が同じ一覧を引く
+/// （当てる文字の下ごしらえは一覧ごとに 1 回。`CandidateList::prepared`）
+pub(crate) fn section_candidates(list: HSectionList) -> CandidateList {
+    match list {
+        HSectionList::Rolled => CandidateList(rolled_candidates),
+        HSectionList::FixedOuter => CandidateList(fixed_outer_candidates),
+    }
 }
 
 /// 圧延 H 形鋼の一覧の候補。呼称（`400×200`）でも当たるので、呼称で打つと裏サイズも残る

@@ -369,9 +369,16 @@ fn concrete_allowable_stresses_line_up_the_points() {
     );
 }
 
-/// H 形鋼のページの一覧の表（最初の表）の本体
+/// H 形鋼のページの一覧の表（見出しの行のある最初の表。上の絞り込みの欄の Sheet には無い）
+fn h_section_table(html: &str) -> &str {
+    let head = html.find("<thead").expect("一覧の表がある");
+    let start = html[..head].rfind("<table").expect("thead は表の中");
+    element(&html[start..], "table")
+}
+
+/// H 形鋼のページの一覧の表の本体
 fn h_section_body(html: &str) -> &str {
-    let table = element(html, "table");
+    let table = h_section_table(html);
     &table[table.find("<tbody").expect("tbody がある")..]
 }
 
@@ -380,16 +387,35 @@ fn h_sections_page_opens_on_jis_with_its_85_sections_in_the_list_order() {
     let html = render_path("/data/h-sections");
     assert_eq!(
         count_tags(&html, "button", &[("aria-pressed", "true")]),
-        1,
-        "押されている切り替えが 1 つでない: {html}"
+        2,
+        "押されているものが一覧と級の切り替えに 1 つずつでない: {html}"
     );
     assert_in_order(
         &html,
-        &["aria-pressed=true", ">JIS<", "aria-pressed=false", ">SH<"],
+        &[
+            "aria-pressed=true",
+            ">JIS<",
+            "aria-pressed=false",
+            ">SH<",
+            "aria-pressed=true",
+            ">400 級<",
+            "aria-pressed=false",
+            ">490 級<",
+        ],
     );
     assert_in_order(
         &text_of(&html),
-        &["H 形鋼", "JIS", "SH", "圧延 H 形鋼", "断面"],
+        &[
+            "H 形鋼",
+            "JIS",
+            "SH",
+            "400 級",
+            "490 級",
+            "断面",
+            "85 断面",
+            "圧延 H 形鋼",
+            "断面",
+        ],
     );
     let body = h_section_body(&html);
     assert_eq!(count_tags(body, "tr", &[]), 85, "{body}");
@@ -441,27 +467,27 @@ fn the_first_h_section_row_shows_the_values_of_rustruct_types_rounded() {
         ]
         .map(|x| rounded(x, 3)),
     );
-    for class in [SteelClass::C400, SteelClass::C490] {
-        for member in [Member::Column, Member::Beam] {
-            let rank = d
-                .width_thickness_rank(member, class)
-                .expect("一覧の断面は種別を持つ");
-            cells.push(rank.symbol().to_string());
-        }
+    for member in [Member::Column, Member::Beam] {
+        let rank = d
+            .width_thickness_rank(member, SteelClass::C400)
+            .expect("一覧の断面は種別を持つ");
+        cells.push(rank.symbol().to_string());
     }
     let html = render_path("/data/h-sections");
     let body = h_section_body(&html);
     let first_row = element(body, "tr");
+    assert_eq!(count_tags(first_row, "td", &[]), 20, "{first_row}");
     let cells: Vec<String> = cells.iter().map(|c| format!(">{c}<")).collect();
     let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
     assert_in_order(first_row, &cells);
 }
 
-/// 一覧の表は、見出しがまとまりの行と列の行の 2 行で、列の見出しが並べ替えのボタン
+/// 一覧の表は、見出しがまとまりの行と列の行の 2 行で、列の見出しが並べ替えのボタン。種別は初めの級（400 級）
+/// の柱と梁だけ。どの見出しにも並べ替えられる印がある
 #[test]
 fn h_section_table_heads_group_the_columns_and_are_sort_buttons() {
     let html = render_path("/data/h-sections");
-    let table = element(&html, "table");
+    let table = h_section_table(&html);
     let head = &table[..table.find("<tbody").expect("tbody がある")];
     assert_in_order(
         &text_of(head),
@@ -477,7 +503,6 @@ fn h_section_table_heads_group_the_columns_and_are_sort_buttons() {
             "断面係数（cm³）",
             "塑性断面係数（cm³）",
             "幅厚比種別 400 級",
-            "幅厚比種別 490 級",
             "H",
             "B",
             "tw",
@@ -493,19 +518,32 @@ fn h_section_table_heads_group_the_columns_and_are_sort_buttons() {
             "Zpy",
             "柱",
             "梁",
-            "柱",
-            "梁",
         ],
     );
+    assert!(!head.contains("490 級"), "{head}");
     assert_eq!(
         count_tags(head, "button", &[("type", "button")]),
-        22,
+        20,
         "{head}"
     );
+    assert_eq!(head.matches("<svg").count(), 20, "{head}");
     assert!(
         !head.contains("aria-sort"),
         "SSG の HTML が並べ替えている: {head}"
     );
+}
+
+/// 行の印は記号だけ。記号の意味は表の下の凡例で言う
+#[test]
+fn h_section_rows_mark_with_symbols_only() {
+    let html = render_path("/data/h-sections");
+    let body = text_of(h_section_body(&html));
+    for word in ["裏", "要相談"] {
+        assert!(!body.contains(word), "行に「{word}」がある: {body}");
+    }
+    for symbol in ["*", "△", "▲"] {
+        assert!(body.contains(symbol), "行に「{symbol}」が無い: {body}");
+    }
 }
 
 #[test]
@@ -514,9 +552,9 @@ fn h_sections_page_explains_the_marks_and_ranks_and_shows_the_formulas() {
     assert_in_order(
         &text,
         &[
-            "裏: 裏サイズ",
-            "要相談: 常時は圧延しておらず",
-            "要相談（SS・SM）: ",
+            "* 裏サイズ。",
+            "△ 要相談。常時は圧延しておらず",
+            "▲ 要相談で、SS 材・SM 材でだけ作られる断面",
             "JIS Z 8401 の規則 A",
             "幅厚比種別は、フランジの b/tF（b = B/2）とウェブの d/tw（d = H − 2·tF）",
             "F は 400 級が SN400B、490 級が SN490B",

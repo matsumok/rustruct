@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use dioxus::prelude::*;
 use numerus::{FIGURE_SPACE, point_pads};
 
-use crate::icons::{ChevronIcon, ChevronUpIcon};
+use crate::icons::{ChevronIcon, ChevronSortIcon, ChevronUpIcon};
 
 /// 本文の列を並べる（ui-decisions「列の単位」）。iPad・PC では1単位（`width-column`）の列と区切りを横に並べ、
 /// 間は tokens の `layout` の `gap`（iPad `space-4`、PC `space-9`。区切りの線の左右が同じ空きになる）。スマホでは縦に積み、間は `space-8`
@@ -165,25 +165,37 @@ pub(crate) fn Table(
             at: r,
         })
         .collect();
-    draw(&columns, lines, fixed, None)
+    draw(&columns, lines, fixed, None, None)
 }
 
 /// 列の見出しで並べ替えられる表示用の表（README「表」、ADR site-0023）。形は `Table` と同じで、列の見出しが
 /// 押せるボタンになる。押すとその列の昇順、もう一度で降順、もう一度で一覧の順（`rows` の順）に戻る
 /// （`Sort::after_press`）。並べ方は表が持ち、行が替わっても（一覧を切り替えても）同じ列と向きのまま。
-/// SSG の HTML は一覧の順で、並べ替えは WASM が起きてから。行は `SortableRow::key` を key にして描く
+/// SSG の HTML は一覧の順で、並べ替えは WASM が起きてから。行は `SortableRow::key` を key にして描く。
+///
+/// `shown` があれば、行をそれで絞る（[`Shown`]）。見せない行は `hidden` で隠すだけで描いたまま残し、
+/// 見せるかが替わった行だけを描き直す（表は描き直さない）
 #[component]
-pub(crate) fn SortableTable(columns: Vec<TableColumn>, rows: Vec<SortableRow>) -> Element {
+pub(crate) fn SortableTable(
+    columns: Vec<TableColumn>,
+    rows: Vec<SortableRow>,
+    #[props(default)] shown: Option<Shown>,
+) -> Element {
     let mut sort = use_signal(|| None::<Sort>);
     rsx! {
         SortedTable {
             columns,
             rows,
             sort: sort(),
+            shown,
             onsort: move |column| sort.set(Sort::after_press(sort(), column)),
         }
     }
 }
+
+/// 表の行のうち見せる行。一覧の順（`rows` の順）の番号ごとに見せるかで、並びより後ろの行（まだ見せるかを
+/// 決めていない行）は見せない
+pub(crate) type Shown = ReadSignal<Vec<bool>>;
 
 /// `SortableTable` の、並べ方 `sort` を受けて描く側。見出しを押すと `onsort` に列の番号を渡す
 #[component]
@@ -191,6 +203,7 @@ fn SortedTable(
     columns: Vec<TableColumn>,
     rows: Vec<SortableRow>,
     sort: Option<Sort>,
+    shown: Option<Shown>,
     onsort: EventHandler<usize>,
 ) -> Element {
     debug_assert!(
@@ -216,7 +229,13 @@ fn SortedTable(
             at: r,
         })
         .collect();
-    draw(&columns, lines, false, Some(Sorting { sort, onsort }))
+    draw(
+        &columns,
+        lines,
+        false,
+        Some(Sorting { sort, onsort }),
+        shown,
+    )
 }
 
 /// 列の見出しで並べ替えられる表の 1 行
@@ -293,12 +312,14 @@ struct Sorting {
     onsort: EventHandler<usize>,
 }
 
-/// 表を描く。`lines` は描く順の行。小数点の埋めは一覧のすべての行から列ごとに決め、並べ替えても変わらない
+/// 表を描く。`lines` は描く順の行。小数点の埋めは一覧のすべての行から列ごとに決め、並べ替えても変わらない。
+/// `shown` があれば、見せない行を隠す（[`BodyRow`]）
 fn draw(
     columns: &[TableColumn],
     lines: Vec<Line<'_>>,
     fixed: bool,
     sorting: Option<Sorting>,
+    shown: Option<Shown>,
 ) -> Element {
     let mut by_list: Vec<&Line<'_>> = lines.iter().collect();
     by_list.sort_by_key(|line| line.at);
@@ -330,12 +351,13 @@ fn draw(
             }
             tbody {
                 for line in lines {
-                    tr {
+                    BodyRow {
                         key: "{line.key}",
-                        class: "border-b border-line *:first:sticky *:first:left-0 *:first:bg-paper",
-                        for (c, cell) in line.cells.iter().enumerate() {
-                            {body_cell(columns[c].kind, cell, pads[c][line.at])}
-                        }
+                        kinds: columns.iter().map(|column| column.kind).collect::<Vec<_>>(),
+                        cells: line.cells.to_vec(),
+                        pads: pads.iter().map(|pads| pads[line.at]).collect::<Vec<_>>(),
+                        at: line.at,
+                        shown,
                     }
                 }
             }
@@ -347,6 +369,30 @@ fn draw(
         }
     } else {
         table
+    }
+}
+
+/// 本体の 1 行。`kinds` は列の種類、`pads` は列ごとの小数点の埋め、`at` は一覧の順での番号。`shown` で見せない
+/// 行は `hidden` で隠す。見せるかは行ごとに引くので、替わった行だけを描き直す
+#[component]
+fn BodyRow(
+    kinds: Vec<Kind>,
+    cells: Vec<Cell>,
+    pads: Vec<usize>,
+    at: usize,
+    shown: Option<Shown>,
+) -> Element {
+    let hidden = use_memo(use_reactive!(|at, shown| {
+        shown.is_some_and(|shown| !shown.read().get(at).copied().unwrap_or(false))
+    }));
+    rsx! {
+        tr {
+            class: "border-b border-line *:first:sticky *:first:left-0 *:first:bg-paper",
+            hidden: hidden(),
+            for (c, cell) in cells.iter().enumerate() {
+                {body_cell(kinds[c], cell, pads[c])}
+            }
+        }
     }
 }
 
@@ -499,8 +545,9 @@ fn aria_sort(sorting: Option<Sorting>, column: usize) -> Option<&'static str> {
 
 /// 並べ替えられる列の見出しのボタン。中身（見出しの文字）と向きの印（昇順は `chevron--up`、降順は
 /// `chevron--down`、`size-4` の muted）を `space-1` 離して並べる。印は揃える端と逆の側に置き（名前の列は
-/// 文字の右、数値の列は文字の左）、文字を列の値と同じ端に揃える。並べていない列は印の場所を空けておき、
-/// 並べ替えで見出しの幅が変わらないようにする。フォーカスは Tab で来たときだけ `ink` の輪
+/// 文字の右、数値の列は文字の左）、文字を列の値と同じ端に揃える。並べていない列は、並べ替えられることを
+/// 示す上下の印（`chevron--sort`、`size-4` の `line-strong`）を同じ場所に薄く置く（スマホでも見出しが押せると
+/// 分かるように。並べ替えで見出しの幅は変わらない）。フォーカスは Tab で来たときだけ `ink` の輪
 #[component]
 fn SortButton(sorting: Sorting, column: usize, left: bool, children: Element) -> Element {
     let mark = match sorting.sort {
@@ -517,7 +564,7 @@ fn SortButton(sorting: Sorting, column: usize, left: bool, children: Element) ->
             ChevronIcon { class: "size-4 shrink-0 text-muted" }
         },
         _ => rsx! {
-            span { class: "size-4 shrink-0", "aria-hidden": "true" }
+            ChevronSortIcon { class: "size-4 shrink-0 text-line-strong" }
         },
     };
     rsx! {
@@ -1025,30 +1072,53 @@ mod tests {
         assert_eq!(sorted(&keys, Direction::Descending), [2, 1, 0, 3]);
     }
 
+    /// 並べ方 `sort` で描く表。`shown` があれば、一覧の順の番号ごとに見せるかをそれで渡す
     #[component]
-    fn Sorted(columns: Vec<TableColumn>, rows: Vec<SortableRow>, sort: Option<Sort>) -> Element {
+    fn Sorted(
+        columns: Vec<TableColumn>,
+        rows: Vec<SortableRow>,
+        sort: Option<Sort>,
+        shown: Option<Vec<bool>>,
+    ) -> Element {
+        let flags = use_signal(|| shown.clone().unwrap_or_default());
         rsx! {
             SortedTable {
                 columns,
                 rows,
                 sort,
+                shown: shown.is_some().then(|| ReadSignal::from(flags)),
                 onsort: |_| {},
             }
         }
     }
 
     fn render_sorted(rows: Vec<SortableRow>, sort: Option<Sort>) -> String {
+        render_shown(rows, sort, None)
+    }
+
+    fn render_shown(
+        rows: Vec<SortableRow>,
+        sort: Option<Sort>,
+        shown: Option<Vec<bool>>,
+    ) -> String {
         let mut dom = VirtualDom::new_with_props(
             Sorted,
             SortedProps {
                 columns: vec![TableColumn::name("断面"), TableColumn::number("A")],
                 rows,
                 sort,
+                shown,
             },
         );
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
     }
+
+    /// 並べていない列の見出しの印（`chevron--sort`）の path の頭
+    const SORTABLE_MARK: &str = "M16 28 9 21";
+
+    /// 降順の印（`chevron--down`）の path の頭
+    const DESCENDING_MARK: &str = "M16 22 6 12";
 
     fn sortable_rows() -> Vec<SortableRow> {
         [
@@ -1066,20 +1136,23 @@ mod tests {
         .collect()
     }
 
-    /// 見出しはボタンで、並べていないときは一覧の順に描き、`aria-sort` も印も無い
+    /// 見出しはボタンで、並べていないときは一覧の順に描き、`aria-sort` は無く、どの見出しにも並べ替えられる
+    /// ことを示す上下の印がある
     #[test]
-    fn a_sortable_table_draws_the_list_order_with_buttons_and_no_marks_until_sorted() {
+    fn a_sortable_table_draws_the_list_order_with_buttons_and_sortable_marks_until_sorted() {
         let html = render_sorted(sortable_rows(), None);
         assert_eq!(html.matches("<button").count(), 2, "{html}");
         assert!(!html.contains("aria-sort"), "{html}");
-        assert!(!html.contains("<svg"), "{html}");
+        assert_eq!(html.matches("<svg").count(), 2, "{html}");
+        assert_eq!(html.matches(SORTABLE_MARK).count(), 2, "{html}");
         assert_eq!(
             text_of(&html[html.find("<tbody").unwrap()..]),
             format!("a12.7{FIGURE_SPACE}b1.25c1,140{FIGURE_SPACE}{FIGURE_SPACE}{FIGURE_SPACE}")
         );
     }
 
-    /// 並べた列の見出しにだけ `aria-sort` と印。小数点の埋めは行について動く
+    /// 並べた列の見出しにだけ `aria-sort` と向きの印。ほかの列は並べ替えられる印のまま。小数点の埋めは行に
+    /// ついて動く
     #[test]
     fn a_sorted_column_is_marked_and_its_rows_follow_the_order() {
         let html = render_sorted(
@@ -1090,11 +1163,39 @@ mod tests {
             }),
         );
         assert_eq!(html.matches("aria-sort").count(), 1, "{html}");
-        assert_in_order(&html, &["断面", "aria-sort=\"descending\"", "<svg", "A"]);
+        assert_in_order(
+            &html,
+            &[
+                "断面",
+                SORTABLE_MARK,
+                "aria-sort=\"descending\"",
+                DESCENDING_MARK,
+                "A",
+            ],
+        );
+        assert_eq!(html.matches(SORTABLE_MARK).count(), 1, "{html}");
         assert_eq!(
             text_of(&html[html.find("<tbody").unwrap()..]),
             format!("c1,140{FIGURE_SPACE}{FIGURE_SPACE}{FIGURE_SPACE}a12.7{FIGURE_SPACE}b1.25")
         );
+    }
+
+    /// 見せない行は `hidden` で隠し、描いたまま残す。見せる行の数で並べ替えの順は変わらない
+    #[test]
+    fn rows_left_out_are_hidden_and_kept_in_order() {
+        let html = render_shown(sortable_rows(), None, Some(vec![true, false, true]));
+        let body = &html[html.find("<tbody").unwrap()..];
+        assert_eq!(body.matches("<tr").count(), 3, "{body}");
+        assert_eq!(body.matches(" hidden").count(), 1, "{body}");
+        assert_in_order(body, &[">a<", " hidden", ">b<", ">c<"]);
+    }
+
+    /// 見せるかが決まっていない行（`shown` より後ろの行）も隠す
+    #[test]
+    fn rows_beyond_the_flags_are_hidden() {
+        let html = render_shown(sortable_rows(), None, Some(vec![true]));
+        let body = &html[html.find("<tbody").unwrap()..];
+        assert_eq!(body.matches(" hidden").count(), 2, "{body}");
     }
 
     fn assert_in_order(haystack: &str, needles: &[&str]) {
