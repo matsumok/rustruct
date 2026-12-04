@@ -85,6 +85,8 @@ struct Driver {
     ids: HashMap<String, ElementId>,
     /// 事件の名前 → それを聞く要素
     listeners: HashMap<String, Vec<ElementId>>,
+    /// 描き直しの後に、描画の合間と手の空きを待つ処理を進めるか
+    passes_time: bool,
 }
 
 impl Driver {
@@ -93,8 +95,23 @@ impl Driver {
         Self::with_lists(list, Vec::new(), initial)
     }
 
+    /// `list` の欄を、値 `initial` で描いて WASM が起きた直後まで進める。この欄は描画の合間も手の空きも
+    /// 来ないので、裏で描く行は描かれず、絞り込みの残りも進まない
+    fn just_awake(list: fn() -> Vec<Candidate>, initial: &str) -> Self {
+        Self::start(list, Vec::new(), initial, false)
+    }
+
     /// `list` の欄を、入れ替わる一覧 `lists` と値 `initial` で描いて WASM が起きた後まで進める
     fn with_lists(list: fn() -> Vec<Candidate>, lists: Vec<CandidateList>, initial: &str) -> Self {
+        Self::start(list, lists, initial, true)
+    }
+
+    fn start(
+        list: fn() -> Vec<Candidate>,
+        lists: Vec<CandidateList>,
+        initial: &str,
+        passes_time: bool,
+    ) -> Self {
         set_event_converter(Box::new(SerializedHtmlEventConverter));
         let mut dom = VirtualDom::new_with_props(
             Field,
@@ -109,6 +126,7 @@ impl Driver {
             dom,
             ids: HashMap::new(),
             listeners: HashMap::new(),
+            passes_time,
         };
         driver.record(edits);
         driver.settle();
@@ -144,7 +162,7 @@ impl Driver {
             let edits = self.dom.render_immediate_to_vec();
             let quiet = edits.edits.is_empty();
             self.record(edits);
-            if quiet && !later::pass() {
+            if quiet && !(self.passes_time && later::pass()) {
                 return;
             }
         }
@@ -662,4 +680,27 @@ fn a_list_the_field_switches_to_is_drawn_beforehand() {
     field.tap("H-1001");
     assert_eq!(field.value(), "H-1001");
     assert_eq!(field.attribute("value").as_deref(), Some("H-1001"));
+}
+
+/// 裏の描画が済む前に開いても、当たる行の最初の 30 行がすぐ出る。打っても、当たる行がすぐ出る
+#[test]
+fn opening_before_the_rows_are_drawn_shows_the_first_thirty_at_once() {
+    let mut field = Driver::just_awake(long, "H-1000");
+    assert_eq!(drawn(&field.html()), 0);
+    field.click();
+    assert_eq!(field.names(), matching(&long(), "")[..30]);
+    field.enter_text("105");
+    assert_eq!(field.names(), matching(&long(), "105"));
+}
+
+/// 裏の描画が済む前でも、キーで指した行は描いてあって見え、欄の `aria-activedescendant` はその行を指す
+#[test]
+fn the_pointed_row_is_drawn_before_the_rows_are_drawn() {
+    let mut field = Driver::just_awake(long, "H-1000");
+    field.press(Key::ArrowUp);
+    assert_eq!(highlighted(&field), ["H-1099"]);
+    let pointed = field.attribute("aria-activedescendant").expect("指す行");
+    assert_eq!(field.row("H-1099"), field.ids[&pointed]);
+    field.press(Key::ArrowDown);
+    assert_eq!(highlighted(&field), ["H-1000"]);
 }

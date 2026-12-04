@@ -22,8 +22,17 @@ const SHOWN_AT_ONCE: usize = 30;
 /// 描画の合間ごとに足す、残る行の数
 const SHOWN_PER_FRAME: usize = 200;
 
-/// ページの手が空くたびに描く一覧の行の数
-const DRAWN_PER_IDLE: usize = 40;
+/// 手の空いた時間 1 ミリ秒あたりに描く一覧の行の数。release の WASM を headless Chrome（PC）で開き、400 行を
+/// 一度に描いても long task（50 ミリ秒）にならなかったので、1 行 0.125 ミリ秒と見積もる
+const DRAWN_PER_IDLE_MILLISECOND: f64 = 8.0;
+
+/// 手が空いたときに一度に描く行の数の下限（手の空いた時間が短くても、少しずつは進む）
+const DRAWN_AT_LEAST: usize = 10;
+
+/// 手の空いた時間 `spare`（ミリ秒）に描く行の数
+fn rows_to_draw(spare: f64) -> usize {
+    ((spare.max(0.0) * DRAWN_PER_IDLE_MILLISECOND).floor() as usize).max(DRAWN_AT_LEAST)
+}
 
 /// 一覧から選ぶ欄。器はほかの書ける欄と同じ `paper` の地で、文字は `num` の等幅で左寄せ、右に開く印
 /// （`chevron--down`）。欄の全体が `label` なので、印を押しても欄が開く。
@@ -97,15 +106,6 @@ struct Narrowing {
 }
 
 impl Narrowing {
-    /// 空の文字で全部の行を残すと決め終えた絞り込み
-    fn everything(list: CandidateList) -> Self {
-        Self {
-            list,
-            query: String::new(),
-            shown: vec![true; list.prepared().candidates().len()],
-        }
-    }
-
     /// `text` でまだどの行も決めていない絞り込み
     fn start(list: CandidateList, text: &str) -> Self {
         Self {
@@ -275,7 +275,7 @@ fn AwakeCombobox(
     let open = use_signal(|| false);
     let query = use_signal(String::new);
     let pointed = use_signal(|| None::<usize>);
-    let narrowing = use_signal(|| Narrowing::everything(candidates));
+    let narrowing = use_signal(|| Narrowing::start(candidates, ""));
     let worker = use_signal(|| None::<Task>);
     let mut field = Field {
         list: candidates,
@@ -352,8 +352,7 @@ fn AwakeCombobox(
     };
 
     rsx! {
-        div { "data-state": if is_open { "open" } else { "closed" },
-            ComboboxFrame { error,
+        ComboboxFrame { error,
                 input {
                     class: "h-6 min-w-0 flex-1 bg-paper pl-2 font-mono text-num outline-hidden",
                     r#type: "text",
@@ -368,7 +367,6 @@ fn AwakeCombobox(
                     "aria-activedescendant": pointed_row.map(|index| format!("{}-{index}", list_id(current))),
                     "aria-label": label,
                     "aria-invalid": error.then_some("true"),
-                    "data-state": if is_open { "open" } else { "closed" },
                     onclick: move |_| {
                         if !*field.open.peek() {
                             field.open_with(Pointing::Nothing);
@@ -408,7 +406,6 @@ fn AwakeCombobox(
                     empty,
                 }
             }
-        }
     }
 }
 
@@ -425,8 +422,10 @@ fn field_id() -> String {
     format!("candidates-{next}")
 }
 
-/// 一覧 1 つ（listbox）。出す・隠すだけで捨てない。行は描いた後に少しずつ描き足す。`current` なら打った文字で
-/// 絞った行だけを出し、当たる行が無ければ `empty` を出す。`pointed` は指している行、`selected` は選んでいる行
+/// 一覧 1 つ（listbox）。出す・隠すだけで捨てない。行は描いた後に、手が空いたときに上から少しずつ描き足す。
+/// `current` なら打った文字で絞った行だけを出し、当たる行が無ければ `empty` を出す。`pointed` は指している行、
+/// `selected` は選んでいる行。絞り込みで残ると決めた行と指している行は、裏の描画を待たずにその場で描いて出す
+/// （起きてすぐ開いても、当たる行の最初の 30 行と、キーで指した行が出る）
 #[component]
 fn CandidatePanel(
     id: String,
@@ -444,15 +443,17 @@ fn CandidatePanel(
     use_hook(move || {
         spawn(async move {
             while *drawn.peek() < count {
-                idle().await;
-                drawn.with_mut(|drawn| *drawn = (*drawn + DRAWN_PER_IDLE).min(count));
+                let rows = rows_to_draw(idle().await);
+                drawn.with_mut(|drawn| *drawn = (*drawn + rows).min(count));
             }
         })
     });
     let narrowed = current
         .then(|| narrowing.read().clone())
         .filter(|narrowing| narrowing.list == list);
-    let hidden = |index: usize| narrowed.as_ref().is_some_and(|n| !n.shows(index));
+    let shows = |index: usize| narrowed.as_ref().is_some_and(|n| n.shows(index));
+    let is_drawn = |index: usize| index < drawn() || shows(index) || pointed == Some(index);
+    let hidden = |index: usize| narrowed.is_some() && !shows(index) && pointed != Some(index);
     let nothing = narrowed
         .as_ref()
         .is_some_and(|n| n.finished(&prepared) && !n.shown.contains(&true));
@@ -461,10 +462,9 @@ fn CandidatePanel(
             id: id.clone(),
             role: "listbox",
             hidden: !shown,
-            "data-state": if shown { "open" } else { "closed" },
             class: "absolute z-10 max-h-listbox overflow-y-auto border border-line bg-paper",
             onpointerdown: move |event| event.prevent_default(),
-            for (index , candidate) in prepared.candidates().iter().enumerate().take(drawn()) {
+            for (index , candidate) in prepared.candidates().iter().enumerate().filter(|(index, _)| is_drawn(*index)) {
                 CandidateRow {
                     key: "{index}",
                     id: format!("{id}-{index}"),
