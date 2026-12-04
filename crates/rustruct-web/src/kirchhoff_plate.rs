@@ -9,7 +9,9 @@
 
 use dioxus::prelude::*;
 use numerus::significant;
-use rustruct_calc::kirchhoff_plate::{InvalidInput, Maximum, PlateError, Solution, solve};
+use rustruct_calc::kirchhoff_plate::{
+    InvalidInput, Maximum, PlateError, Solution, rounding, solve,
+};
 use rustruct_types::kirchhoff_plate::{Edge, Plate, PlateMaterial, Support, Supports};
 use rustruct_types::quantity::{
     AreaLoad, ForcePerLength, Length, MomentPerLength, PoissonRatio, Stress,
@@ -240,10 +242,12 @@ pub fn switch_material(inputs: &mut PlateInputs, to: Material) {
     inputs.set(InputField::Material, to.symbol());
 }
 
-/// 材料から導く E の書き方。N/mm² の整数に丸める（有効数字 3 桁の表に揃えない。Fc 24 は 22669）。
-/// 直接入力の欄に移すときも同じ文字
+/// 材料から導く E の書き方。計算核の [`rounding::YOUNG_MODULUS_ENTRY`]（N/mm² の整数）で丸めた値を、区切らずに
+/// 書く（Fc 24 は 22669）。直接入力の欄に移すときも同じ文字
 fn young_modulus_text(young_modulus: Stress) -> String {
-    young_modulus.as_n_per_mm2().round().to_string()
+    rounding::YOUNG_MODULUS_ENTRY
+        .apply(young_modulus.as_n_per_mm2())
+        .to_string()
 }
 
 /// 材料から導く ν の書き方（鋼材は 0.3）
@@ -479,9 +483,13 @@ impl PlateOutcome {
     }
 }
 
-/// 有効数字 3 桁（Data と同じ）。表の値なので「値か無し」の値
+/// 結果の値の書き方。計算核の [`rounding::RESULT`] で丸めた値を、その桁（有効数字 3 桁、Data と同じ）で書く。
+/// 表の値なので「値か無し」の値
 fn figures(value: f64) -> Option<String> {
-    Some(significant(value, 3))
+    Some(significant(
+        rounding::RESULT.apply(value),
+        rounding::RESULT_FIGURES,
+    ))
 }
 
 /// `/tools/kirchhoff-plate`。入力の Sheet のすぐ下に結果の表を続けた列と、分布図の列（ADR site-0006）。

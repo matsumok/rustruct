@@ -16,6 +16,7 @@
 
 use charta::{Anchor, Dimension, DimensionStyle, Font, HALO_WIDTH, Item, Paint, Pt, Scene, Stroke};
 use numerus::fixed;
+use rustruct_calc::bolted_splice::rounding::{FIGURE_DIMENSION, FIGURE_DIMENSION_PLACES};
 use rustruct_calc::bolted_splice::{BoltLayout, GaugeLine, SectionInput, flange_row_gauges};
 use rustruct_types::bolted_splice::Splice;
 use rustruct_types::h_section::Member;
@@ -294,7 +295,7 @@ impl Pen {
             from: self.at(from),
             to: self.at(to),
             offset: DIMENSION_OFFSET + clear * self.scale,
-            text: fixed(length, 0),
+            text: fixed(FIGURE_DIMENSION.apply(length), FIGURE_DIMENSION_PLACES),
         }
         .items(&dimension_style());
         self.items.extend(items);
