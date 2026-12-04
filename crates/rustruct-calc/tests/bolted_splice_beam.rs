@@ -923,6 +923,37 @@ fn inner_plate_overlap_needs_a_chamfer_from_2_mm() {
     );
 }
 
+/// 小数の寸法でも χ の境を取り違えない。H-400×200×6×16 で cI = 100 − b2、tw/2 + r = 3 + r。
+/// r 8.3・b2 88.7 は χ = 11.3 − 11.3 = 0 で出ない（そのまま引くと −3.6E−15）。
+/// r 9.2・b2 89.8 は χ = 10.2 − 12.2 = −2 で面取りが要る（そのまま引くと −1.9999999999999964）
+#[test]
+fn inner_plate_overlap_boundaries_hold_with_decimal_dimensions() {
+    let warnings_with = |r: f64, width: f64| {
+        let mut input = case_1();
+        input.section = built_up_with_fillet(400.0, 200.0, 6.0, 16.0, r);
+        input.flange.inner = Some(InnerPlate {
+            t: mm(12.0),
+            width: mm(width),
+        });
+        solve(&input).warnings
+    };
+    assert_eq!(warnings_with(8.3, 88.7), []);
+    assert_eq!(
+        warnings_with(9.2, 89.8),
+        [Warning::InnerPlateNeedsChamfer { overlap: mm(2.0) }]
+    );
+}
+
+/// 小数の寸法でも b3/H の境を取り違えない。手計算 1 の断面を H-428.8×200×9×16 にし、b3 を 257.28 にすると
+/// b3/H = 0.6 で出ない（そのまま割ると 0.5999999999999999）
+#[test]
+fn web_plate_depth_boundary_holds_with_decimal_dimensions() {
+    let mut input = case_1();
+    input.section = built_up(428.8, 200.0, 9.0, 16.0);
+    input.web.plate.width = mm(257.28);
+    assert_eq!(solve(&input).warnings, []);
+}
+
 /// 手で入れた継手の Lw の警告の境は 60。H-250×200×9×12、内添板 9 で h2 = 208、ウェブ 2×1 で
 /// Lw = (208 − Pc)/2。Pc 88 で Lw = 60 は出ない。Pc 90 で Lw = 59 は出る
 #[test]
