@@ -29,3 +29,16 @@ pub const SECTION_PROPERTY: Rounding =
 
 /// 断面二次半径の計算に使う断面積 A（mm²）の丸め。1 mm²（0.01 cm²）、規則 A（ADR materials-0006 の「断面積を途中で丸める量」）
 pub const SECTION_AREA_FOR_RADIUS: Rounding = Rounding::places(0, Mode::HalfEven);
+
+/// 保存の数の桁（有効数字）。f64 が 10 進に戻せる 15 桁（ADR site-0003。エージェントの判断で、本人の確認待ち）
+pub const SAVED_FIGURES: u32 = 15;
+
+/// 保存形式に書く数の丸め。有効数字 [`SAVED_FIGURES`] 桁で、単位の換算の 2 進の誤差を落とす（0.7 kN を
+/// 0.7000000000000001 と書かない）。Rust の `{:e}` の丸め（2 進の値にいちばん近い 10 進）。表示の丸め
+/// （[`Rounding`]、2 進の誤差を [`CLEAN_FIGURES`] 桁で落とす）とは別の規則で、保存は打った入力をそのまま残すので
+/// 12 桁より多く残す。どの Tool の一覧の保存形式も使う（ADR site-0029）
+pub fn saved_number(x: f64) -> f64 {
+    format!("{:.*e}", SAVED_FIGURES as usize - 1, x)
+        .parse()
+        .unwrap_or(x)
+}

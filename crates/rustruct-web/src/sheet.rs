@@ -79,45 +79,52 @@ pub(crate) struct RowColumn {
 pub(crate) enum RowWidth {
     /// 番号やチェックの欄。`space-7` の幅
     Narrow,
-    /// Sheet の幅の 3 分の 1（継手リストの備考）
+    /// iPad 以上で Sheet の幅の 3 分の 1（一覧の備考）。スマホは中身の幅
     Third,
     /// 残りを等分する
     Rest,
 }
 
-/// 行の増える Sheet（ADR site-0026）。1 行が 1 つのもの（継手リストの継手、必要スラブ厚さの検討点）で、
+/// 行の増える Sheet（ADR site-0026）。1 行が 1 つのもの（Tool の一覧の項目、必要スラブ厚さの検討点）で、
 /// 上に列見出しの行、下に `children` の行（[`RowSheetRow`]）。列の幅は [`RowWidth`]。
-/// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない
+/// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない。
+/// 枠と格子は入力の Sheet（[`Sheet`]）と同じ。iPad 以上は本文の箱の幅で列の幅を固定し、スマホは列が要る幅で組んで
+/// Sheet だけが横に動き、番号の列は左に残る（横に動く表と同じ。ADR site-0029 で名称の列を足して、列が 1 単位に
+/// 入らなくなった）
 #[component]
 pub(crate) fn RowSheet(columns: Vec<RowColumn>, children: Element) -> Element {
     rsx! {
-        Sheet {
-            colgroup {
-                for column in columns.iter() {
-                    col {
-                        class: if column.width == RowWidth::Narrow { "w-7" } else if column.width == RowWidth::Third { "w-1/3" } else { "" },
-                    }
-                }
-            }
-            thead {
-                SheetHeadRow {
+        div { class: "overflow-x-auto rounded-8 border border-line",
+            // 格子の線はセルが持つ（`border-separate`）。重ねた線（`border-collapse`）は表のもので、左に残す番号の
+            // セルと一緒に動かない
+            table { class: "w-max min-w-full border-separate border-spacing-0 md:w-full md:table-fixed",
+                colgroup {
                     for column in columns.iter() {
-                        SheetHead { label: column.head, error: false, scope: "col" }
+                        col {
+                            class: if column.width == RowWidth::Narrow { "w-7" } else if column.width == RowWidth::Third { "md:w-1/3" } else { "" },
+                        }
                     }
                 }
+                thead {
+                    tr { class: "*:border-b *:border-line *:first:sticky *:first:left-0",
+                        for column in columns.iter() {
+                            SheetHead { label: column.head, error: false, scope: "col" }
+                        }
+                    }
+                }
+                tbody { {children} }
             }
-            tbody { {children} }
         }
     }
 }
 
 /// 行の増える Sheet の 1 行。選んだ行は `aria-selected` を持ち、最初のセル（[`RowSheetPick`]）の左に `ink` の
-/// 縦線（`border-l-2`）が出る。行を描く側は行のものの id を `key` にする（足す・消す・並べ替えで変わった行だけ描き直す）
+/// 縦線（`border-l-2`）が出る。最初のセルは Sheet が横に動いても左に残る。行を描く側は行のものの id を `key` にする（足す・消す・並べ替えで変わった行だけ描き直す）
 #[component]
 pub(crate) fn RowSheetRow(selected: bool, children: Element) -> Element {
     rsx! {
         tr {
-            class: "group border-b border-line last:border-b-0",
+            class: "group *:border-b *:border-line last:*:border-b-0 *:first:sticky *:first:left-0",
             "aria-selected": if selected { "true" } else { "false" },
             {children}
         }

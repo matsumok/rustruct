@@ -48,6 +48,9 @@ mod chart;
 /// 計算書の式の木 → MathML の文字（記号の式と数値の式、計算と判定の 1 行）。
 pub mod mathml;
 
+/// Tool の一覧のページの共通の仕組み（状態・保存・書き出しと読み込み・行の操作と行の Sheet・印刷の骨格）。
+mod list;
+
 /// Tool「高力ボルト継手」のページ。
 mod bolted_splice;
 
@@ -76,13 +79,11 @@ pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };
 pub use bolted_splice::{
-    BoltedSpliceOutcome, Differs, Dimension, FlangeField, ImportStep, LIST_KEY, ListChange,
-    ListStore, Opened, Opening, Picked, STANDARD_TABLE_NAME, SectionKind, SpliceField,
-    SpliceFigure, SpliceInputs, SpliceListState, SpliceSolution, Storage, StoreError, TableState,
-    UNREAD_KEY, Unopenable, Unread, WebField, add_to_list, edit, export_file_name, export_json,
-    grade_symbol, import, kind_symbol, list_json, member, member_symbol, open, origin_label,
-    read_list, replace_question, rewrite_in_list, section_kind, size_symbol, standard_differs,
-    tables_read,
+    BoltedSpliceOutcome, Differs, Dimension, FlangeField, LIST_KEY, Opened, STANDARD_TABLE_NAME,
+    SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState, SpliceSolution,
+    TableState, Unopenable, WebField, add_to_list, edit, grade_symbol, kind_symbol, member,
+    member_symbol, open, origin_label, rewrite_in_list, section_kind, size_symbol,
+    standard_differs, tables_read,
 };
 /// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
 #[cfg(not(target_arch = "wasm32"))]
@@ -97,6 +98,10 @@ pub use kirchhoff_plate::{
     InputField, MAXIMUM_ROWS, Material, MaximumRow, PlateFigure, PlateInputs, PlateOutcome,
     PlateReadout, Quantity, material, switch_material,
 };
+pub use list::{
+    ImportStep, ListChange, ListState, ListStore, ListTool, Opening, Picked, Storage, StoreError,
+    Unread, export_file_name, import, list_json, read_list, replace_question, unread_key,
+};
 pub use route::{PageText, Route, WORDMARK};
 pub use slab_thickness::{SlabField, SlabFigure, SlabInputs, SlabOutcome, SlabReadout};
 #[cfg(feature = "server")]
@@ -110,10 +115,10 @@ include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
 /// dx 内蔵の Tailwind CLI が `tailwind.css` から出力した CSS。
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 
-/// サイト全体のルート。フォントと CSS の読込と、ルーター。ページをまたいで持つ状態（継手リスト）もここに置く
+/// サイト全体のルート。フォントと CSS の読込と、ルーター。ページをまたいで持つ状態（Tool の一覧）もここに置く
 #[component]
 pub fn App() -> Element {
-    bolted_splice::provide_splice_list();
+    list::provide_list::<rustruct_types::bolted_splice::Splice>();
     rsx! {
         document::Link { rel: "preconnect", href: "https://fonts.googleapis.com" }
         document::Link { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "anonymous" }

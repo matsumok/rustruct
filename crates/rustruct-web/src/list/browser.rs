@@ -1,15 +1,15 @@
-//! 継手リストのファイルをブラウザで落とすところと、読み込むファイルを選ぶ欄を開くところ（Issue #184）。
+//! 一覧のファイルをブラウザで落とすところと、読み込むファイルを選ぶ欄を開くところ（ADR site-0029）。
 //! web-sys の `Blob`・`Url`・`HtmlAnchorElement`・`HtmlInputElement` で書き、JS は書かない。日付は `js_sys::Date`
-//! （端末の時刻帯の日）。読み込んだファイルの文字は Dioxus のファイルの欄の読み方で読む（`list.rs`）。
+//! （端末の時刻帯の日）。読み込んだファイルの文字は Dioxus のファイルの欄の読み方で読む（`view.rs`）。
 
 use wasm_bindgen::JsCast;
 use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, HtmlInputElement, Url};
 
-use super::export_file_name;
+use super::{ListTool, export_file_name};
 
 /// 書き出した JSON を `application/json` のファイルとして落とす。名は今日の日付の
 /// [`export_file_name`]。落とせなければ何もしない
-pub(super) fn download(json: &str) {
+pub(super) fn download<T: ListTool>(json: &str) {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else {
         return;
     };
@@ -23,7 +23,7 @@ pub(super) fn download(json: &str) {
         return;
     };
     let today = js_sys::Date::new_0();
-    let name = export_file_name(
+    let name = export_file_name::<T>(
         today.get_full_year(),
         today.get_month() + 1,
         today.get_date(),

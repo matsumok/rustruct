@@ -15,6 +15,7 @@ use rustruct_types::bolted_splice::{
 };
 use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::BoltSize;
+use rustruct_types::list::Item;
 use rustruct_types::quantity::Length;
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
@@ -516,29 +517,47 @@ fn section(inputs: &mut SpliceInputs, name: &str) {
     type_in(inputs, SpliceField::RolledSection, name);
 }
 
-/// 梁 3・柱 2 を混ぜた 5 件。1 番は自動入力の梁、2 番は存在応力を入れた梁で詳細の印と備考、3 番は入れた継手の梁、
-/// 4 番は存在応力を入れた柱で詳細の印、5 番は自動入力の柱
+/// `splice` を、名称と備考が空で詳細の印の無い行で `list` の末尾に足し、振った id を返す
+fn add(list: &mut SpliceList, splice: Splice) -> u32 {
+    list.add(Item::new(splice))
+}
+
+/// 梁 3・柱 2 を混ぜた 5 件。1 番は自動入力の梁、2 番は存在応力を入れた梁で詳細の印と名称（G1）・備考、
+/// 3 番は入れた継手の梁、4 番は存在応力を入れた柱で詳細の印、5 番は自動入力の柱
 fn five() -> SpliceList {
     let mut list = SpliceList::default();
-    list.add(screen_splice(|_| {}));
-    let second = list.add(screen_splice(|i| {
-        section(i, "H-600×200×11×17");
-        with_forces(i);
-    }));
-    list.add(screen_splice(|i| {
-        section(i, "H-500×200×10×16");
-        to_manual(i);
-    }));
-    let fourth = list.add(screen_splice(|i| {
-        to_column(i);
-        section(i, "H-300×300×10×15");
-        with_forces(i);
-    }));
-    list.add(screen_splice(|i| {
-        to_column(i);
-        section(i, "H-400×400×13×21");
-    }));
+    add(&mut list, screen_splice(|_| {}));
+    let second = add(
+        &mut list,
+        screen_splice(|i| {
+            section(i, "H-600×200×11×17");
+            with_forces(i);
+        }),
+    );
+    add(
+        &mut list,
+        screen_splice(|i| {
+            section(i, "H-500×200×10×16");
+            to_manual(i);
+        }),
+    );
+    let fourth = add(
+        &mut list,
+        screen_splice(|i| {
+            to_column(i);
+            section(i, "H-300×300×10×15");
+            with_forces(i);
+        }),
+    );
+    add(
+        &mut list,
+        screen_splice(|i| {
+            to_column(i);
+            section(i, "H-400×400×13×21");
+        }),
+    );
     list.set_detailed(second, true);
+    list.set_name(second, "G1".into());
     list.set_remark(second, "2 階 大梁".into());
     list.set_detailed(fourth, true);
     list
@@ -609,7 +628,7 @@ fn the_list_report_binds_the_tables_the_excerpts_and_the_details_in_order() {
     for (caption, heads) in [
         (
             "継手の諸元",
-            [vec!["番号", "継手名称"], vec!["番号", "フランジ"]],
+            [vec!["番号", "名称"], vec!["番号", "フランジ"]],
         ),
         (
             "継手の性能",
@@ -628,7 +647,7 @@ fn the_list_report_binds_the_tables_the_excerpts_and_the_details_in_order() {
     let last_excerpt = html.rfind("<article").expect("抜粋");
     assert!(last_excerpt < html.find("高力ボルト継手の計算書").expect("詳細"));
     let names: Vec<String> = list
-        .splices()
+        .items()
         .iter()
         .map(|splice| {
             let (inputs, _) = rustruct_web::open(splice).expect("開ける");
@@ -643,6 +662,11 @@ fn the_list_report_binds_the_tables_the_excerpts_and_the_details_in_order() {
         );
     }
     assert!(text_of(excerpts[1]).contains("2 階 大梁"));
+    // 抜粋の上の 1 行に、行の名称と備考を継手名称と出どころの後に出す
+    assert_in_order(
+        &text_of(element(excerpts[1], "div")),
+        &[&names[1], "G1", "2 階 大梁"],
+    );
     // 詳細は 2 番（梁）と 4 番（柱）の順
     let details = &html[html.find("高力ボルト継手の計算書").expect("詳細")..];
     assert_in_order(
@@ -671,7 +695,7 @@ fn an_excerpt_shows_the_conditions_specs_performance_and_check_without_calculati
         heads,
         ["条件", "継手の諸元", "性能", "検定", "継手の姿図（mm）"]
     );
-    let splice = &list.splices()[1];
+    let splice = &list.items()[1].input;
     assert!(
         text_of(beam).contains(&format!(
             "梁、400 級、{}、S10T M20",
@@ -732,9 +756,9 @@ fn an_unreadable_splice_shows_why_in_the_table_and_its_excerpt_and_has_no_detail
     let mut list = SpliceList::default();
     let mut broken = screen_splice(|_| {});
     broken.flange.n_f = 1;
-    broken.detailed = true;
-    list.add(screen_splice(|_| {}));
-    list.add(broken);
+    add(&mut list, screen_splice(|_| {}));
+    let id = add(&mut list, broken);
+    list.set_detailed(id, true);
     let html = render_list_report(list, PRINTED);
     let reason = "計算できない（フランジの材軸方向の列数 nF: 2 以上にする）";
     let at = html.find(">継手の性能</h2>").expect("表「継手の性能」");
@@ -760,8 +784,8 @@ fn an_excerpt_of_a_size_the_tool_does_not_offer_shows_why_and_no_figure() {
         let mut list = SpliceList::default();
         let mut other = screen_splice(|_| {});
         other.bolt.size = size;
-        list.add(screen_splice(|_| {}));
-        list.add(other);
+        add(&mut list, screen_splice(|_| {}));
+        add(&mut list, other);
         let html = render_list_report(list, PRINTED);
         let excerpts = excerpts(&html);
         assert_eq!(excerpts.len(), 2);
@@ -1023,7 +1047,7 @@ fn the_report_head_tells_the_joint_notes_of_the_screen_under_the_origin() {
 #[test]
 fn a_report_opened_from_the_list_tells_that_the_joint_differs_from_the_table() {
     let tables = fake_tables();
-    let splice = screen_splice(|_| {});
+    let splice = Item::new(screen_splice(|_| {}));
     let (inputs, opened) = rustruct_web::open(&splice).expect("開ける");
     let o = BoltedSpliceOutcome::from_opened(&inputs, &tables, Some(&opened));
     let notes = ["標準の継手の表と違う".to_string()];
@@ -1089,7 +1113,7 @@ fn the_list_report_tells_the_notes_decided_with_the_tables_read_now() {
         outside,
         screen_splice(to_manual),
     ] {
-        let id = list.add(splice);
+        let id = add(&mut list, splice);
         list.set_detailed(id, true);
     }
     let range = format!("標準の決め方の範囲外: {}", narrow_reason());
@@ -1123,12 +1147,12 @@ fn the_list_report_tells_the_notes_decided_with_the_tables_read_now() {
             .match_indices("<h1")
             .skip(1)
             .map(|(at, _)| &html[html[..at].rfind("<div").expect("表題は組の中")..]);
-        for ((splice, excerpt), notes) in list.splices().iter().zip(&excerpts).zip(&expected) {
+        for ((splice, excerpt), notes) in list.items().iter().zip(&excerpts).zip(&expected) {
             let (inputs, opened) = rustruct_web::open(splice).expect("開ける");
             let o = BoltedSpliceOutcome::from_opened(&inputs, &tables, Some(&opened));
             assert_eq!(&o.joint_notes(), notes, "{}", o.joint_name());
             assert_eq!(&excerpt_notes(excerpt), notes, "{excerpt}");
-            match standard_differs(splice, &tables) {
+            match standard_differs(&splice.input, &tables) {
                 Some(differs) => assert!(notes[0].starts_with(differs.note()), "{notes:?}"),
                 None => assert!(
                     notes
@@ -1192,11 +1216,12 @@ fn an_excerpt_lowers_its_figure_by_a_line_for_each_note() {
             ..filled
         }
     };
-    let list = SpliceList::from_splices(vec![
-        screen_splice(deep),
-        from_table("10"),
-        from_table("15"),
-    ]);
+    let list = SpliceList::from_items(
+        [screen_splice(deep), from_table("10"), from_table("15")]
+            .into_iter()
+            .map(Item::new)
+            .collect(),
+    );
     let html = render_list_report_with(list, &missing_tables(), PRINTED);
     for (notes, excerpt) in excerpts(&html).into_iter().enumerate() {
         assert_eq!(excerpt_notes(excerpt).len(), notes, "{excerpt}");
