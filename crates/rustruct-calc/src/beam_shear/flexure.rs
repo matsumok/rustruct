@@ -3,17 +3,17 @@
 use rustruct_types::beam_shear::{CheckedBeam, Ends, LayerCounts, table};
 use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
 
+use super::ends_note;
 use super::sym::{self, leaf, step};
-use super::{ends_note, input};
 
 /// 曲げ終局モーメントの係数（応力中心距離の有効せいに対する比）。Mu = 0.9·at·σy·d
-pub const MOMENT_ARM: f64 = 0.9;
+const MOMENT_ARM: f64 = 0.9;
 
-/// 段の間隔 Δ の、主筋の径 db に掛ける係数。2 段目の中心は 1 段目の中心から Δ = 最外径 + 1.5·db 内側
-pub const LAYER_GAP_FACTOR: f64 = 1.5;
+/// 段の間隔 Δ の、主筋の直径 db に掛ける係数。2 段目の中心は 1 段目の中心から Δ = 最外径 + 1.5·db 内側
+const LAYER_GAP_FACTOR: f64 = 1.5;
 
 /// 1 つの端（上端か下端）の主筋の量
-pub struct EndBars {
+pub(super) struct EndBars {
     /// 1 段目の本数の葉
     pub n1: Expr,
     /// 2 段目の本数の葉
@@ -26,9 +26,11 @@ pub struct EndBars {
 }
 
 /// 曲げの段と、せん断の段が使う行
-pub struct Flexure {
+pub(super) struct Flexure {
     /// スラブ筋の断面積、Mu（上・下）、Qd_Mu の段
     pub stages: Vec<Stage>,
+    /// 主筋の直径 db（呼び名の数）
+    pub db: f64,
     /// 主筋の周長
     pub phi1: Step,
     /// 主筋の最外径
@@ -42,7 +44,7 @@ pub struct Flexure {
     pub qd_mu: Step,
 }
 
-/// 主筋の本数と dt1 の記号
+/// 1 つの端の記号と名
 struct EndSymbols {
     n1: Symbol,
     n2: Symbol,
@@ -73,24 +75,24 @@ const BOTTOM: EndSymbols = EndSymbols {
     name: "下端",
 };
 
-pub fn flexure(beam: &CheckedBeam) -> Flexure {
-    let inp = beam.input();
-    let main = &inp.main_bars;
-    let slab = &inp.slab_bars;
-    let depth = inp.depth.as_mm();
-    let bar = table::bar(main.size).expect("主筋の径は確かめてある");
-    let db = table::designation_number(main.size);
+pub(super) fn flexure(beam: &CheckedBeam) -> Flexure {
+    let input = beam.input();
+    let main = &input.main_bars;
+    let slab = &input.slab_bars;
+    let depth = || Expr::sym(sym::D, input.depth.as_mm());
+    let bar = table::bar(main.designation).expect("主筋の呼び名は確かめてある");
+    let db = bar.db.as_mm();
 
     // スラブ筋の断面積
-    let slab_bar = table::bar(slab.size).expect("スラブ筋の径は確かめてある");
+    let slab_bar = table::bar(slab.designation).expect("スラブ筋の呼び名は確かめてある");
     let slab_area = step(
         "スラブ筋の断面積",
         sym::AS,
         "mm²",
-        input(sym::NS, f64::from(beam.slab_layers()))
-            * input(sym::AS1, slab_bar.area.as_mm2())
-            * input(sym::BE_SLAB, slab.effective_width.as_mm())
-            / input(sym::XS, slab.spacing.as_mm()),
+        Expr::sym(sym::NS, f64::from(beam.slab_layers()))
+            * Expr::sym(sym::AS1, slab_bar.area.as_mm2())
+            * Expr::sym(sym::BE_SLAB, slab.effective_width.as_mm())
+            / Expr::sym(sym::XS, slab.spacing.as_mm()),
     );
     let slab_stage = Stage::new("スラブ筋の断面積", vec![Row::Step(slab_area.clone())]);
 
@@ -117,12 +119,12 @@ pub fn flexure(beam: &CheckedBeam) -> Flexure {
         "段の間隔",
         sym::GAP,
         "mm",
-        leaf(&db_max) + LAYER_GAP_FACTOR * input(sym::DB, db),
+        leaf(&db_max) + LAYER_GAP_FACTOR * Expr::sym(sym::DB, db),
     );
     let end = |symbols: &EndSymbols, counts: LayerCounts, dt1: f64| {
-        let n1 = input(symbols.n1, f64::from(counts.first));
-        let n2 = input(symbols.n2, f64::from(counts.second));
-        let dt1 = input(symbols.dt1, dt1);
+        let n1 = Expr::sym(symbols.n1, f64::from(counts.first));
+        let n2 = Expr::sym(symbols.n2, f64::from(counts.second));
+        let dt1 = Expr::sym(symbols.dt1, dt1);
         let at = step(
             format!("{}の主筋の断面積", symbols.name),
             symbols.at,
@@ -140,7 +142,7 @@ pub fn flexure(beam: &CheckedBeam) -> Flexure {
             format!("{}引張の有効せい", symbols.name),
             symbols.d,
             "mm",
-            input(sym::D, depth) - leaf(&dt),
+            depth() - leaf(&dt),
         );
         EndBars {
             n1,
@@ -157,8 +159,8 @@ pub fn flexure(beam: &CheckedBeam) -> Flexure {
         "主筋の上限強度",
         sym::SIGMA_Y,
         "N/mm²",
-        input(sym::F_MAIN, main.kind.f().as_n_per_mm2())
-            * input(sym::ALPHA, main.kind.upper_factor()),
+        Expr::sym(sym::F_MAIN, main.kind.f().as_n_per_mm2())
+            * Expr::sym(sym::ALPHA, main.kind.upper_factor()),
     );
     let slab_has_area = slab_area.value() > 0.0;
     let sigma_y_slab = step(
@@ -166,8 +168,8 @@ pub fn flexure(beam: &CheckedBeam) -> Flexure {
         sym::SIGMA_Y_SLAB,
         "N/mm²",
         if slab_has_area {
-            input(sym::F_SLAB, slab.kind.f().as_n_per_mm2())
-                * input(sym::ALPHA_SLAB, slab.kind.upper_factor())
+            Expr::sym(sym::F_SLAB, slab.kind.f().as_n_per_mm2())
+                * Expr::sym(sym::ALPHA_SLAB, slab.kind.upper_factor())
         } else {
             Expr::num(0.0)
         },
@@ -176,7 +178,7 @@ pub fn flexure(beam: &CheckedBeam) -> Flexure {
         "スラブ筋の有効せい",
         sym::DS,
         "mm",
-        input(sym::D, depth) - input(sym::SD, slab.sd.as_mm()),
+        depth() - Expr::sym(sym::SD, slab.sd.as_mm()),
     );
     let mu_top = step(
         "上端引張の曲げ終局モーメント",
@@ -218,12 +220,12 @@ pub fn flexure(beam: &CheckedBeam) -> Flexure {
     let mu_stage = Stage::new("Mu（上・下）", mu_rows);
 
     // Qd_Mu
-    let span = || input(sym::L, inp.span.as_mm());
+    let span = || Expr::sym(sym::L, input.span.as_mm());
     let qd_mu = step(
         "曲げ終局時のせん断力",
         sym::QD_MU,
         "kN",
-        match inp.ends {
+        match input.ends {
             Ends::Both => (leaf(&mu_top) + leaf(&mu_bottom)) * 1000.0 / span(),
             Ends::Pinned => Expr::max([leaf(&mu_top), leaf(&mu_bottom)]) * 1000.0 / span(),
         },
@@ -231,13 +233,14 @@ pub fn flexure(beam: &CheckedBeam) -> Flexure {
     let qd_stage = Stage::new(
         "Qd_Mu",
         vec![
-            Row::Note(ends_note(inp.ends).into()),
+            Row::Note(ends_note(input.ends).into()),
             Row::Step(qd_mu.clone()),
         ],
     );
 
     Flexure {
         stages: vec![slab_stage, mu_stage, qd_stage],
+        db,
         phi1,
         db_max,
         gap,

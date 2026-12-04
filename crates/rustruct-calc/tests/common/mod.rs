@@ -271,3 +271,7 @@ pub fn assert_deviations_within_tolerance(reference: &Solution, other: &Solution
         );
     }
 }
+
+/// 梁のせん断保証設計の作った入力 A（`rustruct-types` の試験と同じもの）
+#[path = "../../../rustruct-types/tests/common/beam_shear.rs"]
+pub mod beam_shear;

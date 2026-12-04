@@ -1,59 +1,15 @@
-//! 梁のせん断保証設計の入力の確かめと表。
-//!
-//! 作った入力 A: b 500、D 800、Fc 36、主筋 SD390 D25、上端 4 + 2、下端 4 + 0、スラブ筋 2 段 D13 @200 有効幅 1000
-//! SD295、sd 60、dt1上 70、dt1下 70、dcs 空欄、あばら筋 SD295 D13 2 本 @100、L 6000、両端、Qo 100、σwy の上書き
-//! 空欄、1 段目の上限本数 空欄。試験はここから 1 つか 2 つの欄を替える。
+//! 梁のせん断保証設計の入力の確かめと表。作った入力 A（`common/beam_shear.rs`）から 1 つか 2 つの欄を替える。
 
-use rustruct_types::beam_shear::table::{self, BarKind};
+#[path = "common/beam_shear.rs"]
+mod beam_shear_input;
+
+use beam_shear_input::input_a;
+use rustruct_types::beam_shear::table;
 use rustruct_types::beam_shear::{
-    BeamInput, Ends, Field, InvalidInput, LayerCounts, Layers, MainBars, Reason, SlabBars, Stirrups,
+    BeamBarKind, BeamInput, Field, InvalidInput, LayerCounts, Reason,
 };
-use rustruct_types::concrete::{Concrete, ConcreteKind};
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
-
-fn input_a() -> BeamInput {
-    BeamInput {
-        name: "A".into(),
-        b: Length::mm(500.0),
-        depth: Length::mm(800.0),
-        concrete: Concrete::new(Stress::n_per_mm2(36.0), ConcreteKind::Normal).unwrap(),
-        main_bars: MainBars {
-            kind: BarKind::Sd390,
-            size: BarDesignation::D25,
-            top: Layers {
-                first: 4.0,
-                second: 2.0,
-            },
-            bottom: Layers {
-                first: 4.0,
-                second: 0.0,
-            },
-            dt1_top: Length::mm(70.0),
-            dt1_bottom: Length::mm(70.0),
-            dcs: None,
-        },
-        slab_bars: SlabBars {
-            layers: 2.0,
-            size: BarDesignation::D13,
-            spacing: Length::mm(200.0),
-            effective_width: Length::mm(1000.0),
-            kind: BarKind::Sd295,
-            sd: Length::mm(60.0),
-        },
-        stirrups: Stirrups {
-            kind: BarKind::Sd295,
-            size: BarDesignation::D13,
-            legs: 2.0,
-            pitch: Length::mm(100.0),
-            sigma_wy: None,
-        },
-        span: Length::mm(6000.0),
-        ends: Ends::Both,
-        qo: Force::kn(100.0),
-        first_layer_limit: None,
-    }
-}
 
 /// 入力を替えて確かめ、範囲の外の欄を返す
 fn invalid(change: impl FnOnce(&mut BeamInput)) -> Vec<InvalidInput> {
@@ -111,8 +67,8 @@ fn optional_fields_pass_when_filled_in_range() {
 fn ulbon_stirrups_take_u10_and_u13() {
     for size in [BarDesignation::D10, BarDesignation::D13] {
         let mut input = input_a();
-        input.stirrups.kind = BarKind::Ub1275;
-        input.stirrups.size = size;
+        input.stirrups.kind = BeamBarKind::Ub1275;
+        input.stirrups.designation = size;
         assert!(input.check().is_ok(), "{size:?}");
     }
 }
@@ -152,7 +108,7 @@ fn top_first_layer_not_whole() {
 #[test]
 fn main_bars_need_an_upper_factor() {
     assert_eq!(
-        invalid(|i| i.main_bars.kind = BarKind::Spr785),
+        invalid(|i| i.main_bars.kind = BeamBarKind::Spr785),
         one(Field::MainKind, Reason::NoUpperFactor)
     );
 }
@@ -161,10 +117,10 @@ fn main_bars_need_an_upper_factor() {
 fn ulbon_stirrups_reject_d16() {
     assert_eq!(
         invalid(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
-            i.stirrups.size = BarDesignation::D16;
+            i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = BarDesignation::D16;
         }),
-        one(Field::StirrupSize, Reason::NotInUlbonTable)
+        one(Field::StirrupDesignation, Reason::NotInUlbonTable)
     );
 }
 
@@ -185,8 +141,8 @@ fn other_ranges() {
             Reason::NotPositive,
         ),
         (
-            |i| i.main_bars.size = BarDesignation::D8,
-            Field::MainSize,
+            |i| i.main_bars.designation = BarDesignation::D8,
+            Field::MainDesignation,
             Reason::NotInBarTable,
         ),
         (
@@ -258,7 +214,7 @@ fn other_ranges() {
 #[test]
 fn slab_kind_and_pitch() {
     assert_eq!(
-        invalid(|i| i.slab_bars.kind = BarKind::Ub785),
+        invalid(|i| i.slab_bars.kind = BeamBarKind::Ub785),
         one(Field::SlabKind, Reason::NoUpperFactor)
     );
     assert_eq!(
@@ -266,8 +222,8 @@ fn slab_kind_and_pitch() {
         one(Field::Pitch, Reason::NotPositive)
     );
     assert_eq!(
-        invalid(|i| i.slab_bars.size = BarDesignation::D6),
-        one(Field::SlabSize, Reason::NotInBarTable)
+        invalid(|i| i.slab_bars.designation = BarDesignation::D6),
+        one(Field::SlabDesignation, Reason::NotInBarTable)
     );
 }
 
@@ -303,18 +259,18 @@ fn bounds_against_an_invalid_field_are_not_compared() {
     );
 }
 
-/// 種類を替えて径が新しい表に無くなったら、径の欄にわけが出る（値は入力のまま）
+/// 種類を替えて呼び名が新しい表に無くなったら、呼び名の欄にわけが出る（値は入力のまま）
 #[test]
 fn switching_kind_moves_the_reason_to_the_size() {
     let mut input = input_a();
-    input.stirrups.size = BarDesignation::D16;
+    input.stirrups.designation = BarDesignation::D16;
     assert!(input.check().is_ok());
-    input.stirrups.kind = BarKind::Ub785;
+    input.stirrups.kind = BeamBarKind::Ub785;
     assert_eq!(
         input.check().unwrap_err(),
-        one(Field::StirrupSize, Reason::NotInUlbonTable)
+        one(Field::StirrupDesignation, Reason::NotInUlbonTable)
     );
-    assert_eq!(input.stirrups.size, BarDesignation::D16);
+    assert_eq!(input.stirrups.designation, BarDesignation::D16);
 }
 
 #[test]
@@ -324,6 +280,36 @@ fn reason_text_has_no_field_name() {
         reason: Reason::Fewer { min: 2 },
     };
     assert_eq!(error.to_string(), "2 以上にする");
+}
+
+/// 表から作る理由の文言
+#[test]
+fn reason_text_from_the_tables() {
+    assert_eq!(Reason::NotInBarTable.to_string(), "D10〜D51 から選ぶ");
+    assert_eq!(Reason::NotInUlbonTable.to_string(), "U10・U13 から選ぶ");
+    assert_eq!(
+        Reason::NoUpperFactor.to_string(),
+        "上限強度の倍率のある種類（SR235〜SD490）から選ぶ"
+    );
+}
+
+/// Fc の 0 以下と数でない値は Fc の欄で返す
+#[test]
+fn fc_not_positive() {
+    for fc in [0.0, -24.0, f64::NAN] {
+        assert_eq!(
+            invalid(|i| i.fc = Stress::n_per_mm2(fc)),
+            one(Field::Fc, Reason::NotPositive),
+            "{fc}"
+        );
+    }
+}
+
+/// 確かめた入力は Fc をコンクリートで持つ
+#[test]
+fn checked_beam_has_the_concrete() {
+    let checked = input_a().check().unwrap();
+    assert_eq!(checked.concrete().fc().as_n_per_mm2(), 36.0);
 }
 
 #[test]
@@ -343,19 +329,28 @@ fn bar_tables() {
     );
     assert_eq!(table::bar(BarDesignation::D8), None);
     assert_eq!(table::bar_designations().count(), 12);
-    let u13 = table::ulbon(BarDesignation::D13).unwrap();
+    assert_eq!(d25.db.as_mm(), 25.0);
+    let u13 = table::stirrup(BeamBarKind::Ub1275, BarDesignation::D13).unwrap();
     assert_eq!(
         (u13.area.as_mm2(), u13.outer_diameter.as_mm()),
         (125.0, 13.1)
     );
-    assert_eq!(table::ulbon(BarDesignation::D16), None);
-    assert_eq!(table::designation_number(BarDesignation::D25), 25.0);
+    assert_eq!(
+        table::stirrup(BeamBarKind::Ub785, BarDesignation::D16),
+        None
+    );
+    let d13 = table::stirrup(BeamBarKind::Sd295, BarDesignation::D13).unwrap();
+    assert_eq!(
+        (d13.area.as_mm2(), d13.outer_diameter.as_mm()),
+        (127.0, 14.0)
+    );
+    assert_eq!(table::ulbon_names().collect::<Vec<_>>(), ["U10", "U13"]);
 }
 
 #[test]
 fn kind_table() {
-    assert_eq!(BarKind::ALL.len(), 21);
-    let with_factor: Vec<&str> = BarKind::ALL
+    assert_eq!(BeamBarKind::ALL.len(), 21);
+    let with_factor: Vec<&str> = BeamBarKind::ALL
         .iter()
         .filter(|k| k.has_upper_factor())
         .map(|k| k.symbol())
@@ -366,22 +361,22 @@ fn kind_table() {
             "SR235", "SR295", "SD295", "SD295A", "SD295B", "SD345", "SD390", "SD490"
         ]
     );
-    assert_eq!(BarKind::from_symbol("SD390"), Some(BarKind::Sd390));
-    assert_eq!(BarKind::Sd390.f().as_n_per_mm2(), 390.0);
-    assert_eq!(BarKind::Sd390.upper_factor(), 1.25);
-    assert_eq!(BarKind::Ub785.f().as_n_per_mm2(), 785.0);
+    assert_eq!(BeamBarKind::from_symbol("SD390"), Some(BeamBarKind::Sd390));
+    assert_eq!(BeamBarKind::Sd390.f().as_n_per_mm2(), 390.0);
+    assert_eq!(BeamBarKind::Sd390.upper_factor(), 1.25);
+    assert_eq!(BeamBarKind::Ub785.f().as_n_per_mm2(), 785.0);
     assert_eq!(
-        BarKind::from_symbol("SBPD1275/1420"),
-        Some(BarKind::Sbpd1275)
+        BeamBarKind::from_symbol("SBPD1275/1420"),
+        Some(BeamBarKind::Sbpd1275)
     );
-    assert_eq!(BarKind::from_symbol("SD590"), None);
-    let ulbon: Vec<&str> = BarKind::ALL
+    assert_eq!(BeamBarKind::from_symbol("SD590"), None);
+    let ulbon: Vec<&str> = BeamBarKind::ALL
         .iter()
         .filter(|k| k.is_ulbon())
         .map(|k| k.symbol())
         .collect();
     assert_eq!(ulbon, ["UB785", "UB1275"]);
-    let spr: Vec<&str> = BarKind::ALL
+    let spr: Vec<&str> = BeamBarKind::ALL
         .iter()
         .filter(|k| k.is_spr())
         .map(|k| k.symbol())

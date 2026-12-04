@@ -6,72 +6,103 @@ use rustruct_types::report::{Expr, Row, Step};
 
 use super::flexure::Flexure;
 use super::sym::{self, leaf, step};
-use super::{Formula, Governing, Side, Strength, input};
+use super::{Formula, Governing, Side, Strength};
 
 // トラス・アーチの式の係数
 
 /// 部材角 Rp [rad]。梁の降伏後の変形の大きさで、μ・ν・Tx を下げる
-pub const RP: f64 = 0.02;
+const RP: f64 = 0.02;
 /// コンクリートの圧縮強度の有効係数 ν0 = 0.7 − Fc/200 の定数項
-pub const NU0_CONSTANT: f64 = 0.7;
+const NU0_CONSTANT: f64 = 0.7;
 /// コンクリートの圧縮強度の有効係数 ν0 = 0.7 − Fc/200 の Fc を割る数 [N/mm²]
-pub const NU0_FC_DIVISOR: f64 = 200.0;
+const NU0_FC_DIVISOR: f64 = 200.0;
 /// 1 段目の付着強度のあばら筋の効き kst1 の定数項（bci1 ≧ bsi1）
-pub const KST_CONSTANT: f64 = 56.0;
+const KST_CONSTANT: f64 = 56.0;
 /// 1 段目の付着強度のあばら筋の効き kst1 の脚数の項の係数（bci1 ≧ bsi1）
-pub const KST_LEGS: f64 = 47.0;
+const KST_LEGS: f64 = 47.0;
 /// 1 段目の付着強度のあばら筋の効き kst1 の係数（bci1 < bsi1）
-pub const KST_CORNER: f64 = 146.0;
+const KST_CORNER: f64 = 146.0;
 /// 2 段目の付着強度のあばら筋の効き kst2 の係数
-pub const KST2: f64 = 103.0;
+const KST2: f64 = 103.0;
 /// 付着強度 τbu の割裂線長さ比 bi の係数
-pub const TAU_BU_SPLIT: f64 = 0.086;
+const TAU_BU_SPLIT: f64 = 0.086;
 /// 付着強度 τbu の定数項
-pub const TAU_BU_CONSTANT: f64 = 0.11;
+const TAU_BU_CONSTANT: f64 = 0.11;
 /// 2 段目の付着強度の低減 α2
-pub const ALPHA2: f64 = 0.6;
+const ALPHA2: f64 = 0.6;
 /// tanθ の式を分ける L/D の境。これ以上は 0.9D/(2L)
-pub const SPAN_DEPTH_LIMIT: f64 = 1.5;
+const SPAN_DEPTH_LIMIT: f64 = 1.5;
 /// L/D が境以上のときの tanθ = 0.9D/(2L) の係数
-pub const ARCH_DEPTH_FACTOR: f64 = 0.9;
+const ARCH_DEPTH_FACTOR: f64 = 0.9;
 
-// 塑性理論の式の係数
+// 塑性理論の式の係数（UB と SPR で違うものは [`PlasticVariant`]）
 
 /// σwy の上限の Fc に対する倍率（σwy ≦ 25Fc）
-pub const SIGMA_WY_FC_CAP: f64 = 25.0;
+const SIGMA_WY_FC_CAP: f64 = 25.0;
 /// pw の下限（0.2%）
-pub const PW_MIN: f64 = 0.002;
+const PW_MIN: f64 = 0.002;
 /// pw の上限（1.2%）
-pub const PW_MAX: f64 = 0.012;
-/// 有効係数 ν = νa(1 − Fc/140) の νa（UB）
-pub const NU_A_UB: f64 = 0.7;
-/// 有効係数 ν = νa(1 − Fc/140) の νa（SPR）
-pub const NU_A_SPR: f64 = 0.49;
+const PW_MAX: f64 = 0.012;
 /// 有効係数 ν = νa(1 − Fc/140) の Fc を割る数 [N/mm²]
-pub const NU_FC_DIVISOR: f64 = 140.0;
-/// k3 の上限（SPR だけ）
-pub const K3_MAX_SPR: f64 = 1.0;
+const NU_FC_DIVISOR: f64 = 140.0;
 /// 付着強度 τb の係数 k0（梁）
-pub const K0: f64 = 1.0;
+const K0: f64 = 1.0;
 /// 付着強度 τb の割裂線長さ比 bi の係数
-pub const TAU_B_SPLIT: f64 = 0.0961;
+const TAU_B_SPLIT: f64 = 0.0961;
 /// 付着強度 τb の定数項
-pub const TAU_B_CONSTANT: f64 = 0.134;
+const TAU_B_CONSTANT: f64 = 0.134;
 /// 付着強度 τb の横補強筋の項の係数
-pub const TAU_B_STIRRUP: f64 = 7.8;
+const TAU_B_STIRRUP: f64 = 7.8;
 /// bi = bsi のときの h = 1 + 0.85(nw − 2)/N1 の係数
-pub const H_LEGS_FACTOR: f64 = 0.85;
+const H_LEGS_FACTOR: f64 = 0.85;
 /// bi = bsi のときの h の脚数の上限
-pub const H_LEGS_CAP: f64 = 4.0;
-/// 付着の pw（UB）の上限（1.5%）
-pub const PW_BOND_MAX: f64 = 0.015;
-/// 付着の pw（UB）に足す、あばら筋のほかの横補強筋の比 pb
-pub const PB: f64 = 0.0;
-/// UB で bi = bci のときの付着の N
-pub const N_BOND_CORNER: f64 = 2.0;
+const H_LEGS_CAP: f64 = 4.0;
+
+/// 塑性理論の式の、UB と SPR で違う係数と扱い
+struct PlasticVariant {
+    /// 有効係数 ν = νa(1 − Fc/140) の νa
+    nu_a: f64,
+    /// bi = bci のときの付着の本数 N。`None` は N1
+    corner_bond_bars: Option<f64>,
+    /// 付着の pw = min(pw + pb, 上限) の pb と上限。`None` は pw のまま
+    bond_pw: Option<BondPw>,
+    /// Σψ に 2 段目を含めるのを、2 段目が縁から D/4 以内（dt1 + Δ ≦ D/4）のときに限るか。限らなければいつも含める
+    second_layer_within_quarter_depth: bool,
+    /// k3 の上限。`None` は頭を打たない
+    k3_max: Option<f64>,
+}
+
+/// 付着の pw = min(pw + pb, max)
+struct BondPw {
+    /// あばら筋のほかの横補強筋の比 pb
+    pb: f64,
+    /// 上限
+    max: f64,
+}
+
+/// 塑性理論の式（UB）
+const UB: PlasticVariant = PlasticVariant {
+    nu_a: 0.7,
+    corner_bond_bars: Some(2.0),
+    bond_pw: Some(BondPw {
+        pb: 0.0,
+        max: 0.015,
+    }),
+    second_layer_within_quarter_depth: true,
+    k3_max: None,
+};
+
+/// 塑性理論の式（SPR）
+const SPR: PlasticVariant = PlasticVariant {
+    nu_a: 0.49,
+    corner_bond_bars: None,
+    bond_pw: None,
+    second_layer_within_quarter_depth: false,
+    k3_max: Some(1.0),
+};
 
 /// Qsu の段の行と、そこから出す値
-pub struct Shear {
+pub(super) struct Shear {
     pub side: Side,
     pub rows: Vec<Row>,
     pub qsu: Step,
@@ -91,10 +122,12 @@ struct SideBars {
     aw_set: Step,
     pw: Step,
     dw_max: Step,
+    sum_phi1: Step,
+    sum_phi2: Step,
 }
 
-/// 入力の葉をまとめて作る
-struct Leaves {
+/// 入力の値（mm、N/mm²、本）。葉はここから作る
+struct Inputs {
     b: f64,
     depth: f64,
     fc: f64,
@@ -104,39 +137,42 @@ struct Leaves {
     legs: f64,
 }
 
-impl Leaves {
+impl Inputs {
     fn b(&self) -> Expr {
-        input(sym::B, self.b)
+        Expr::sym(sym::B, self.b)
     }
     fn depth(&self) -> Expr {
-        input(sym::D, self.depth)
+        Expr::sym(sym::D, self.depth)
     }
     fn fc(&self) -> Expr {
-        input(sym::FC, self.fc)
+        Expr::sym(sym::FC, self.fc)
+    }
+    fn sqrt_fc(&self) -> Expr {
+        self.fc().sqrt()
     }
     fn span(&self) -> Expr {
-        input(sym::L, self.span)
+        Expr::sym(sym::L, self.span)
     }
     fn db(&self) -> Expr {
-        input(sym::DB, self.db)
+        Expr::sym(sym::DB, self.db)
     }
     fn pitch(&self) -> Expr {
-        input(sym::X, self.pitch)
+        Expr::sym(sym::X, self.pitch)
     }
     fn legs(&self) -> Expr {
-        input(sym::NW, self.legs)
+        Expr::sym(sym::NW, self.legs)
     }
 }
 
-pub fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> Shear {
-    let inp = beam.input();
-    let leaves = Leaves {
-        b: inp.b.as_mm(),
-        depth: inp.depth.as_mm(),
-        fc: inp.concrete.fc().as_n_per_mm2(),
-        span: inp.span.as_mm(),
-        db: table::designation_number(inp.main_bars.size),
-        pitch: inp.stirrups.pitch.as_mm(),
+pub(super) fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> Shear {
+    let input = beam.input();
+    let inputs = Inputs {
+        b: input.b.as_mm(),
+        depth: input.depth.as_mm(),
+        fc: beam.concrete().fc().as_n_per_mm2(),
+        span: input.span.as_mm(),
+        db: flexure.db,
+        pitch: input.stirrups.pitch.as_mm(),
         legs: f64::from(beam.legs()),
     };
     let (side, side_reason) = checked_side(flexure);
@@ -144,26 +180,21 @@ pub fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> Shear {
         Side::Top => (&flexure.top, &flexure.bottom),
         Side::Bottom => (&flexure.bottom, &flexure.top),
     };
-    let stirrups = &inp.stirrups;
-    let (aw_area, dw_max) = if stirrups.kind.is_ulbon() {
-        let row = table::ulbon(stirrups.size).expect("あばら筋の径は確かめてある");
-        (row.area.as_mm2(), row.outer_diameter.as_mm())
-    } else {
-        let row = table::bar(stirrups.size).expect("あばら筋の径は確かめてある");
-        (row.area.as_mm2(), row.outer_diameter.as_mm())
-    };
+    let stirrups = &input.stirrups;
+    let stirrup_row = table::stirrup(stirrups.kind, stirrups.designation)
+        .expect("あばら筋の呼び名は確かめてある");
     let dt1 = step(
         "側の縁から 1 段目の主筋の中心まで",
         sym::DT1,
         "mm",
         bars.dt1.clone(),
     );
-    let dcs = match inp.main_bars.dcs {
+    let dcs = match input.main_bars.dcs {
         Some(dcs) => step(
             "側面の縁から主筋の中心まで",
             sym::DCS,
             "mm",
-            input(sym::DCS_INPUT, dcs.as_mm()),
+            Expr::sym(sym::DCS_INPUT, dcs.as_mm()),
         ),
         None => step(
             "側面の縁から主筋の中心まで（空欄なので dt1）",
@@ -186,21 +217,43 @@ pub fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> Shear {
         "側の有効せい",
         sym::EFFECTIVE_DEPTH,
         "mm",
-        leaves.depth() - leaf(&dt),
+        inputs.depth() - leaf(&dt),
     );
-    let aw = step("あばら筋 1 本の断面積", sym::AW, "mm²", Expr::num(aw_area));
-    let dw_max = step("あばら筋の最外径", sym::DW_MAX, "mm", Expr::num(dw_max));
+    let aw = step(
+        "あばら筋 1 本の断面積",
+        sym::AW,
+        "mm²",
+        Expr::num(stirrup_row.area.as_mm2()),
+    );
+    let dw_max = step(
+        "あばら筋の最外径",
+        sym::DW_MAX,
+        "mm",
+        Expr::num(stirrup_row.outer_diameter.as_mm()),
+    );
     let aw_set = step(
         "あばら筋の組の断面積",
         sym::AW_SET,
         "mm²",
-        leaves.legs() * leaf(&aw),
+        inputs.legs() * leaf(&aw),
     );
     let pw = step(
         "あばら筋比",
         sym::PW,
         "",
-        leaf(&aw_set) / (leaves.b() * leaves.pitch()),
+        leaf(&aw_set) / (inputs.b() * inputs.pitch()),
+    );
+    let sum_phi1 = step(
+        "1 段目の周長の和",
+        sym::SUM_PHI1,
+        "mm",
+        leaf(&n1) * leaf(&flexure.phi1),
+    );
+    let sum_phi2 = step(
+        "2 段目の周長の和",
+        sym::SUM_PHI2,
+        "mm",
+        leaf(&n2) * leaf(&flexure.phi1),
     );
     let mut rows = vec![
         Row::Note(format!(
@@ -212,7 +265,21 @@ pub fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> Shear {
     ];
     rows.extend(
         [
-            &dt1, &dcs, &n1, &n2, &at, &dt, &dt_other, &d, &aw, &dw_max, &aw_set, &pw,
+            &dt1,
+            &dcs,
+            &n1,
+            &n2,
+            &at,
+            &dt,
+            &dt_other,
+            &d,
+            &aw,
+            &dw_max,
+            &aw_set,
+            &pw,
+            &flexure.phi1,
+            &sum_phi1,
+            &sum_phi2,
         ]
         .map(|s| Row::Step(s.clone())),
     );
@@ -227,17 +294,13 @@ pub fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> Shear {
         aw_set,
         pw,
         dw_max,
+        sum_phi1,
+        sum_phi2,
     };
     let (qsu, strength, governing) = match formula {
-        Formula::TrussArch => truss_arch(beam, &leaves, flexure, &side_bars, &mut rows),
-        Formula::PlasticUb | Formula::PlasticSpr => plastic(
-            beam,
-            &leaves,
-            flexure,
-            &side_bars,
-            formula == Formula::PlasticSpr,
-            &mut rows,
-        ),
+        Formula::TrussArch => truss_arch(beam, &inputs, flexure, &side_bars, &mut rows),
+        Formula::PlasticUb => plastic(beam, &inputs, flexure, &side_bars, &UB, &mut rows),
+        Formula::PlasticSpr => plastic(beam, &inputs, flexure, &side_bars, &SPR, &mut rows),
     };
     rows.push(Row::Note(format!("決定: {}", governing.name())));
     Shear {
@@ -266,46 +329,38 @@ fn checked_side(flexure: &Flexure) -> (Side, &'static str) {
     }
 }
 
-/// 力の行の値を量にする
-fn force(step: &Step) -> Force {
-    Force::kn(step.value())
-}
-
 fn truss_arch(
     beam: &CheckedBeam,
-    v: &Leaves,
+    inputs: &Inputs,
     flexure: &Flexure,
-    s: &SideBars,
+    side: &SideBars,
     rows: &mut Vec<Row>,
 ) -> (Step, Strength, Governing) {
-    let inp = beam.input();
-    let sqrt_fc = || v.fc().sqrt();
-    let fw = inp.stirrups.kind.f().as_n_per_mm2();
     let sigma_wy = step(
         "あばら筋の降伏強度",
         sym::SIGMA_WY,
         "N/mm²",
-        input(sym::F_W, fw),
+        Expr::sym(sym::F_W, beam.input().stirrups.kind.f().as_n_per_mm2()),
     );
     let be = step(
         "あばら筋の中心間の幅",
         sym::BE,
         "mm",
-        v.b() - 2.0 * leaf(&s.dcs) + leaf(&flexure.db_max) + leaf(&s.dw_max),
+        inputs.b() - 2.0 * leaf(&side.dcs) + leaf(&flexure.db_max) + leaf(&side.dw_max),
     );
     let je = step(
         "あばら筋の中心間のせい",
         sym::JE,
         "mm",
-        v.depth() - flexure.top.dt1.clone() - flexure.bottom.dt1.clone()
+        inputs.depth() - flexure.top.dt1.clone() - flexure.bottom.dt1.clone()
             + leaf(&flexure.db_max)
-            + leaf(&s.dw_max),
+            + leaf(&side.dw_max),
     );
     let pwe = step(
         "有効なあばら筋比",
         sym::PWE,
         "",
-        leaf(&s.aw_set) / (leaf(&be) * v.pitch()),
+        leaf(&side.aw_set) / (leaf(&be) * inputs.pitch()),
     );
     let rp = step("部材角", sym::RP, "rad", Expr::num(RP));
     let mu = step(
@@ -318,9 +373,9 @@ fn truss_arch(
         "コンクリートの圧縮強度の有効係数",
         sym::NU,
         "",
-        (1.0 - 20.0 * leaf(&rp)) * (Expr::num(NU0_CONSTANT) - v.fc() / NU0_FC_DIVISOR),
+        (1.0 - 20.0 * leaf(&rp)) * (Expr::num(NU0_CONSTANT) - inputs.fc() / NU0_FC_DIVISOR),
     );
-    let ns = step("中子筋の本数", sym::NS_INNER, "本", v.legs() - 2.0);
+    let ns = step("中子筋の本数", sym::NS_INNER, "本", inputs.legs() - 2.0);
     let bs = step(
         "あばら筋の脚の間隔",
         sym::BS,
@@ -331,19 +386,19 @@ fn truss_arch(
         "トラス機構の有効係数",
         sym::LAMBDA,
         "",
-        1.0 - v.pitch() / (2.0 * leaf(&je)) - leaf(&bs) / (4.0 * leaf(&je)),
+        1.0 - inputs.pitch() / (2.0 * leaf(&je)) - leaf(&bs) / (4.0 * leaf(&je)),
     );
     let bsi1 = step(
         "1 段目の割裂線長さ比（並び）",
         sym::BSI1,
         "",
-        (v.b() - leaf(&s.n1) * v.db()) / (leaf(&s.n1) * v.db()),
+        (inputs.b() - leaf(&side.n1) * inputs.db()) / (leaf(&side.n1) * inputs.db()),
     );
     let bci1 = step(
         "1 段目の割裂線長さ比（隅）",
         sym::BCI1,
         "",
-        Expr::num(2.0).sqrt() * (leaf(&s.dcs) + leaf(&s.dt1) - v.db()) / v.db(),
+        Expr::num(2.0).sqrt() * (leaf(&side.dcs) + leaf(&side.dt1) - inputs.db()) / inputs.db(),
     );
     let bi = step(
         "1 段目の割裂線長さ比",
@@ -357,29 +412,23 @@ fn truss_arch(
         sym::KST1,
         "N/mm²",
         if corner_not_governing {
-            (Expr::num(KST_CONSTANT) + KST_LEGS * v.legs() / leaf(&s.n1))
+            (Expr::num(KST_CONSTANT) + KST_LEGS * inputs.legs() / leaf(&side.n1))
                 * (leaf(&bsi1) + 1.0)
-                * leaf(&s.pw)
+                * leaf(&side.pw)
         } else {
-            KST_CORNER * leaf(&s.aw) / (v.db() * v.pitch())
+            KST_CORNER * leaf(&side.aw) / (inputs.db() * inputs.pitch())
         },
     );
     let tau_bu1 = step(
         "1 段目の付着強度",
         sym::TAU_BU1,
         "N/mm²",
-        (TAU_BU_SPLIT * leaf(&bi) + TAU_BU_CONSTANT) * sqrt_fc() + leaf(&kst1),
-    );
-    let sum_phi1 = step(
-        "1 段目の周長の和",
-        sym::SUM_PHI1,
-        "mm",
-        leaf(&s.n1) * leaf(&flexure.phi1),
+        (TAU_BU_SPLIT * leaf(&bi) + TAU_BU_CONSTANT) * inputs.sqrt_fc() + leaf(&kst1),
     );
     let mut bond_rows = vec![
-        Row::Step(bsi1.clone()),
-        Row::Step(bci1.clone()),
-        Row::Step(bi.clone()),
+        Row::Step(bsi1),
+        Row::Step(bci1),
+        Row::Step(bi),
         Row::Note(
             if corner_not_governing {
                 "bci1 ≧ bsi1"
@@ -390,26 +439,26 @@ fn truss_arch(
         ),
         Row::Step(kst1),
         Row::Step(tau_bu1.clone()),
-        Row::Step(sum_phi1.clone()),
     ];
-    let tau_bu2 = if s.n2.value() > 0.0 {
+    let tau_bu2 = if side.n2.value() > 0.0 {
         let bsi2 = step(
             "2 段目の割裂線長さ比",
             sym::BSI2,
             "",
-            (v.b() - leaf(&s.n2) * v.db()) / (leaf(&s.n2) * v.db()),
+            (inputs.b() - leaf(&side.n2) * inputs.db()) / (leaf(&side.n2) * inputs.db()),
         );
         let kst2 = step(
             "2 段目の付着強度のあばら筋の効き",
             sym::KST2,
             "N/mm²",
-            KST2 * (leaf(&bsi2) + 1.0) * leaf(&s.pw),
+            KST2 * (leaf(&bsi2) + 1.0) * leaf(&side.pw),
         );
         let tau_bu2 = step(
             "2 段目の付着強度",
             sym::TAU_BU2,
             "N/mm²",
-            ALPHA2 * ((TAU_BU_SPLIT * leaf(&bsi2) + TAU_BU_CONSTANT) * sqrt_fc() + leaf(&kst2)),
+            ALPHA2
+                * ((TAU_BU_SPLIT * leaf(&bsi2) + TAU_BU_CONSTANT) * inputs.sqrt_fc() + leaf(&kst2)),
         );
         bond_rows.extend([Row::Step(bsi2), Row::Step(kst2)]);
         tau_bu2
@@ -417,33 +466,23 @@ fn truss_arch(
         bond_rows.push(Row::Note("N2 = 0 なので τbu2 = 0".into()));
         step("2 段目の付着強度", sym::TAU_BU2, "N/mm²", Expr::num(0.0))
     };
-    let sum_phi2 = step(
-        "2 段目の周長の和",
-        sym::SUM_PHI2,
-        "mm",
-        leaf(&s.n2) * leaf(&flexure.phi1),
-    );
     let tx = step(
         "付着の力",
         sym::TX,
         "N/mm",
         (1.0 - 10.0 * leaf(&rp))
-            * (leaf(&tau_bu1) * leaf(&sum_phi1) + leaf(&tau_bu2) * leaf(&sum_phi2)),
+            * (leaf(&tau_bu1) * leaf(&side.sum_phi1) + leaf(&tau_bu2) * leaf(&side.sum_phi2)),
     );
-    bond_rows.extend([
-        Row::Step(tau_bu2.clone()),
-        Row::Step(sum_phi2),
-        Row::Step(tx.clone()),
-    ]);
-    let slender = v.span / v.depth >= SPAN_DEPTH_LIMIT;
+    bond_rows.extend([Row::Step(tau_bu2), Row::Step(tx.clone())]);
+    let slender = inputs.span / inputs.depth >= SPAN_DEPTH_LIMIT;
     let tan_theta = step(
         "アーチ機構の圧縮束の角度",
         sym::TAN_THETA,
         "",
         if slender {
-            ARCH_DEPTH_FACTOR * v.depth() / (2.0 * v.span())
+            ARCH_DEPTH_FACTOR * inputs.depth() / (2.0 * inputs.span())
         } else {
-            ((v.span().pow(2) + v.depth().pow(2)).sqrt() - v.span()) / v.depth()
+            ((inputs.span().pow(2) + inputs.depth().pow(2)).sqrt() - inputs.span()) / inputs.depth()
         },
     );
     let vu1 = step(
@@ -451,9 +490,9 @@ fn truss_arch(
         sym::VU1,
         "kN",
         (leaf(&mu) * leaf(&pwe) * leaf(&sigma_wy) * leaf(&be) * leaf(&je)
-            + (leaf(&nu) * v.fc() - 5.0 * leaf(&pwe) * leaf(&sigma_wy) / leaf(&lambda))
-                * v.b()
-                * v.depth()
+            + (leaf(&nu) * inputs.fc() - 5.0 * leaf(&pwe) * leaf(&sigma_wy) / leaf(&lambda))
+                * inputs.b()
+                * inputs.depth()
                 / 2.0
                 * leaf(&tan_theta))
             / 1000.0,
@@ -462,7 +501,7 @@ fn truss_arch(
         "トラス機構とアーチ機構の強度 2",
         sym::VU2,
         "kN",
-        (leaf(&lambda) * leaf(&nu) * v.fc() + leaf(&pwe) * leaf(&sigma_wy)) / 3.0
+        (leaf(&lambda) * leaf(&nu) * inputs.fc() + leaf(&pwe) * leaf(&sigma_wy)) / 3.0
             * leaf(&be)
             * leaf(&je)
             / 1000.0,
@@ -471,7 +510,7 @@ fn truss_arch(
         "トラス機構とアーチ機構の強度 3",
         sym::VU3,
         "kN",
-        leaf(&lambda) * leaf(&nu) * v.fc() / 2.0 * leaf(&be) * leaf(&je) / 1000.0,
+        leaf(&lambda) * leaf(&nu) * inputs.fc() / 2.0 * leaf(&be) * leaf(&je) / 1000.0,
     );
     let vu = step(
         "トラス機構とアーチ機構の強度",
@@ -484,9 +523,9 @@ fn truss_arch(
         sym::VBU,
         "kN",
         (leaf(&tx) * leaf(&je)
-            + (leaf(&nu) * v.fc() - 2.5 * leaf(&tx) / (leaf(&lambda) * leaf(&be)))
-                * v.b()
-                * v.depth()
+            + (leaf(&nu) * inputs.fc() - 2.5 * leaf(&tx) / (leaf(&lambda) * leaf(&be)))
+                * inputs.b()
+                * inputs.depth()
                 / 2.0
                 * leaf(&tan_theta))
             / 1000.0,
@@ -501,6 +540,10 @@ fn truss_arch(
         Governing::Vu
     } else {
         Governing::Vbu
+    };
+    let strength = Strength::TrussArch {
+        vu: Force::kn(vu.value()),
+        vbu: Force::kn(vbu.value()),
     };
     rows.extend([
         Row::Step(sigma_wy),
@@ -521,76 +564,69 @@ fn truss_arch(
         Row::Step(vu1),
         Row::Step(vu2),
         Row::Step(vu3),
-        Row::Step(vu.clone()),
-        Row::Step(vbu.clone()),
+        Row::Step(vu),
+        Row::Step(vbu),
         Row::Step(qsu.clone()),
     ]);
-    let strength = Strength::TrussArch {
-        vu: force(&vu),
-        vbu: force(&vbu),
-    };
     (qsu, strength, governing)
 }
 
 fn plastic(
     beam: &CheckedBeam,
-    v: &Leaves,
+    inputs: &Inputs,
     flexure: &Flexure,
-    s: &SideBars,
-    spr: bool,
+    side: &SideBars,
+    variant: &PlasticVariant,
     rows: &mut Vec<Row>,
 ) -> (Step, Strength, Governing) {
-    let inp = beam.input();
-    let sqrt_fc = || v.fc().sqrt();
-    let kind = inp.stirrups.kind;
-    let sigma_wy0 = match inp.stirrups.sigma_wy {
+    let stirrups = &beam.input().stirrups;
+    let sigma_wy0 = match stirrups.sigma_wy {
         Some(sigma) => step(
             "あばら筋の降伏強度（上書き）",
             sym::SIGMA_WY0,
             "N/mm²",
-            input(sym::SIGMA_WY0, sigma.as_n_per_mm2()),
+            Expr::sym(sym::SIGMA_WY0, sigma.as_n_per_mm2()),
         ),
         None => step(
-            format!("あばら筋の降伏強度（{} の F）", kind.symbol()),
+            format!("あばら筋の降伏強度（{} の F）", stirrups.kind.symbol()),
             sym::SIGMA_WY0,
             "N/mm²",
-            input(sym::F_W, kind.f().as_n_per_mm2()),
+            Expr::sym(sym::F_W, stirrups.kind.f().as_n_per_mm2()),
         ),
     };
     let sigma_wy = step(
         "あばら筋の降伏強度（25Fc 以下）",
         sym::SIGMA_WY,
         "N/mm²",
-        Expr::min([leaf(&sigma_wy0), SIGMA_WY_FC_CAP * v.fc()]),
+        Expr::min([leaf(&sigma_wy0), SIGMA_WY_FC_CAP * inputs.fc()]),
     );
     let pw = step(
         "あばら筋比（0.2%〜1.2%）",
         sym::PW_CLAMPED,
         "",
         Expr::min([
-            Expr::max([leaf(&s.pw), Expr::num(PW_MIN)]),
+            Expr::max([leaf(&side.pw), Expr::num(PW_MIN)]),
             Expr::num(PW_MAX),
         ]),
     );
-    let nu_a = if spr { NU_A_SPR } else { NU_A_UB };
     let nu = step(
         "コンクリートの圧縮強度の有効係数",
         sym::NU,
         "",
-        nu_a * (1.0 - v.fc() / NU_FC_DIVISOR),
+        variant.nu_a * (1.0 - inputs.fc() / NU_FC_DIVISOR),
     );
     let pw_sigma_wy = step(
         "あばら筋の強度（νFc/2 以下）",
         sym::PW_SIGMA_WY,
         "N/mm²",
-        Expr::min([leaf(&pw) * leaf(&sigma_wy), leaf(&nu) * v.fc() / 2.0]),
+        Expr::min([leaf(&pw) * leaf(&sigma_wy), leaf(&nu) * inputs.fc() / 2.0]),
     );
     let k2 = step(
         "せん断破壊の係数",
         sym::K2,
         "",
         Expr::min([
-            2.0 * leaf(&pw_sigma_wy) / (leaf(&nu) * v.fc()),
+            2.0 * leaf(&pw_sigma_wy) / (leaf(&nu) * inputs.fc()),
             Expr::num(1.0),
         ]),
     );
@@ -598,27 +634,37 @@ fn plastic(
         "主筋の重心間の距離",
         sym::JT,
         "mm",
-        v.depth() - leaf(&s.dt) - leaf(&s.dt_other),
+        inputs.depth() - leaf(&side.dt) - leaf(&side.dt_other),
     );
-    let cs = step("側面のかぶり", sym::CS, "mm", leaf(&s.dcs) - v.db() / 2.0);
-    let cb = step("底面のかぶり", sym::CB, "mm", leaf(&s.dt1) - v.db() / 2.0);
+    let cs = step(
+        "側面のかぶり",
+        sym::CS,
+        "mm",
+        leaf(&side.dcs) - inputs.db() / 2.0,
+    );
+    let cb = step(
+        "底面のかぶり",
+        sym::CB,
+        "mm",
+        leaf(&side.dt1) - inputs.db() / 2.0,
+    );
     let bsi = step(
         "割裂線長さ比（並び）",
         sym::BSI,
         "",
-        v.b() / (leaf(&s.n1) * v.db()) - 1.0,
+        inputs.b() / (leaf(&side.n1) * inputs.db()) - 1.0,
     );
     let bci = step(
         "割裂線長さ比（隅）",
         sym::BCI,
         "",
-        Expr::num(2.0).sqrt() * ((leaf(&cs) + leaf(&cb)) / v.db() + 1.0) - 1.0,
+        Expr::num(2.0).sqrt() * ((leaf(&cs) + leaf(&cb)) / inputs.db() + 1.0) - 1.0,
     );
     let bvi = step(
         "割裂線長さ比（V 字）",
         sym::BVI,
         "",
-        Expr::num(3.0).sqrt() * (2.0 * Expr::min([leaf(&cs), leaf(&cb)]) / v.db() + 1.0),
+        Expr::num(3.0).sqrt() * (2.0 * Expr::min([leaf(&cs), leaf(&cb)]) / inputs.db() + 1.0),
     );
     let bi = step(
         "割裂線長さ比",
@@ -641,8 +687,8 @@ fn plastic(
         match split {
             Split::Corner => Expr::num(2.0).sqrt(),
             Split::Side => {
-                1.0 + H_LEGS_FACTOR * (Expr::min([v.legs(), Expr::num(H_LEGS_CAP)]) - 2.0)
-                    / leaf(&s.n1)
+                1.0 + H_LEGS_FACTOR * (Expr::min([inputs.legs(), Expr::num(H_LEGS_CAP)]) - 2.0)
+                    / leaf(&side.n1)
             }
             Split::VNotch => Expr::num(0.0),
         },
@@ -651,85 +697,71 @@ fn plastic(
         "付着の本数",
         sym::N_BOND,
         "本",
-        if !spr && split == Split::Corner {
-            Expr::num(N_BOND_CORNER)
-        } else {
-            leaf(&s.n1)
+        match variant.corner_bond_bars {
+            Some(bars) if split == Split::Corner => Expr::num(bars),
+            _ => leaf(&side.n1),
         },
     );
     let pw_bond = step(
         "付着の横補強筋比",
         sym::PW_BOND,
         "",
-        if spr {
-            leaf(&s.pw)
-        } else {
-            Expr::min([leaf(&s.pw) + input(sym::PB, PB), Expr::num(PW_BOND_MAX)])
+        match &variant.bond_pw {
+            Some(bond) => Expr::min([
+                leaf(&side.pw) + Expr::sym(sym::PB, bond.pb),
+                Expr::num(bond.max),
+            ]),
+            None => leaf(&side.pw),
         },
     );
     let tau_b = step(
         "付着強度",
         sym::TAU_B,
         "N/mm²",
-        input(sym::K0, K0)
+        Expr::sym(sym::K0, K0)
             * (TAU_B_SPLIT * leaf(&bi)
                 + TAU_B_CONSTANT
-                + TAU_B_STIRRUP * leaf(&h) * v.b() / (leaf(&n_bond) * v.db()) * leaf(&pw_bond))
-            * sqrt_fc(),
+                + TAU_B_STIRRUP * leaf(&h) * inputs.b() / (leaf(&n_bond) * inputs.db())
+                    * leaf(&pw_bond))
+            * inputs.sqrt_fc(),
     );
-    let sum_phi1 = step(
-        "1 段目の周長の和",
-        sym::SUM_PHI1,
-        "mm",
-        leaf(&s.n1) * leaf(&flexure.phi1),
-    );
-    let sum_phi2 = step(
-        "2 段目の周長の和",
-        sym::SUM_PHI2,
-        "mm",
-        leaf(&s.n2) * leaf(&flexure.phi1),
-    );
-    let second_within = s.dt1.value() + flexure.gap.value() <= v.depth / 4.0;
-    let (sum_psi_expr, psi_note) = if spr {
-        (
-            leaf(&sum_phi1) + leaf(&sum_phi2),
-            "SPR なので Σψ に 2 段目を含める",
-        )
-    } else if second_within {
-        (
-            leaf(&sum_phi1) + leaf(&sum_phi2),
-            "dt1 + Δ ≦ D/4 なので Σψ に 2 段目を含める",
-        )
+    let with_second = leaf(&side.sum_phi1) + leaf(&side.sum_phi2);
+    let (sum_psi_expr, psi_note) = if !variant.second_layer_within_quarter_depth {
+        (with_second, "Σψ に 2 段目を含める")
+    } else if side.dt1.value() + flexure.gap.value() <= inputs.depth / 4.0 {
+        (with_second, "dt1 + Δ ≦ D/4 なので Σψ に 2 段目を含める")
     } else {
         (
-            leaf(&sum_phi1),
+            leaf(&side.sum_phi1),
             "dt1 + Δ > D/4 なので Σψ に 2 段目を含めない",
         )
     };
     let sum_psi = step("付着の周長の和", sym::SUM_PSI, "mm", sum_psi_expr);
-    let k3_raw = 2.0 * leaf(&tau_b) * leaf(&sum_psi) / (v.b() * leaf(&nu) * v.fc());
+    let k3_unbounded = 2.0 * leaf(&tau_b) * leaf(&sum_psi) / (inputs.b() * leaf(&nu) * inputs.fc());
     let k3 = step(
         "付着割裂破壊の係数",
         sym::K3,
         "",
-        if spr {
-            Expr::min([k3_raw, Expr::num(K3_MAX_SPR)])
-        } else {
-            k3_raw
+        match variant.k3_max {
+            Some(max) => Expr::min([k3_unbounded, Expr::num(max)]),
+            None => k3_unbounded,
         },
     );
     let k1 = step(
         "アーチ機構の係数",
         sym::K1,
         "",
-        (((v.span() / v.depth()).pow(2) + 1.0).sqrt() - v.span() / v.depth()) / 2.0,
+        (((inputs.span() / inputs.depth()).pow(2) + 1.0).sqrt() - inputs.span() / inputs.depth())
+            / 2.0,
     );
-    let arch = |k: &Step| leaf(&k1) * (1.0 - leaf(k)) * v.b() * v.depth() * leaf(&nu) * v.fc();
+    let arch = |k: &Step| {
+        leaf(&k1) * (1.0 - leaf(k)) * inputs.b() * inputs.depth() * leaf(&nu) * inputs.fc()
+    };
     let q_su = step(
         "せん断破壊の強度",
         sym::Q_SU,
         "kN",
-        (v.b() * leaf(&jt) * leaf(&pw_sigma_wy) + arch(&k2)) / 1000.0,
+        (inputs.b() * leaf(&jt) * leaf(&pw_sigma_wy) + arch(&k2)) / 1000.0,
     );
     let q_bu = step(
         "付着割裂破壊の強度",
@@ -747,6 +779,10 @@ fn plastic(
         Governing::QSu
     } else {
         Governing::QBu
+    };
+    let strength = Strength::Plastic {
+        q_su: Force::kn(q_su.value()),
+        q_bu: Force::kn(q_bu.value()),
     };
     rows.extend([
         Row::Step(sigma_wy0),
@@ -767,20 +803,14 @@ fn plastic(
         Row::Step(n_bond),
         Row::Step(pw_bond),
         Row::Step(tau_b),
-        Row::Step(sum_phi1),
-        Row::Step(sum_phi2),
         Row::Note(psi_note.into()),
         Row::Step(sum_psi),
         Row::Step(k3),
         Row::Step(k1),
-        Row::Step(q_su.clone()),
-        Row::Step(q_bu.clone()),
+        Row::Step(q_su),
+        Row::Step(q_bu),
         Row::Step(qsu.clone()),
     ]);
-    let strength = Strength::Plastic {
-        q_su: force(&q_su),
-        q_bu: force(&q_bu),
-    };
     (qsu, strength, governing)
 }
 

@@ -15,9 +15,9 @@ mod sym;
 
 use std::fmt;
 
-use rustruct_types::beam_shear::{BarKind, CheckedBeam, Ends};
+use rustruct_types::beam_shear::{BeamBarKind, CheckedBeam, Ends};
 use rustruct_types::quantity::{Force, Moment};
-use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
+use rustruct_types::report::{Expr, Row, Stage, Step};
 
 pub use judge::{Failure, Judgement, RATIO_LIMIT, judge};
 
@@ -43,7 +43,7 @@ pub enum Formula {
 
 impl Formula {
     /// あばら筋の種類から: 頭が UB なら塑性理論の式（UB）、SPR なら塑性理論の式（SPR）、ほかはトラス・アーチの式
-    pub fn of(stirrup: BarKind) -> Self {
+    pub fn of(stirrup: BeamBarKind) -> Self {
         if stirrup.is_ulbon() {
             Self::PlasticUb
         } else if stirrup.is_spr() {
@@ -220,20 +220,19 @@ impl Evaluation {
 
 /// 梁 1 本の計算。入力は確かめてあるので失敗しない
 pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
-    let inp = beam.input();
-    let formula = Formula::of(inp.stirrups.kind);
+    let input = beam.input();
+    let formula = Formula::of(input.stirrups.kind);
     let flexure = flexure::flexure(beam);
     let shear = strength::shear(beam, formula, &flexure);
-    let fc = inp.concrete.fc().as_n_per_mm2();
+    let fc = beam.concrete().fc().as_n_per_mm2();
     let fc_outside_range = (formula.is_plastic()
         && !(PLASTIC_FC_MIN..=PLASTIC_FC_MAX).contains(&fc))
     .then_some(FcOutsideRange);
 
-    let qo_kn = inp.qo.as_kn();
     let qsu = Force::kn(shear.qsu.value());
-    let qo = inp.qo;
+    let qo = input.qo;
     let n = sym::step("割増係数", sym::N, "", Expr::num(AMPLIFICATION));
-    let qo_leaf = || Expr::sym(sym::QO, qo_kn);
+    let qo_leaf = || Expr::sym(sym::QO, qo.as_kn());
     let required = sym::step(
         "必要な Qsu",
         sym::QSU_REQUIRED,
@@ -244,17 +243,17 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
         "検定値",
         sym::leaf(&n) * sym::leaf(&flexure.qd_mu) / (sym::leaf(&shear.qsu) - qo_leaf()),
     );
+    let mut check_rows = vec![Row::Step(n), Row::Step(required)];
     // Qsu = Qo ちょうどは ∞。判定と同じく力の型で比べる
     let ratio = if qsu == qo {
+        check_rows.push(Row::Note("Qsu = Qo なので検定値は ∞".into()));
         f64::INFINITY
     } else {
-        ratio_step.value()
+        let ratio = ratio_step.value();
+        check_rows.push(Row::Step(ratio_step));
+        ratio
     };
     let judgement = judge(qsu, qo, ratio, RATIO_LIMIT);
-    let mut check_rows = vec![Row::Step(n), Row::Step(required), Row::Step(ratio_step)];
-    if qsu == qo {
-        check_rows.push(Row::Note("Qsu = Qo なので検定値は ∞".into()));
-    }
     check_rows.push(Row::Note(format!("判定: {judgement}")));
 
     let mut shear_rows = shear.rows;
@@ -287,9 +286,4 @@ fn ends_note(ends: Ends) -> &'static str {
         Ends::Both => "端の条件: 両端（両端が曲げ終局に達する）",
         Ends::Pinned => "端の条件: ピン（片端がピン）",
     }
-}
-
-/// 入力の値の葉
-fn input(symbol: Symbol, value: f64) -> Expr {
-    Expr::sym(symbol, value)
 }

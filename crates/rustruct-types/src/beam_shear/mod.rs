@@ -5,17 +5,17 @@
 //! [`BeamInput::check`] を通す。入口は範囲の外の欄をすべて欄の順（[`Field`]）に返すか、確かめた入力
 //! [`CheckedBeam`] を返す。計算核は確かめた入力だけを受ける。
 //! 本数・段数・脚数・上限本数は、欄の読み取りが数として読んだまま `f64` で持ち、整数かどうかも入口が見る。
-//! Fc は材料の [`Concrete`] が正の有限値を守り、18〜100 の外の知らせも [`Concrete::warning`] が言う。
+//! Fc も数のまま持ち、入口が材料の [`Concrete`] にする（18〜100 の外の知らせは [`Concrete::warning`] が言う）。
 
 pub mod table;
 
 use std::fmt;
 
-use crate::concrete::Concrete;
+use crate::concrete::{Concrete, ConcreteKind};
 use crate::quantity::{Force, Length, Stress};
 use crate::rebar::BarDesignation;
 
-pub use table::BarKind;
+pub use table::BeamBarKind;
 
 /// 梁 1 本の入力（確かめる前）。案の保存の単位の、名称と 1 段目の上限本数を含む
 #[derive(Debug, Clone, PartialEq)]
@@ -26,8 +26,8 @@ pub struct BeamInput {
     pub b: Length,
     /// 梁せい D
     pub depth: Length,
-    /// コンクリート（Fc）
-    pub concrete: Concrete,
+    /// コンクリートの設計基準強度 Fc。普通コンクリート
+    pub fc: Stress,
     pub main_bars: MainBars,
     pub slab_bars: SlabBars,
     pub stirrups: Stirrups,
@@ -48,13 +48,13 @@ pub struct Layers {
     pub second: f64,
 }
 
-/// 主筋。上端と下端で種類・径は同じ
+/// 主筋。上端と下端で種類・呼び名は同じ
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MainBars {
     /// 種類。上限強度の倍率のある 8 種から
-    pub kind: BarKind,
-    /// 径
-    pub size: BarDesignation,
+    pub kind: BeamBarKind,
+    /// 呼び名
+    pub designation: BarDesignation,
     /// 上端の本数
     pub top: Layers,
     /// 下端の本数
@@ -72,14 +72,14 @@ pub struct MainBars {
 pub struct SlabBars {
     /// 段数
     pub layers: f64,
-    /// 径
-    pub size: BarDesignation,
+    /// 呼び名
+    pub designation: BarDesignation,
     /// 間隔
     pub spacing: Length,
     /// 有効幅（梁の両側の合計）
     pub effective_width: Length,
     /// 種類。上限強度の倍率のある 8 種から
-    pub kind: BarKind,
+    pub kind: BeamBarKind,
     /// スラブ筋の重心の上端の縁からの距離 sd
     pub sd: Length,
 }
@@ -88,9 +88,9 @@ pub struct SlabBars {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stirrups {
     /// 種類。21 種から。頭で適用式が決まる
-    pub kind: BarKind,
-    /// 径。種類の頭が UB なら U10・U13（数の同じ D10・D13 で持つ）
-    pub size: BarDesignation,
+    pub kind: BeamBarKind,
+    /// 呼び名。種類の頭が UB なら U10・U13（数の同じ D10・D13 で持つ）
+    pub designation: BarDesignation,
     /// 脚数
     pub legs: f64,
     /// ピッチ
@@ -108,17 +108,20 @@ pub enum Ends {
     Pinned,
 }
 
-/// 入力の欄。範囲の外の欄はこの順で返る
+/// 入力の欄（名称を除くすべて）。確かめの入口はこの順で理由を返す。種類と端の条件は型で範囲の中にあり入口は
+/// 理由を返さないが、画面の読み取りと案のファイルの読み込みが、読めない値の理由を同じ欄で返す
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     /// b
     Width,
     /// D
     Depth,
+    /// Fc
+    Fc,
     /// 主筋の種類
     MainKind,
-    /// 主筋の径
-    MainSize,
+    /// 主筋の呼び名
+    MainDesignation,
     /// 上端 1 段目の本数
     TopFirst,
     /// 上端 2 段目の本数
@@ -135,8 +138,8 @@ pub enum Field {
     Dcs,
     /// スラブ筋の段数
     SlabLayers,
-    /// スラブ筋の径
-    SlabSize,
+    /// スラブ筋の呼び名
+    SlabDesignation,
     /// スラブ筋の間隔
     SlabSpacing,
     /// スラブ筋の有効幅
@@ -147,8 +150,8 @@ pub enum Field {
     SlabSd,
     /// あばら筋の種類
     StirrupKind,
-    /// あばら筋の径
-    StirrupSize,
+    /// あばら筋の呼び名
+    StirrupDesignation,
     /// 脚数
     Legs,
     /// ピッチ
@@ -157,6 +160,8 @@ pub enum Field {
     SigmaWy,
     /// 内法長さ L
     Span,
+    /// 端の条件
+    Ends,
     /// Qo
     Qo,
     /// 1 段目の上限本数
@@ -182,9 +187,9 @@ pub enum Reason {
     NotBelowHalfDepth,
     /// b/2 以上
     NotBelowHalfWidth,
-    /// 鉄筋の径の表に無い呼び名
+    /// 異形棒鋼の呼び名の表に無い呼び名
     NotInBarTable,
-    /// あばら筋の種類の頭が UB で、ウルボンの径の表（U10・U13）に無い呼び名
+    /// あばら筋の種類の頭が UB で、ウルボンの呼び名の表に無い呼び名
     NotInUlbonTable,
     /// 上限強度の倍率の無い種類（主筋・スラブ筋）
     NoUpperFactor,
@@ -201,10 +206,33 @@ impl fmt::Display for Reason {
             Self::NotBelowDepth => f.write_str("D より小さくする"),
             Self::NotBelowHalfDepth => f.write_str("D/2 より小さくする"),
             Self::NotBelowHalfWidth => f.write_str("b/2 より小さくする"),
-            Self::NotInBarTable => f.write_str("D10〜D51 から選ぶ"),
-            Self::NotInUlbonTable => f.write_str("U10・U13 から選ぶ"),
-            Self::NoUpperFactor => f.write_str("上限強度の倍率のある種類（SR235〜SD490）から選ぶ"),
+            Self::NotInBarTable => {
+                let range = span_of(table::bar_designations().map(BarDesignation::name));
+                write!(f, "{range} から選ぶ")
+            }
+            Self::NotInUlbonTable => {
+                let names: Vec<&str> = table::ulbon_names().collect();
+                write!(f, "{} から選ぶ", names.join("・"))
+            }
+            Self::NoUpperFactor => {
+                let range = span_of(
+                    BeamBarKind::ALL
+                        .iter()
+                        .filter(|kind| kind.has_upper_factor())
+                        .map(|kind| kind.symbol()),
+                );
+                write!(f, "上限強度の倍率のある種類（{range}）から選ぶ")
+            }
         }
+    }
+}
+
+/// 表の並びの最初と最後を「〜」でつなぐ
+fn span_of<'a>(mut names: impl Iterator<Item = &'a str>) -> String {
+    let first = names.next().expect("表は空でない");
+    match names.last() {
+        Some(last) => format!("{first}〜{last}"),
+        None => first.to_string(),
     }
 }
 
@@ -223,10 +251,11 @@ impl fmt::Display for InvalidInput {
 
 impl std::error::Error for InvalidInput {}
 
-/// 確かめた入力。[`BeamInput::check`] だけが作る。本数・段数・脚数・上限本数は整数で取り出せる
+/// 確かめた入力。[`BeamInput::check`] だけが作る。本数・段数・脚数・上限本数は整数で、Fc はコンクリートで取り出せる
 #[derive(Debug, Clone, PartialEq)]
 pub struct CheckedBeam {
     input: BeamInput,
+    concrete: Concrete,
 }
 
 /// 確かめた主筋の 1 段目と 2 段目の本数
@@ -239,6 +268,11 @@ pub struct LayerCounts {
 impl CheckedBeam {
     pub fn input(&self) -> &BeamInput {
         &self.input
+    }
+
+    /// コンクリート（Fc、普通コンクリート）
+    pub fn concrete(&self) -> Concrete {
+        self.concrete
     }
 
     /// 上端の本数
@@ -289,6 +323,7 @@ impl BeamInput {
         let half_b = positive(b).is_none().then_some(b / 2.0);
         let half_depth = positive(depth).is_none().then_some(depth / 2.0);
         let whole_depth = half_depth.map(|_| depth);
+        let concrete = Concrete::new(self.fc, ConcreteKind::Normal);
         let main = &self.main_bars;
         let slab = &self.slab_bars;
         let stirrups = &self.stirrups;
@@ -296,8 +331,9 @@ impl BeamInput {
         let checks = [
             (Field::Width, positive(b)),
             (Field::Depth, positive(depth)),
+            (Field::Fc, concrete.is_err().then_some(Reason::NotPositive)),
             (Field::MainKind, upper_factor(main.kind)),
-            (Field::MainSize, in_bar_table(main.size)),
+            (Field::MainDesignation, in_bar_table(main.designation)),
             (Field::TopFirst, count(main.top.first, 1)),
             (Field::TopSecond, count(main.top.second, 0)),
             (Field::BottomFirst, count(main.bottom.first, 1)),
@@ -325,7 +361,7 @@ impl BeamInput {
                 }),
             ),
             (Field::SlabLayers, count(slab.layers, 0)),
-            (Field::SlabSize, in_bar_table(slab.size)),
+            (Field::SlabDesignation, in_bar_table(slab.designation)),
             (Field::SlabSpacing, positive(slab.spacing.as_mm())),
             (Field::SlabWidth, non_negative(slab.effective_width.as_mm())),
             (Field::SlabKind, upper_factor(slab.kind)),
@@ -335,8 +371,8 @@ impl BeamInput {
                     .or_else(|| below(slab.sd.as_mm(), whole_depth, Reason::NotBelowDepth)),
             ),
             (
-                Field::StirrupSize,
-                stirrup_size(stirrups.kind, stirrups.size),
+                Field::StirrupDesignation,
+                stirrup_designation(stirrups.kind, stirrups.designation),
             ),
             (Field::Legs, count(stirrups.legs, 2)),
             (Field::Pitch, positive(stirrups.pitch.as_mm())),
@@ -355,12 +391,12 @@ impl BeamInput {
             .into_iter()
             .filter_map(|(field, reason)| reason.map(|reason| InvalidInput { field, reason }))
             .collect();
-        if found.is_empty() {
-            Ok(CheckedBeam {
+        match concrete {
+            Ok(concrete) if found.is_empty() => Ok(CheckedBeam {
                 input: self.clone(),
-            })
-        } else {
-            Err(found)
+                concrete,
+            }),
+            _ => Err(found),
         }
     }
 }
@@ -402,23 +438,25 @@ fn count(value: f64, min: u32) -> Option<Reason> {
     }
 }
 
-/// 主筋・スラブ筋の径: 鉄筋の径の表にある
-fn in_bar_table(size: BarDesignation) -> Option<Reason> {
-    table::bar(size).is_none().then_some(Reason::NotInBarTable)
+/// 主筋・スラブ筋の呼び名: 異形棒鋼の呼び名の表にある
+fn in_bar_table(designation: BarDesignation) -> Option<Reason> {
+    table::bar(designation)
+        .is_none()
+        .then_some(Reason::NotInBarTable)
 }
 
-/// あばら筋の径: 種類の頭が UB ならウルボンの径の表、ほかは鉄筋の径の表にある
-fn stirrup_size(kind: BarKind, size: BarDesignation) -> Option<Reason> {
-    if kind.is_ulbon() {
-        table::ulbon(size)
-            .is_none()
-            .then_some(Reason::NotInUlbonTable)
-    } else {
-        in_bar_table(size)
-    }
+/// あばら筋の呼び名: 種類で選んだ表（[`table::stirrup`]）にある
+fn stirrup_designation(kind: BeamBarKind, designation: BarDesignation) -> Option<Reason> {
+    table::stirrup(kind, designation).is_none().then(|| {
+        if kind.is_ulbon() {
+            Reason::NotInUlbonTable
+        } else {
+            Reason::NotInBarTable
+        }
+    })
 }
 
 /// 主筋・スラブ筋の種類: 上限強度の倍率がある
-fn upper_factor(kind: BarKind) -> Option<Reason> {
+fn upper_factor(kind: BeamBarKind) -> Option<Reason> {
     (!kind.has_upper_factor()).then_some(Reason::NoUpperFactor)
 }

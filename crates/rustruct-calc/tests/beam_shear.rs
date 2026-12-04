@@ -2,73 +2,23 @@
 //! （式の順が同じなら f64 で一致する）。塑性理論の式の σwy は、上書きが無ければあばら筋の種類の F（元の計算には
 //! σwy の上書きとして同じ値を入れて期待値を出した）。
 //!
-//! 作った入力 A: b 500、D 800、Fc 36、主筋 SD390 D25、上端 4 + 2、下端 4 + 0、スラブ筋 2 段 D13 @200 有効幅 1000
-//! SD295、sd 60、dt1上 70、dt1下 70、dcs 空欄、あばら筋 SD295 D13 2 本 @100、L 6000、両端、Qo 100、σwy の上書き
-//! 空欄。試験はそれぞれ doc に書いた欄を A から替える。
+//! 作った入力 A は `rustruct-types` の試験の `common/beam_shear.rs`。試験はそれぞれ doc に書いた欄を A から替える。
 
 mod common;
 
 use common::assert_relative;
+use common::beam_shear::input_a;
 use rustruct_calc::beam_shear::{
     Evaluation, Failure, Formula, Governing, Judgement, RATIO_LIMIT, Side, Strength, evaluate,
     judge, rounding,
 };
-use rustruct_types::beam_shear::table::BarKind;
-use rustruct_types::beam_shear::{BeamInput, Ends, Layers, MainBars, SlabBars, Stirrups};
-use rustruct_types::concrete::{Concrete, ConcreteKind};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends};
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
 use rustruct_types::report::Row;
 
 /// 元の計算との相対の許容
 const TOLERANCE: f64 = 1e-12;
-
-fn fc(value: f64) -> Concrete {
-    Concrete::new(Stress::n_per_mm2(value), ConcreteKind::Normal).unwrap()
-}
-
-fn input_a() -> BeamInput {
-    BeamInput {
-        name: "A".into(),
-        b: Length::mm(500.0),
-        depth: Length::mm(800.0),
-        concrete: fc(36.0),
-        main_bars: MainBars {
-            kind: BarKind::Sd390,
-            size: BarDesignation::D25,
-            top: Layers {
-                first: 4.0,
-                second: 2.0,
-            },
-            bottom: Layers {
-                first: 4.0,
-                second: 0.0,
-            },
-            dt1_top: Length::mm(70.0),
-            dt1_bottom: Length::mm(70.0),
-            dcs: None,
-        },
-        slab_bars: SlabBars {
-            layers: 2.0,
-            size: BarDesignation::D13,
-            spacing: Length::mm(200.0),
-            effective_width: Length::mm(1000.0),
-            kind: BarKind::Sd295,
-            sd: Length::mm(60.0),
-        },
-        stirrups: Stirrups {
-            kind: BarKind::Sd295,
-            size: BarDesignation::D13,
-            legs: 2.0,
-            pitch: Length::mm(100.0),
-            sigma_wy: None,
-        },
-        span: Length::mm(6000.0),
-        ends: Ends::Both,
-        qo: Force::kn(100.0),
-        first_layer_limit: None,
-    }
-}
 
 /// A を替えて確かめ、計算する
 fn evaluated(change: impl FnOnce(&mut BeamInput)) -> Evaluation {
@@ -229,7 +179,7 @@ fn case_a() {
 fn case_b() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr785;
+            i.stirrups.kind = BeamBarKind::Spr785;
             i.stirrups.legs = 4.0
         }),
         Expected {
@@ -253,7 +203,7 @@ fn case_b() {
 fn case_c() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.stirrups.pitch = Length::mm(75.0)
         }),
         Expected {
@@ -322,7 +272,7 @@ fn case_e() {
 fn sigma_wy_is_the_kind_f() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub785;
+            i.stirrups.kind = BeamBarKind::Ub785;
             i.stirrups.pitch = Length::mm(75.0)
         }),
         Expected {
@@ -346,7 +296,7 @@ fn sigma_wy_is_the_kind_f() {
 fn spr685_takes_its_f() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr685;
+            i.stirrups.kind = BeamBarKind::Spr685;
             i.stirrups.legs = 4.0
         }),
         Expected {
@@ -370,9 +320,9 @@ fn spr685_takes_its_f() {
 fn fc_70_plastic_has_a_note() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr785;
+            i.stirrups.kind = BeamBarKind::Spr785;
             i.stirrups.legs = 4.0;
-            i.concrete = fc(70.0)
+            i.fc = Stress::n_per_mm2(70.0)
         }),
         Expected {
             formula: Formula::PlasticSpr,
@@ -394,7 +344,7 @@ fn fc_70_plastic_has_a_note() {
 #[test]
 fn fc_70_truss_arch_has_no_note() {
     assert_case(
-        evaluated(|i| i.concrete = fc(70.0)),
+        evaluated(|i| i.fc = Stress::n_per_mm2(70.0)),
         Expected {
             formula: Formula::TrussArch,
             mu_top: 1269.54608625,
@@ -416,9 +366,9 @@ fn fc_70_truss_arch_has_no_note() {
 fn fc_60_plastic_has_no_note() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr785;
+            i.stirrups.kind = BeamBarKind::Spr785;
             i.stirrups.legs = 4.0;
-            i.concrete = fc(60.0)
+            i.fc = Stress::n_per_mm2(60.0)
         }),
         Expected {
             formula: Formula::PlasticSpr,
@@ -441,9 +391,9 @@ fn fc_60_plastic_has_no_note() {
 fn fc_20_plastic_has_a_note() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr785;
+            i.stirrups.kind = BeamBarKind::Spr785;
             i.stirrups.legs = 4.0;
-            i.concrete = fc(20.0)
+            i.fc = Stress::n_per_mm2(20.0)
         }),
         Expected {
             formula: Formula::PlasticSpr,
@@ -632,7 +582,7 @@ fn truss_arch_second_layer() {
 fn ub_corner_split_takes_two_bars() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.main_bars.bottom.first = 3.0;
             i.main_bars.dt1_bottom = Length::mm(40.0);
             i.main_bars.dcs = Some(Length::mm(40.0))
@@ -658,7 +608,7 @@ fn ub_corner_split_takes_two_bars() {
 fn spr_corner_split_takes_n1() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr785;
+            i.stirrups.kind = BeamBarKind::Spr785;
             i.main_bars.bottom.first = 3.0;
             i.main_bars.dt1_bottom = Length::mm(40.0);
             i.main_bars.dcs = Some(Length::mm(40.0))
@@ -684,7 +634,7 @@ fn spr_corner_split_takes_n1() {
 fn ub_v_notch_split() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.main_bars.dcs = Some(Length::mm(13.0));
             i.main_bars.dt1_bottom = Length::mm(200.0)
         }),
@@ -709,7 +659,7 @@ fn ub_v_notch_split() {
 fn spr_side_split_caps_legs() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr785;
+            i.stirrups.kind = BeamBarKind::Spr785;
             i.stirrups.legs = 6.0
         }),
         Expected {
@@ -733,7 +683,7 @@ fn spr_side_split_caps_legs() {
 fn ub_second_layer_within_quarter_depth() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.main_bars.bottom.first = 5.0;
             i.main_bars.bottom.second = 3.0
         }),
@@ -758,7 +708,7 @@ fn ub_second_layer_within_quarter_depth() {
 fn ub_second_layer_beyond_quarter_depth() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.main_bars.bottom.first = 5.0;
             i.main_bars.bottom.second = 3.0;
             i.depth = Length::mm(500.0)
@@ -784,7 +734,7 @@ fn ub_second_layer_beyond_quarter_depth() {
 fn sigma_wy_override() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.stirrups.sigma_wy = Some(Stress::n_per_mm2(500.0))
         }),
         Expected {
@@ -808,8 +758,8 @@ fn sigma_wy_override() {
 fn pw_lower_bound() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
-            i.stirrups.size = BarDesignation::D10;
+            i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = BarDesignation::D10;
             i.stirrups.pitch = Length::mm(200.0)
         }),
         Expected {
@@ -833,7 +783,7 @@ fn pw_lower_bound() {
 fn pw_upper_bound() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.stirrups.legs = 4.0;
             i.stirrups.pitch = Length::mm(50.0)
         }),
@@ -858,13 +808,13 @@ fn pw_upper_bound() {
 fn spr_k3_capped() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Spr785;
+            i.stirrups.kind = BeamBarKind::Spr785;
             i.main_bars.top.first = 8.0;
             i.main_bars.top.second = 4.0;
             i.main_bars.bottom.first = 4.0;
             i.main_bars.bottom.second = 3.0;
             i.stirrups.legs = 4.0;
-            i.concrete = fc(60.0)
+            i.fc = Stress::n_per_mm2(60.0)
         }),
         Expected {
             formula: Formula::PlasticSpr,
@@ -887,13 +837,13 @@ fn spr_k3_capped() {
 fn ub_k3_not_capped() {
     assert_case(
         evaluated(|i| {
-            i.stirrups.kind = BarKind::Ub1275;
+            i.stirrups.kind = BeamBarKind::Ub1275;
             i.main_bars.top.first = 8.0;
             i.main_bars.top.second = 4.0;
             i.main_bars.bottom.first = 4.0;
             i.main_bars.bottom.second = 3.0;
             i.stirrups.legs = 4.0;
-            i.concrete = fc(100.0)
+            i.fc = Stress::n_per_mm2(100.0)
         }),
         Expected {
             formula: Formula::PlasticUb,
@@ -980,22 +930,62 @@ fn judgement_with_a_target() {
 
 #[test]
 fn formula_by_the_stirrup_kind() {
-    assert_eq!(Formula::of(BarKind::Sd295), Formula::TrussArch);
-    assert_eq!(Formula::of(BarKind::Kss785), Formula::TrussArch);
-    assert_eq!(Formula::of(BarKind::Sbpd1275), Formula::TrussArch);
-    assert_eq!(Formula::of(BarKind::Ub785), Formula::PlasticUb);
-    assert_eq!(Formula::of(BarKind::Ub1275), Formula::PlasticUb);
-    assert_eq!(Formula::of(BarKind::Spr785N), Formula::PlasticSpr);
-    assert_eq!(Formula::of(BarKind::Spr685), Formula::PlasticSpr);
+    assert_eq!(Formula::of(BeamBarKind::Sd295), Formula::TrussArch);
+    assert_eq!(Formula::of(BeamBarKind::Kss785), Formula::TrussArch);
+    assert_eq!(Formula::of(BeamBarKind::Sbpd1275), Formula::TrussArch);
+    assert_eq!(Formula::of(BeamBarKind::Ub785), Formula::PlasticUb);
+    assert_eq!(Formula::of(BeamBarKind::Ub1275), Formula::PlasticUb);
+    assert_eq!(Formula::of(BeamBarKind::Spr785N), Formula::PlasticSpr);
+    assert_eq!(Formula::of(BeamBarKind::Spr685), Formula::PlasticSpr);
 }
 
-/// 検定値の表示は小数 3 桁に切り上げ。上限ちょうどは上限のまま、上限を少しでも超えれば表示も超える
+/// 検定値の表示は小数 3 桁に +∞ の向きへ切り上げ。上限ちょうどは上限のまま、上限を少しでも超えれば表示も超え、
+/// 負の値は 0 の側に丸まる
 #[test]
-fn ratio_display_rounds_up_at_three_places() {
+fn ratio_display_rounds_toward_positive_infinity() {
     assert_eq!(rounding::RATIO.apply(0.5228820632993377), 0.523);
     assert_eq!(rounding::RATIO.apply(1.0), 1.0);
     assert_eq!(rounding::RATIO.apply(1.0004), 1.001);
     assert_eq!(rounding::RATIO.apply(0.8996), 0.9);
+    // E の検定値 −0.3291868995781202 は −0.329
+    let e = evaluated(|i| i.qo = Force::kn(2000.0));
+    assert_eq!(rounding::RATIO.apply(e.ratio()), -0.329);
     assert_eq!(rounding::REPORT_VALUE.apply(1269.54608625), 1270.0);
     assert_eq!(rounding::REPORT_VALUE.apply(834.0428256959989), 834.0);
+}
+
+/// 正の境: 0.9991 は表示 1.000 で上限以下、判定も OK。1.0004 は表示 1.001 で上限を超え、判定も NG
+#[test]
+fn ratio_display_agrees_with_the_judgement_at_the_limit() {
+    let kn = Force::kn;
+    for ratio in [0.9991, 1.0, 1.0004] {
+        let shown = rounding::RATIO.apply(ratio);
+        let judgement = judge(kn(600.0), kn(500.0), ratio, RATIO_LIMIT);
+        assert_eq!(shown <= RATIO_LIMIT, judgement.passes(), "{ratio}");
+    }
+    assert_eq!(rounding::RATIO.apply(0.9991), 1.0);
+}
+
+/// 計算書の Qsu の段に、Σφ1 の式に出る主筋の周長 φ1 の行がある
+#[test]
+fn report_has_the_bar_perimeter() {
+    let evaluation = evaluated(|_| {});
+    let qsu = &evaluation.stages()[3];
+    let names: Vec<&str> = qsu
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Step(step) => Some(step.name()),
+            _ => None,
+        })
+        .collect();
+    let perimeter = names
+        .iter()
+        .position(|n| *n == "主筋の周長")
+        .expect("φ1 の行");
+    let sum = names
+        .iter()
+        .position(|n| *n == "1 段目の周長の和")
+        .expect("Σφ1 の行");
+    assert!(perimeter < sum);
 }
