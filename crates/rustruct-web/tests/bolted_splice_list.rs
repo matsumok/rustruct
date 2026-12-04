@@ -23,28 +23,32 @@ use rustruct_types::bolted_splice::{
     BoltSpec, ForceSet, Forces, Method, Origin, SectionRef, Splice, SpliceList, StandardTable,
 };
 use rustruct_types::bolted_splice::{
-    FlangeSplice, Rejected, SectionDims, SpliceError, StandardSpliceRow, StandardSpliceTable,
-    TableGoverns, WebSplice,
+    FlangeSplice, SectionDims, SpliceError, StandardSpliceRow, StandardSpliceTable, TableGoverns,
+    WebSplice,
 };
 use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
+use rustruct_types::list::{Item, Rejected};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
     BoltedSpliceOutcome, Differs, ImportStep, LIST_KEY, ListChange, ListStore, Picked,
-    STANDARD_TABLE_NAME, SpliceListState, Storage, StoreError, TableState, UNREAD_KEY, Unopenable,
-    Unread, export_file_name, export_json, import, list_json, open as open_splice, read_list,
-    render_path, render_path_with, replace_question, standard_differs,
+    STANDARD_TABLE_NAME, SpliceListState, Storage, StoreError, TableState, Unopenable, Unread,
+    export_file_name, import, list_json, open as open_splice, read_list, render_path,
+    render_path_with, replace_question, standard_differs,
 };
 
 const PATH: &str = "/tools/bolted-splice/list";
+
+/// 開いたときに読めなかった保存の値を移す鍵
+const UNREAD_KEY: &str = "rustruct.bolted-splice.list.unread";
 
 const BOLT: BoltSpec = BoltSpec {
     kind: BoltKind::S10T,
     size: BoltSize::M20,
 };
 
-/// 圧延 H 形鋼 `name` の、400 級・S10T M20・c = 10 mm の標準の決め方の継手。id は 0、備考は空
+/// 圧延 H 形鋼 `name` の、400 級・S10T M20・c = 10 mm の標準の決め方の継手
 fn splice(member: Member, name: &str, auto: bool, origin: Origin, forces: Forces) -> Splice {
     let section =
         SectionRef::Listed(ListedHSection::find(HSectionList::Rolled, name).expect("一覧の断面"));
@@ -56,7 +60,6 @@ fn splice(member: Member, name: &str, auto: bool, origin: Origin, forces: Forces
     )
     .expect("標準の決め方の範囲");
     Splice {
-        id: 0,
         member,
         section,
         grade: SteelClass::C400,
@@ -67,9 +70,16 @@ fn splice(member: Member, name: &str, auto: bool, origin: Origin, forces: Forces
         flange,
         web,
         forces,
-        remark: String::new(),
-        detailed: false,
     }
+}
+
+/// 継手を、名称と備考が空で詳細の印の無い行にして並べた継手リスト（id は 1 から振る）
+fn list_of(splices: Vec<Splice>) -> SpliceList {
+    let mut list = SpliceList::default();
+    for splice in splices {
+        list.add(Item::new(splice));
+    }
+    list
 }
 
 const RULES: Origin = Origin::Rules {
@@ -87,27 +97,27 @@ fn three() -> SpliceList {
         },
     };
     let mut list = SpliceList::default();
-    list.add(splice(
+    list.add(Item::new(splice(
         Member::Beam,
         "H-400×200×8×13",
         true,
         RULES,
         Forces::default(),
-    ));
-    list.add(splice(
+    )));
+    list.add(Item::new(splice(
         Member::Beam,
         "H-600×200×11×17",
         false,
         Origin::Manual,
         short(200.0, 100.0, None),
-    ));
-    list.add(splice(
+    )));
+    list.add(Item::new(splice(
         Member::Column,
         "H-300×300×10×15",
         true,
         RULES,
         short(50.0, 30.0, Some(500.0)),
-    ));
+    )));
     list
 }
 
@@ -116,7 +126,7 @@ fn state() -> SpliceListState {
 }
 
 fn ids(state: &SpliceListState) -> Vec<u32> {
-    state.list().splices().iter().map(|s| s.id).collect()
+    state.list().items().iter().map(|s| s.id).collect()
 }
 
 /// 本文の、見出しが `caption` の表の本体の行ごとのセルの文字
@@ -137,7 +147,7 @@ fn table_rows(html: &str, caption: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// 行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、番号と継手のセルの文字
+/// 行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、番号と継手のセルの文字（名称のセルの次）
 fn sheet_rows(html: &str) -> Vec<(String, String)> {
     let main = element(html, "main");
     elements(main, "tr")
@@ -145,7 +155,7 @@ fn sheet_rows(html: &str) -> Vec<(String, String)> {
         .filter(|row| markup::tags(row)[0].get("aria-selected").is_some())
         .map(|row| {
             let cells = elements(row, "td");
-            (text_of(cells[0]), text_of(cells[1]))
+            (text_of(cells[0]), text_of(cells[2]))
         })
         .collect()
 }
@@ -204,7 +214,7 @@ fn the_remark_and_the_detail_mark_go_into_the_list() {
     let mut list = state();
     list.change(ListChange::Remark(2, "2 階 大梁".to_owned()));
     list.change(ListChange::Detailed(3, true));
-    let splices = list.list().splices();
+    let splices = list.list().items();
     assert_eq!(splices[1].remark, "2 階 大梁");
     assert!(splices[2].detailed);
     assert!(!splices[0].detailed);
@@ -234,19 +244,19 @@ fn the_remark_and_the_detail_mark_go_into_the_list() {
 #[test]
 fn adding_appends_with_a_new_id() {
     let mut list = state();
-    let id = list.change(ListChange::Add(Box::new(splice(
+    let id = list.change(ListChange::Add(Box::new(Item::new(splice(
         Member::Beam,
         "H-400×200×8×13",
         true,
         RULES,
         Forces::default(),
-    ))));
+    )))));
     assert_eq!(id, Some(4));
     assert_eq!(list.number(4), Some(4));
     assert_eq!(list.len(), 4);
 }
 
-/// 行の Sheet は番号・継手・備考・詳細の列で、継手のセルは継手名称と出どころ
+/// 行の Sheet は番号・名称・継手・備考・詳細の列で、継手のセルは継手名称と出どころ
 #[test]
 fn the_row_sheet_has_number_joint_remark_and_detail() {
     let html = render_path_with(PATH, three());
@@ -255,7 +265,7 @@ fn the_row_sheet_has_number_joint_remark_and_detail() {
         .into_iter()
         .map(text_of)
         .collect();
-    assert_eq!(heads, ["番号", "継手", "備考", "詳細"]);
+    assert_eq!(heads, ["番号", "名称", "継手", "備考", "詳細"]);
     assert_eq!(
         sheet_rows(&html),
         [
@@ -295,14 +305,15 @@ fn the_spec_table_writes_the_products_of_the_bolts_and_plates() {
         &["継手の諸元", "フランジ", "ウェブ", "継手の性能"],
     );
     let list = three();
-    let s = &list.splices()[0];
+    let s = &list.items()[0].input;
     let mm = |l: Length| l.as_mm().to_string();
     let inner = s.flange.inner.expect("呼称幅 200 は内添板がある");
     let row = &table_rows(&html, "継手の諸元")[0];
     assert_eq!(
-        row[..6],
+        row[..7],
         [
             "1",
+            "",
             "H-400×200×8×13　S10T M20",
             "H-400×200×8×13",
             "400 級",
@@ -311,7 +322,7 @@ fn the_spec_table_writes_the_products_of_the_bolts_and_plates() {
         ]
     );
     assert_eq!(
-        row[7..10],
+        row[8..11],
         [
             format!("{}×{}", mm(s.flange.outer.t), mm(s.flange.outer.length)),
             format!("{}×{}", mm(inner.t), mm(inner.width)),
@@ -319,7 +330,7 @@ fn the_spec_table_writes_the_products_of_the_bolts_and_plates() {
         ]
     );
     assert_eq!(
-        row[11],
+        row[12],
         format!(
             "{}×{}×{}",
             mm(s.web.plate.t),
@@ -344,11 +355,11 @@ fn a_shifted_pitch_is_starred_and_missing_parts_are_dashes() {
     s.flange.inner = None;
     let p_c = s.web.p_c.expect("mW ≥ 2 は Pc がある").as_mm();
     let g1 = s.flange.g1.as_mm();
-    let html = render_path_with(PATH, SpliceList::from_splices(vec![s]));
+    let html = render_path_with(PATH, list_of(vec![s]));
     let row = &table_rows(&html, "継手の諸元")[0];
-    assert_eq!(row[6], format!("{g1}・40"));
-    assert_eq!(row[8], "—");
-    assert_eq!(row[10], format!("*{p_c}"));
+    assert_eq!(row[7], format!("{g1}・40"));
+    assert_eq!(row[9], "—");
+    assert_eq!(row[11], format!("*{p_c}"));
 }
 
 /// 梁と柱の混ざったリストで、柱の行に Ny、梁の行に L1・L2 が出て、当たらない所は「—」。値は計算核の表示値
@@ -371,7 +382,7 @@ fn a_column_row_has_ny_and_beam_rows_have_l1_and_l2() {
         };
         beam::evaluate(&beam::check(&input).expect("通る")).shown
     };
-    let first = beam(&list.splices()[0]);
+    let first = beam(&list.items()[0].input);
     assert_eq!(
         rows[0],
         [
@@ -392,7 +403,7 @@ fn a_column_row_has_ny_and_beam_rows_have_l1_and_l2() {
             "標準".to_string(),
         ]
     );
-    let second = beam(&list.splices()[1]);
+    let second = beam(&list.items()[1].input);
     let demand = second.demand.expect("存在応力がある");
     let largest = [demand.ratios.long_term, demand.ratios.short_term]
         .into_iter()
@@ -402,7 +413,7 @@ fn a_column_row_has_ny_and_beam_rows_have_l1_and_l2() {
     assert_eq!(rows[1][12], fixed(largest, 2));
     assert_eq!(rows[1][13], if demand.ok { "" } else { "NG" });
     assert_eq!(rows[1][14], "入力");
-    let c = &list.splices()[2];
+    let c = &list.items()[2].input;
     let input = ColumnSpliceInput {
         section: SectionInput::from(c.section),
         grade: c.grade,
@@ -443,7 +454,7 @@ fn an_exceeding_ratio_is_ng_and_origins_are_short() {
         },
         ..over.clone()
     };
-    let html = render_path_with(PATH, SpliceList::from_splices(vec![over, standard]));
+    let html = render_path_with(PATH, list_of(vec![over, standard]));
     let rows = table_rows(&html, "継手の性能");
     assert_eq!(rows[0][13], "NG");
     assert_eq!(rows[0][14], "SH");
@@ -461,7 +472,7 @@ fn a_splice_the_core_refuses_shows_why_and_dashes() {
         Forces::default(),
     );
     s.flange.n_f = 1;
-    let html = render_path_with(PATH, SpliceList::from_splices(vec![s]));
+    let html = render_path_with(PATH, list_of(vec![s]));
     let (_, joint) = &sheet_rows(&html)[0];
     assert!(
         joint.contains("計算できない（フランジの材軸方向の列数 nF: 2 以上にする）"),
@@ -576,13 +587,13 @@ fn every_change_saves_the_list_as_the_file_json() {
     let mut list = open(&store);
     assert_eq!(store.value(LIST_KEY), None, "開いただけでは書かない");
     let beam = |name: &str| {
-        ListChange::Add(Box::new(splice(
+        ListChange::Add(Box::new(Item::new(splice(
             Member::Beam,
             name,
             true,
             RULES,
             Forces::default(),
-        )))
+        ))))
     };
     let changes = [
         beam("H-400×200×8×13"),
@@ -604,7 +615,7 @@ fn every_change_saves_the_list_as_the_file_json() {
         let file: serde_json::Value = serde_json::from_str(&saved).expect("JSON");
         assert_eq!(file["version"], 1, "{name}");
         assert_eq!(file["tool"], "bolted-splice", "{name}");
-        let ids: Vec<u64> = file["splices"]
+        let ids: Vec<u64> = file["items"]
             .as_array()
             .expect("継手の並び")
             .iter()
@@ -614,7 +625,7 @@ fn every_change_saves_the_list_as_the_file_json() {
     }
     let saved: serde_json::Value =
         serde_json::from_str(&store.value(LIST_KEY).expect("保存")).expect("JSON");
-    assert_eq!(saved["splices"][0]["remark"], "2 階 大梁");
+    assert_eq!(saved["items"][0]["remark"], "2 階 大梁");
     assert_eq!(list.storage(), Storage::Browser);
 }
 
@@ -627,7 +638,7 @@ fn ids_u64(state: &SpliceListState) -> Vec<u64> {
 fn reopening_the_saved_value_gives_the_same_list() {
     let store = Rc::new(TestStore::default());
     let mut list = open(&store);
-    for splice in three().splices() {
+    for splice in three().items() {
         list.change(ListChange::Add(Box::new(splice.clone())));
     }
     list.change(ListChange::Remark(3, "1 階 柱".to_owned()));
@@ -641,7 +652,7 @@ fn reopening_the_saved_value_gives_the_same_list() {
     let page = render_path_with(PATH, reopened);
     let names: Vec<String> = table_rows(&page, "継手の諸元")
         .into_iter()
-        .map(|row| row[2].clone())
+        .map(|row| row[3].clone())
         .collect();
     assert_eq!(
         names,
@@ -658,7 +669,7 @@ fn a_store_that_cannot_be_read_keeps_the_list_on_the_page_and_warns() {
     let mut list = open(&store);
     assert_eq!(list.storage(), Storage::PageOnly);
     assert!(list.is_empty());
-    list.change(ListChange::Add(Box::new(three().splices()[0].clone())));
+    list.change(ListChange::Add(Box::new(three().items()[0].clone())));
     assert_eq!(list.len(), 1);
     assert_eq!(store.value(LIST_KEY), Some(list_json(&three())), "書かない");
     let text = main_text(list);
@@ -684,13 +695,15 @@ fn a_store_that_cannot_be_written_keeps_the_list_on_the_page_and_warns() {
     assert!(!text.contains(SAVED_NOTE), "{text}");
 }
 
-/// 読めない値（壊れた JSON、新しい版、継手リストでない）は退避の鍵に移し、空のリストで始めて注記を出す
+/// 読めない値（壊れた JSON、新しい版、継手リストでない、一覧の封筒の前の形）は退避の鍵に移し、空のリストで始めて
+/// 注記を出す
 #[test]
 fn an_unreadable_value_moves_to_the_unread_key_and_the_list_starts_empty() {
     for unreadable in [
-        "{\"version\": 1, \"tool\": \"bolted-splice\", \"splices\": [",
-        "{\"version\": 2, \"tool\": \"bolted-splice\", \"splices\": []}",
+        "{\"version\": 1, \"tool\": \"bolted-splice\", \"items\": [",
+        "{\"version\": 2, \"tool\": \"bolted-splice\", \"items\": []}",
         "{\"version\": 1, \"tool\": \"slab-thickness\"}",
+        "{\"version\": 1, \"tool\": \"bolted-splice\", \"splices\": []}",
     ] {
         let store = TestStore::with(LIST_KEY, unreadable);
         let list = open(&store);
@@ -742,7 +755,7 @@ fn a_value_with_unreadable_splices_keeps_the_readable_ones() {
     let store = TestStore::with(LIST_KEY, &saved);
     let list = open(&store);
     assert_eq!(ids(&list), [1, 3]);
-    assert_eq!(list.unread(), Some(Unread::Splices(1)));
+    assert_eq!(list.unread(), Some(Unread::Items(1)));
     assert_eq!(store.value(UNREAD_KEY), Some(saved));
     assert_eq!(store.value(LIST_KEY), Some(list_json(list.list())));
     let text = main_text(list);
@@ -760,7 +773,7 @@ fn an_unreadable_value_that_cannot_be_moved_stays() {
     let mut list = open(&store);
     assert_eq!(list.storage(), Storage::PageOnly);
     store.refuse_set.set(false);
-    list.change(ListChange::Add(Box::new(three().splices()[0].clone())));
+    list.change(ListChange::Add(Box::new(three().items()[0].clone())));
     assert_eq!(store.value(LIST_KEY).as_deref(), Some("{"));
     assert_eq!(store.value(UNREAD_KEY), None);
     let text = main_text(list);
@@ -778,7 +791,7 @@ fn a_change_in_another_tab_is_read_again() {
     let mut list = open(&store);
     list.change(ListChange::Remove(2));
     assert!(list.can_undo());
-    let other = SpliceList::from_splices(three().splices()[..1].to_vec());
+    let other = SpliceList::from_items(three().items()[..1].to_vec());
     let other_json = list_json(&other);
     list.changed_elsewhere(Some("theme"), Some(&other_json));
     assert_eq!(ids(&list), [1, 3]);
@@ -798,7 +811,7 @@ fn a_change_in_another_tab_is_read_again() {
 fn an_unreadable_change_in_another_tab_stops_saving() {
     let store = TestStore::with(LIST_KEY, &list_json(&three()));
     let mut list = open(&store);
-    let newer = "{\"version\": 2, \"tool\": \"bolted-splice\", \"splices\": []}";
+    let newer = "{\"version\": 2, \"tool\": \"bolted-splice\", \"items\": []}";
     store
         .values
         .borrow_mut()
@@ -845,10 +858,10 @@ fn noted() -> SpliceList {
 #[test]
 fn an_exported_list_reads_back_as_the_same_list() {
     let list = noted();
-    let text = export_json(&list);
+    let text = list_json(&list);
     assert!(
         text.starts_with(
-            "{\n  \"version\": 1,\n  \"tool\": \"bolted-splice\",\n  \"splices\": [\n    {"
+            "{\n  \"version\": 1,\n  \"tool\": \"bolted-splice\",\n  \"items\": [\n    {"
         ),
         "{text}"
     );
@@ -858,34 +871,82 @@ fn an_exported_list_reads_back_as_the_same_list() {
     let mut empty = SpliceListState::default();
     assert_eq!(import(&mut empty, &text), Ok(ImportStep::Replaced));
     assert_eq!(empty.list(), &list);
-    assert_eq!(export_json(empty.list()), text);
+    assert_eq!(list_json(empty.list()), text);
+}
+
+/// 行の名称は名称の欄に出て、諸元の表の番号の次の列に出る。保存・書き出し・読み込みで残る
+#[test]
+fn a_name_shows_on_its_row_and_survives_saving_and_files() {
+    let store = Rc::new(TestStore::default());
+    let mut list = open(&store);
+    for item in three().items() {
+        list.change(ListChange::Add(Box::new(item.clone())));
+    }
+    list.change(ListChange::Name(2, "G2".to_owned()));
+    let names: Vec<&str> = list
+        .list()
+        .items()
+        .iter()
+        .map(|i| i.name.as_str())
+        .collect();
+    assert_eq!(names, ["", "G2", ""]);
+    let html = render_path_with(PATH, list.clone());
+    assert_eq!(
+        markup::count_tags(
+            &html,
+            "input",
+            &[("aria-label", "2 番の名称"), ("value", "G2")]
+        ),
+        1,
+        "{html}"
+    );
+    let spec_names: Vec<String> = table_rows(&html, "継手の諸元")
+        .into_iter()
+        .map(|row| row[1].clone())
+        .collect();
+    assert_eq!(spec_names, ["", "G2", ""]);
+    let saved: serde_json::Value =
+        serde_json::from_str(&store.value(LIST_KEY).expect("保存")).expect("JSON");
+    assert_eq!(saved["items"][1]["name"], "G2");
+    assert_eq!(open(&store).list(), list.list());
+    let mut read = SpliceListState::default();
+    assert_eq!(
+        import(&mut read, &list_json(list.list())),
+        Ok(ImportStep::Replaced)
+    );
+    assert_eq!(read.list(), list.list());
 }
 
 /// ファイル名は書き出した日の YYYYMMDD
 #[test]
 fn the_file_is_named_by_the_day_it_is_exported() {
     assert_eq!(
-        export_file_name(2026, 12, 1),
+        export_file_name::<Splice>(2026, 12, 1),
         "bolted-splice-list-20261201.json"
     );
     assert_eq!(
-        export_file_name(2027, 3, 31),
+        export_file_name::<Splice>(2027, 3, 31),
         "bolted-splice-list-20270331.json"
     );
 }
 
-/// 読み込めない 3 つの場合（JSON でない、`tool` が違う、`version` が新しい）は理由を返し、リストは変えない
+/// 読み込めない場合（JSON でない、`tool` が違う、`version` が新しい、一覧の封筒の前の形で継手を `splices` に
+/// 並べたファイル）は理由を返し、リストは変えない
 #[test]
 fn an_unreadable_file_leaves_the_list_and_says_why() {
     for (text, reason) in [
         ("継手", "ファイルの形が読めない（"),
         (
-            r#"{"version": 1, "tool": "slab-thickness", "splices": []}"#,
+            r#"{"version": 1, "tool": "slab-thickness", "items": []}"#,
             "継手リストのファイルではない",
         ),
         (
-            r#"{"version": 2, "tool": "bolted-splice", "splices": []}"#,
+            r#"{"version": 2, "tool": "bolted-splice", "items": []}"#,
             "新しい版（2）のファイルで読めない",
+        ),
+        (
+            r#"{"version": 1, "tool": "bolted-splice", "splices": []}"#,
+            "ファイルの形が読めない（",
         ),
     ] {
         for mut list in [SpliceListState::default(), state()] {
@@ -915,7 +976,7 @@ fn with_unknown_second_section(text: &str) -> String {
 /// 出して残す。次に読み込むと消える
 #[test]
 fn a_file_with_an_unreadable_splice_replaces_with_the_rest_and_lists_why() {
-    let text = with_unknown_second_section(&export_json(&three()));
+    let text = with_unknown_second_section(&list_json(&three()));
     let mut list = SpliceListState::default();
     assert_eq!(import(&mut list, &text), Ok(ImportStep::Replaced));
     assert_eq!(ids(&list), [1, 3]);
@@ -937,7 +998,7 @@ fn a_file_with_an_unreadable_splice_replaces_with_the_rest_and_lists_why() {
     );
     assert_eq!(sheet_rows(&html).len(), 2);
     list.change(ListChange::Replace(Box::new(
-        read_list(&export_json(&three())).expect("読める"),
+        read_list(&list_json(&three())).expect("読める"),
     )));
     assert_eq!(list.rejected(), []);
     let html = render_path_with(PATH, list);
@@ -956,7 +1017,7 @@ fn with_size(text: &str, size: BoltSize) -> String {
 /// 呼び径を `size` にした 3 件のファイルを読み込み、2 番の行を選んだ継手リストのページの `main`
 fn read_and_pick_second(size: BoltSize) -> (SpliceListState, String) {
     let mut list = SpliceListState::default();
-    let text = with_size(&export_json(&three()), size);
+    let text = with_size(&list_json(&three()), size);
     assert_eq!(import(&mut list, &text), Ok(ImportStep::Replaced));
     let html = render_path_with(PATH, (list.clone(), Picked(2)));
     (list, element(&html, "main").to_string())
@@ -980,8 +1041,8 @@ fn a_read_splice_with_a_size_the_tool_does_not_offer_does_not_open() {
         let (list, main) = read_and_pick_second(size);
         assert_eq!(list.rejected(), [], "{size:?}");
         assert_eq!(ids(&list), [1, 2, 3]);
-        for splice in list.list().splices() {
-            assert_eq!(splice.bolt.size, size);
+        for splice in list.list().items() {
+            assert_eq!(splice.input.bolt.size, size);
             assert_eq!(open_splice(splice), Err(Unopenable { size }));
             assert_eq!(open_splice(splice).unwrap_err().to_string(), why);
         }
@@ -1002,7 +1063,7 @@ fn a_read_splice_with_an_offered_size_opens_with_that_size() {
     for size in [BoltSize::M16, BoltSize::M20, BoltSize::M22] {
         let (list, main) = read_and_pick_second(size);
         assert_eq!(list.rejected(), [], "{size:?}");
-        for splice in list.list().splices() {
+        for splice in list.list().items() {
             let (inputs, opened) = open_splice(splice).expect("開ける");
             let read =
                 BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
@@ -1017,15 +1078,15 @@ fn a_read_splice_with_an_offered_size_opens_with_that_size() {
 /// 「置き換える」なら読み込んだリストになる。足し合わせはしない
 #[test]
 fn importing_into_a_list_asks_first_and_cancelling_keeps_it() {
-    let incoming = SpliceList::from_splices(three().splices()[..2].to_vec());
-    let text = export_json(&incoming);
+    let incoming = SpliceList::from_items(three().items()[..2].to_vec());
+    let text = list_json(&incoming);
     let mut list = state();
     let Ok(ImportStep::Confirm(loaded)) = import(&mut list, &text) else {
         panic!("確かめる");
     };
     assert_eq!(list, state());
     assert_eq!(
-        replace_question(list.len(), loaded.list.splices().len()),
+        replace_question::<Splice>(list.len(), loaded.list.len()),
         "今の継手リスト（3 件）を、読み込んだ 2 件に置き換える"
     );
     // やめる: 読み込んだものを捨てる
@@ -1192,7 +1253,7 @@ fn a_splice_unlike_the_current_table_is_noted_on_its_row() {
     assert_eq!(standard_differs(&rules, &missing), None);
     assert_eq!(standard_differs(&manual, &ready), None);
     assert_eq!(standard_differs(&rules, &TableState::default()), None);
-    let list = SpliceList::from_splices(vec![rules, from_table, manual]);
+    let list = list_of(vec![rules, from_table, manual]);
     let html = render_path_with(PATH, (list.clone(), ready));
     let joints: Vec<String> = sheet_rows(&html).into_iter().map(|(_, j)| j).collect();
     assert!(
@@ -1259,7 +1320,6 @@ fn rolled(member: Member, name: &str, origin: Origin) -> Option<Splice> {
     )
     .ok()?;
     Some(Splice {
-        id: 0,
         member,
         section,
         grade: SteelClass::C400,
@@ -1270,8 +1330,6 @@ fn rolled(member: Member, name: &str, origin: Origin) -> Option<Splice> {
         flange,
         web,
         forces: Forces::default(),
-        remark: String::new(),
-        detailed: false,
     })
 }
 
@@ -1309,9 +1367,7 @@ fn column_that_differs() -> Splice {
 }
 
 fn performance_rows(splice: Splice) -> Vec<Vec<String>> {
-    let mut list = SpliceList::default();
-    list.add(splice);
-    table_rows(&render_path_with(PATH, list), "継手の性能")
+    table_rows(&render_path_with(PATH, list_of(vec![splice])), "継手の性能")
 }
 
 /// 標準の継手の表（梁）の継手の Mu・αJ・L1・L2 は、継手の画面と同じ表に合わせた読みで求める

@@ -20,6 +20,7 @@ use rustruct_types::bolted_splice::{
 use rustruct_types::bolted_splice::{Splice, SpliceList};
 use rustruct_types::h_section::{HSection, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
+use rustruct_types::list::Item as Row;
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
@@ -474,7 +475,7 @@ fn opening_a_splice_fills_its_kind_and_leaves_the_others_as_on_a_new_page() {
     let splice = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default())
         .splice
         .expect("継手を読む");
-    let (opened, _) = open(&splice).expect("開ける");
+    let (opened, _) = open(&Row::new(splice)).expect("開ける");
     assert_eq!(
         opened.value(SpliceField::FixedOuterSection),
         "H-400×200×9×16"
@@ -1215,7 +1216,6 @@ fn figure_of(name: &str, size: BoltSize, member: Member) -> (Splice, SpliceFigur
         }
     };
     let splice = Splice {
-        id: 0,
         member,
         section,
         grade: SteelClass::C400,
@@ -1228,8 +1228,6 @@ fn figure_of(name: &str, size: BoltSize, member: Member) -> (Splice, SpliceFigur
         flange,
         web,
         forces: Forces::default(),
-        remark: String::new(),
-        detailed: false,
     };
     let figure = SpliceFigure::new(&splice, &layout);
     (splice, figure)
@@ -2801,11 +2799,13 @@ fn adding_to_the_list_appends_the_splice_read_from_the_inputs() {
     assert_eq!(add_to_list(&mut list, &o), Some(1));
     let edited = outcome(|i| type_in(i, SpliceField::ShortMoment, "100"));
     assert_eq!(add_to_list(&mut list, &edited), Some(2));
-    let ids: Vec<u32> = list.list().splices().iter().map(|s| s.id).collect();
+    let ids: Vec<u32> = list.list().items().iter().map(|s| s.id).collect();
     assert_eq!(ids, [1, 2]);
-    let mut expected = edited.splice.expect("継手を読む");
-    expected.id = 2;
-    assert_eq!(list.list().splices()[1], expected);
+    let expected = Row {
+        id: 2,
+        ..Row::new(edited.splice.expect("継手を読む"))
+    };
+    assert_eq!(list.list().items()[1], expected);
 }
 
 /// 読めない欄があると足さず、ボタンは使えない状態で「読めない欄があるので足せない」
@@ -3483,35 +3483,27 @@ fn screen_list() -> SpliceListState {
 #[test]
 fn an_opened_splice_reads_back_and_rewriting_changes_only_its_row() {
     let mut list = screen_list();
-    for splice in list.list().splices().to_vec() {
+    for splice in list.list().items().to_vec() {
         let (inputs, opened) = open(&splice).expect("開ける");
         assert_eq!(opened.id, splice.id);
         let o = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
         let read = o.splice.expect("継手を読む");
-        assert_eq!(
-            Splice {
-                id: splice.id,
-                remark: splice.remark.clone(),
-                detailed: splice.detailed,
-                ..read
-            },
-            splice
-        );
+        assert_eq!(read, splice.input);
         assert_eq!(o.differs, None);
     }
-    let second = list.list().splices()[1].clone();
+    let second = list.list().items()[1].clone();
     let (mut inputs, opened) = open(&second).expect("開ける");
     type_in(&mut inputs, SpliceField::ShortMoment, "150");
     let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
-    let before = list.list().splices().to_vec();
+    let before = list.list().items().to_vec();
     assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(2));
-    let after = list.list().splices();
+    let after = list.list().items();
     assert_eq!(after[0], before[0]);
     assert_eq!(after[2], before[2]);
     assert_eq!(after[1].id, 2);
     assert_eq!(after[1].remark, "2 階 大梁");
     assert!(after[1].detailed);
-    assert_eq!(after[1].forces.short.m, Some(Moment::knm(150.0)));
+    assert_eq!(after[1].input.forces.short.m, Some(Moment::knm(150.0)));
     list.change(ListChange::Remove(2));
     let removed = list.clone();
     assert_eq!(rewrite_in_list(&mut list, &opened, &edited), None);
@@ -3524,7 +3516,7 @@ fn an_opened_splice_reads_back_and_rewriting_changes_only_its_row() {
 #[test]
 fn an_opened_splice_offers_rewriting_its_row_first() {
     let list = screen_list();
-    let second = list.list().splices()[1].clone();
+    let second = list.list().items()[1].clone();
     let html = render_path_with(SPLICE_PATH, (list.clone(), Opening(second.clone())));
     assert_eq!(
         joint_buttons(&html),
@@ -3568,7 +3560,7 @@ fn an_opened_splice_offers_rewriting_its_row_first() {
 #[test]
 fn another_splice_given_the_opened_id_is_not_rewritten() {
     let mut list = screen_list();
-    let third = list.list().splices()[2].clone();
+    let third = list.list().items()[2].clone();
     let (mut inputs, opened) = open(&third).expect("開ける");
     list.change(ListChange::Remove(third.id));
     let other = outcome(|i| {
@@ -3580,7 +3572,7 @@ fn another_splice_given_the_opened_id_is_not_rewritten() {
         );
     });
     assert_eq!(add_to_list(&mut list, &other), Some(3));
-    assert_eq!(list.list().splices()[2].id, opened.id);
+    assert_eq!(list.list().items()[2].id, opened.id);
     type_in(&mut inputs, SpliceField::ShortMoment, "150");
     let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
     assert!(edited.splice.is_some(), "直した継手を読む");
@@ -3597,13 +3589,14 @@ fn another_splice_given_the_opened_id_is_not_rewritten() {
     );
 }
 
-/// 開いた継手の行の備考・詳細の印・順番だけが変わったときは、「リストの N 番を書き換える」（N は今の並び）を出し、
-/// 書き換えられる。備考と詳細の印は今のリストのまま（Issue #225）
+/// 開いた継手の行の名称・備考・詳細の印・順番だけが変わったときは、「リストの N 番を書き換える」（N は今の並び）を
+/// 出し、書き換えられる。名称・備考・詳細の印は今のリストのまま（Issue #225、#263）
 #[test]
 fn an_opened_splice_whose_remark_mark_or_order_changed_is_still_rewritten() {
     let mut list = screen_list();
-    let second = list.list().splices()[1].clone();
+    let second = list.list().items()[1].clone();
     let (mut inputs, opened) = open(&second).expect("開ける");
+    list.change(ListChange::Name(second.id, "G2".into()));
     list.change(ListChange::Remark(second.id, "3 階 大梁".into()));
     list.change(ListChange::Detailed(second.id, false));
     list.change(ListChange::MoveUp(second.id));
@@ -3619,11 +3612,12 @@ fn an_opened_splice_whose_remark_mark_or_order_changed_is_still_rewritten() {
     type_in(&mut inputs, SpliceField::ShortMoment, "150");
     let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
     assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(1));
-    let rewritten = &list.list().splices()[0];
+    let rewritten = &list.list().items()[0];
     assert_eq!(rewritten.id, opened.id);
+    assert_eq!(rewritten.name, "G2");
     assert_eq!(rewritten.remark, "3 階 大梁");
     assert!(!rewritten.detailed);
-    assert_eq!(rewritten.forces.short.m, Some(Moment::knm(150.0)));
+    assert_eq!(rewritten.input.forces.short.m, Some(Moment::knm(150.0)));
 }
 
 /// 開いた継手のリストを保存形式から読み直しても（別のタブの変更か「読み込む」。保存形式は数を有効数字 15 桁に
@@ -3635,18 +3629,18 @@ fn an_opened_splice_read_back_from_the_saved_form_is_still_rewritten() {
         &mut list,
         &outcome(|i| type_in(i, SpliceField::ShortMoment, "100.123456789012345")),
     );
-    let splice = list.list().splices()[0].clone();
+    let splice = list.list().items()[0].clone();
     let (mut inputs, opened) = open(&splice).expect("開ける");
     list.change(ListChange::Remark(splice.id, "2 階 大梁".into()));
     let saved = read_list(&list_json(list.list())).expect("読める");
     list.change(ListChange::Replace(Box::new(saved)));
-    assert_ne!(list.list().splices()[0].forces, splice.forces);
+    assert_ne!(list.list().items()[0].input.forces, splice.input.forces);
     type_in(&mut inputs, SpliceField::ShortMoment, "150");
     let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
     assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(1));
-    assert_eq!(list.list().splices()[0].remark, "2 階 大梁");
+    assert_eq!(list.list().items()[0].remark, "2 階 大梁");
     assert_eq!(
-        list.list().splices()[0].forces.short.m,
+        list.list().items()[0].input.forces.short.m,
         Some(Moment::knm(150.0))
     );
 }
@@ -3682,8 +3676,8 @@ fn size_symbols_do_not_overlap_across_bolt_sizes() {
 fn a_splice_with_a_size_the_tool_does_not_offer_starts_a_new_splice_page() {
     let list = screen_list();
     for size in [BoltSize::M12, BoltSize::M24, BoltSize::M27, BoltSize::M30] {
-        let mut second = list.list().splices()[1].clone();
-        second.bolt.size = size;
+        let mut second = list.list().items()[1].clone();
+        second.input.bolt.size = size;
         let html = render_path_with(SPLICE_PATH, (list.clone(), Opening(second)));
         assert_eq!(
             joint_buttons(&html),
@@ -3704,9 +3698,12 @@ fn a_table_splice_opened_without_the_table_keeps_its_name_and_origin() {
     let (saved, _) = outcome_with(&ready(fake_beam_tables()), |_, _| {});
     let mut list = SpliceListState::default();
     add_to_list(&mut list, &saved);
-    let splice = list.list().splices()[0].clone();
+    let splice = list.list().items()[0].clone();
     let row = &fake_beam_tables()[0].rows[0];
-    assert_eq!((splice.flange, splice.web), (row.flange, row.web));
+    assert_eq!(
+        (splice.input.flange, splice.input.web),
+        (row.flange, row.web)
+    );
     let missing = failed(TableStatus::Missing);
     let (mut inputs, opened) = open(&splice).expect("開ける");
     assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
@@ -3732,7 +3729,7 @@ fn a_table_splice_opened_without_the_table_keeps_its_name_and_origin() {
         ],
     );
     assert_eq!(rewrite_in_list(&mut list, &opened, &o), Some(1));
-    assert_eq!(list.list().splices()[0].origin, splice.origin);
+    assert_eq!(list.list().items()[0].input.origin, splice.input.origin);
     let loading = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
     assert_eq!(loading.joint_name(), "TEST-1");
     assert_eq!(loading.differs, None);
@@ -3779,9 +3776,12 @@ fn an_out_of_range_table_splice_opened_without_the_table_keeps_its_name_and_orig
     assert_eq!(saved.joint_name(), "TEST-9");
     let mut list = SpliceListState::default();
     add_to_list(&mut list, &saved);
-    let splice = list.list().splices()[0].clone();
+    let splice = list.list().items()[0].clone();
     let row = &fake_out_of_range_tables()[0].rows[0];
-    assert_eq!((splice.flange, splice.web), (row.flange, row.web));
+    assert_eq!(
+        (splice.input.flange, splice.input.web),
+        (row.flange, row.web)
+    );
     let missing = failed(TableStatus::Missing);
     let (mut inputs, opened) = open(&splice).expect("開ける");
     assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
@@ -3797,16 +3797,19 @@ fn an_out_of_range_table_splice_opened_without_the_table_keeps_its_name_and_orig
         ["標準の決め方の範囲外: 母材の板厚 50 mm が 40 mm を超える"]
     );
     assert_eq!(
-        standard_differs(&splice, &missing),
+        standard_differs(&splice.input, &missing),
         Some(Differs::OutOfRange)
     );
-    assert_eq!(standard_differs(&splice, &tables), None);
-    assert_eq!(standard_differs(&splice, &TableState::default()), None);
+    assert_eq!(standard_differs(&splice.input, &tables), None);
+    assert_eq!(
+        standard_differs(&splice.input, &TableState::default()),
+        None
+    );
     let loading = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
     assert_eq!(loading.joint_name(), "TEST-9");
     assert_eq!(loading.differs, None);
     assert_eq!(rewrite_in_list(&mut list, &opened, &o), Some(1));
-    assert_eq!(list.list().splices()[0].origin, splice.origin);
+    assert_eq!(list.list().items()[0].input.origin, splice.input.origin);
     edit(
         &mut inputs,
         SpliceField::RolledSection,
@@ -3825,13 +3828,16 @@ fn an_out_of_range_table_splice_opened_without_the_table_keeps_its_name_and_orig
 fn a_rules_splice_opened_with_the_table_is_noted_as_unlike_the_table() {
     let mut list = SpliceListState::default();
     add_to_list(&mut list, &outcome(|_| {}));
-    let splice = list.list().splices()[0].clone();
+    let splice = list.list().items()[0].clone();
     let (inputs, opened) = open(&splice).expect("開ける");
     let o = BoltedSpliceOutcome::from_opened(&inputs, &ready(fake_beam_tables()), Some(&opened));
     assert_eq!(o.joint_notes(), ["標準の継手の表と違う"]);
     assert_eq!(o.origin_label().as_deref(), Some("標準の決め方"));
     let read = o.splice.expect("継手を読む");
-    assert_eq!((read.flange, read.web), (splice.flange, splice.web));
+    assert_eq!(
+        (read.flange, read.web),
+        (splice.input.flange, splice.input.web)
+    );
 }
 
 /// 架空の柱継手の表。初期の断面 H-400×200×8×13 の柱の行 `TEST-2`（柱の標準の決め方の継手の外添板を 3 mm 厚くしたもの）
@@ -3878,7 +3884,7 @@ fn a_column_splice_fills_from_a_column_table_and_opens_on_column() {
     assert_in_order(&text_of(main), &["TEST-2", "弱軸まわり", "長期 N（kN）"]);
     let mut list = SpliceListState::default();
     add_to_list(&mut list, &o);
-    let splice = list.list().splices()[0].clone();
+    let splice = list.list().items()[0].clone();
     let html = render_path_with(SPLICE_PATH, (list, (Opening(splice), state)));
     let main = element(&html, "main");
     assert_eq!(pressed(main), ["柱", "JIS"]);

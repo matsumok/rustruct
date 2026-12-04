@@ -85,28 +85,34 @@ pub(crate) enum RowWidth {
     Rest,
 }
 
-/// 行の増える Sheet（ADR site-0026）。1 行が 1 つのもの（継手リストの継手、必要スラブ厚さの検討点）で、
+/// 行の増える Sheet（ADR site-0026）。1 行が 1 つのもの（Tool の一覧の項目、必要スラブ厚さの検討点）で、
 /// 上に列見出しの行、下に `children` の行（[`RowSheetRow`]）。列の幅は [`RowWidth`]。
-/// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない
+/// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない。
+/// 幅は本文の箱の 2 単位（`page`）を下回らず、それより狭い画面（スマホ）では Sheet だけが横に動く（ADR site-0029。
+/// 名称の列を足して、1 単位に列が入らなくなった）
 #[component]
 pub(crate) fn RowSheet(columns: Vec<RowColumn>, children: Element) -> Element {
     rsx! {
-        Sheet {
-            colgroup {
-                for column in columns.iter() {
-                    col {
-                        class: if column.width == RowWidth::Narrow { "w-7" } else if column.width == RowWidth::Third { "w-1/3" } else { "" },
+        div { class: "overflow-x-auto",
+            div { class: "min-w-page",
+                Sheet {
+                    colgroup {
+                        for column in columns.iter() {
+                            col {
+                                class: if column.width == RowWidth::Narrow { "w-7" } else if column.width == RowWidth::Third { "w-1/3" } else { "" },
+                            }
+                        }
                     }
+                    thead {
+                        SheetHeadRow {
+                            for column in columns.iter() {
+                                SheetHead { label: column.head, error: false, scope: "col" }
+                            }
+                        }
+                    }
+                    tbody { {children} }
                 }
             }
-            thead {
-                SheetHeadRow {
-                    for column in columns.iter() {
-                        SheetHead { label: column.head, error: false, scope: "col" }
-                    }
-                }
-            }
-            tbody { {children} }
         }
     }
 }

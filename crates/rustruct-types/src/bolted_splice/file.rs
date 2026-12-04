@@ -1,142 +1,45 @@
-//! 継手リストの保存形式（ADR site-0003 の JSON、version 1）。形は ADR bolted-splice-0001 の節「保存形式」。
-//! 量のキーは単位を名の末尾に付け、数は画面で打つ単位（mm・kN・kN·m）で書く。
+//! 継手リストの継手の保存の形（一覧の封筒の `input`。ADR site-0029、ADR bolted-splice-0001 の節「保存形式」）。
+//! 量のキーは単位を名の末尾に付け、数は画面で打つ単位（mm・kN・kN·m）で書く（ADR site-0003）。
 //! 種類の字は型の `key()` から書き、読むときは字のまま受けて継手ごとに理由を返す。
-
-use std::fmt;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{
-    BoltSpec, FileError, FlangeSplice, ForceSet, Forces, InnerPlate, Loaded, Origin, OuterPlate,
-    Rejected, SectionRef, Splice, SpliceError, SpliceList, StandardTable, TableGoverns, WebPlate,
-    WebSplice,
+    BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate, SectionRef, Splice,
+    SpliceError, StandardTable, TableGoverns, WebPlate, WebSplice,
 };
 use crate::h_section::{HSection, HSectionList, ListedHSection, Member};
 use crate::high_strength_bolt::{BoltKind, BoltSize};
+pub(super) use crate::list::Number;
+use crate::list::{Lenient, ListInput, Malformed};
 use crate::quantity::{Force, Length, Moment};
 use crate::steel::SteelClass;
 
-/// 書く版
-const VERSION: u64 = 1;
 /// `tool` の字
 const TOOL: &str = "bolted-splice";
 /// 溶接組立 H 形鋼の `list` の字
 const BUILT_UP: &str = "built_up";
 
-/// 継手リストのファイルを読んだもの。中身は [`SpliceList::read`] が確かめる。
-/// 版と Tool を確かめるまで継手の形を問わないので、新しい版や別の Tool のファイルも読める。
-#[derive(Debug, Deserialize)]
-pub struct SpliceListFile {
-    version: Option<u64>,
-    tool: Option<String>,
-    splices: Option<Lenient<Vec<Entry>>>,
-}
+/// 継手リストの項目の入力は継手。封筒の `input` は [`SpliceRecord`]
+impl ListInput for Splice {
+    const TOOL: &'static str = TOOL;
+    const LIST: &'static str = "継手リスト";
+    type Record = SpliceRecord;
+    type Error = SpliceError;
 
-/// 形が合えば読み、合わなければ読み飛ばす
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Lenient<T> {
-    Read(T),
-    Unread(IgnoredAny),
-}
+    fn record(&self) -> SpliceRecord {
+        SpliceRecord::from(self)
+    }
 
-/// ファイルの継手 1 つ。形が合わなければ、id だけでも拾う
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Entry {
-    Read(Box<SpliceRecord>),
-    IdOnly { id: u32 },
-    Unread(IgnoredAny),
-}
-
-impl SpliceList {
-    /// 継手リストのファイルを読む。`parsed` は JSON を [`SpliceListFile`] に読んだ結果
-    /// （web が `serde_json::from_str` で読む）。確かめる順は、JSON の形、`tool`、`version`、継手の並び。
-    /// 継手ごとの理由は [`Loaded::rejected`] に返し、ほかの継手は読む
-    pub fn read<E: fmt::Display>(parsed: Result<SpliceListFile, E>) -> Result<Loaded, FileError> {
-        let file = parsed.map_err(|e| FileError::Malformed(e.to_string()))?;
-        let (Some(version), Some(tool)) = (file.version, file.tool) else {
-            return Err(FileError::NotSpliceList);
-        };
-        if tool != TOOL || version == 0 {
-            return Err(FileError::NotSpliceList);
-        }
-        if version > VERSION {
-            return Err(FileError::NewerVersion(version));
-        }
-        let Some(Lenient::Read(entries)) = file.splices else {
-            return Err(FileError::Malformed(
-                "splices が継手の並びでない".to_owned(),
-            ));
-        };
-        let mut splices = Vec::new();
-        let mut rejected = Vec::new();
-        for (position, entry) in entries.into_iter().enumerate() {
-            let (id, read) = match entry {
-                Entry::Read(record) => (Some(record.id), record.into_splice()),
-                Entry::IdOnly { id } => (Some(id), Err(SpliceError::Malformed)),
-                Entry::Unread(_) => (None, Err(SpliceError::Malformed)),
-            };
-            match read {
-                Ok(splice) => splices.push(splice),
-                Err(reason) => rejected.push(Rejected {
-                    position,
-                    id,
-                    reason,
-                }),
-            }
-        }
-        Ok(Loaded {
-            list: SpliceList::from_splices(splices),
-            rejected,
-        })
+    fn from_record(record: SpliceRecord) -> Result<Self, SpliceError> {
+        record.into_splice()
     }
 }
 
-/// version 1 の形で書く（web が `serde_json::to_string_pretty` で書く）
-impl Serialize for SpliceList {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Out {
-            version: u64,
-            tool: &'static str,
-            splices: Vec<SpliceRecord>,
-        }
-        Out {
-            version: VERSION,
-            tool: TOOL,
-            splices: self.splices.iter().map(SpliceRecord::from).collect(),
-        }
-        .serialize(serializer)
-    }
-}
-
-/// 書く数。有効数字 15 桁に丸めて単位の換算の 2 進の誤差を落とし、整数は整数で書く。
-/// 15 桁はエージェントの判断（ADR site-0003）。表示の丸めの [`crate::rounding::CLEAN_FIGURES`]（12 桁）とは
-/// 別の規則で、保存は打った入力をそのまま残すので、f64 が 10 進に戻せる 15 桁までを残す。
-/// 有限でない数は書かない（JSON に無く、`null` になって読み戻せない）。画面の入力の検査が先に断る。
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Number(f64);
-
-/// 整数で書く上限（f64 が整数を正確に持てる範囲）
-const EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
-
-impl Serialize for Number {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        debug_assert!(self.0.is_finite(), "有限でない数は保存しない: {}", self.0);
-        let rounded: f64 = format!("{:.14e}", self.0).parse().unwrap_or(self.0);
-        if rounded.fract() == 0.0 && rounded.abs() < EXACT_INTEGER {
-            serializer.serialize_i64(rounded as i64)
-        } else {
-            serializer.serialize_f64(rounded)
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for Number {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        f64::deserialize(deserializer).map(Self)
+impl From<Malformed> for SpliceError {
+    fn from(_: Malformed) -> Self {
+        Self::Malformed
     }
 }
 
@@ -144,9 +47,9 @@ fn mm(length: Length) -> Number {
     Number(length.as_mm())
 }
 
+/// 継手の保存の形（一覧の封筒の `input`）。キーはこの順に書く
 #[derive(Debug, Serialize, Deserialize)]
-struct SpliceRecord {
-    id: u32,
+pub struct SpliceRecord {
     member: String,
     section: SectionRecord,
     grade: String,
@@ -157,8 +60,6 @@ struct SpliceRecord {
     flange: FlangeRecord,
     web: WebRecord,
     forces: ForcesRecord,
-    remark: String,
-    detailed: bool,
 }
 
 /// 一覧の断面は `list` と `designation`、溶接組立 H 形鋼は `list` と寸法 5 つ
@@ -309,7 +210,6 @@ struct ForceSetRecord {
 impl From<&Splice> for SpliceRecord {
     fn from(s: &Splice) -> Self {
         Self {
-            id: s.id,
             member: s.member.key().to_owned(),
             section: SectionRecord::from(s.section),
             grade: s.grade.symbol().to_owned(),
@@ -349,8 +249,6 @@ impl From<&Splice> for SpliceRecord {
                 long: ForceSetRecord::from(s.forces.long),
                 short: ForceSetRecord::from(s.forces.short),
             },
-            remark: s.remark.clone(),
-            detailed: s.detailed,
         }
     }
 }
@@ -438,7 +336,6 @@ impl SpliceRecord {
         let flange = self.flange;
         let web = self.web;
         Ok(Splice {
-            id: self.id,
             member,
             section,
             grade,
@@ -458,8 +355,6 @@ impl SpliceRecord {
                 long: self.forces.long.into_set(),
                 short: self.forces.short.into_set(),
             },
-            remark: self.remark,
-            detailed: self.detailed,
         })
     }
 }
