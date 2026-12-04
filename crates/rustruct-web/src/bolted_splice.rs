@@ -1390,7 +1390,9 @@ fn warning_fields(warning: &Warning) -> &'static [SpliceField] {
             S::Flange(FlangeField::InnerThickness),
         ],
         Warning::ThinWebPlate => &[S::Web(WebField::PlateThickness)],
-        Warning::InnerPlateOverFillet { .. } => &[S::Flange(FlangeField::InnerWidth)],
+        Warning::InnerPlateOverFillet { .. } | Warning::InnerPlateNeedsChamfer { .. } => {
+            &[S::Flange(FlangeField::InnerWidth)]
+        }
         Warning::WebBoltsNearInnerPlate => &[S::Web(WebField::Shifted)],
         Warning::NonStandardBoltSize => &[S::BoltSize],
         Warning::EdgeDistanceTooLarge => &[
@@ -1399,6 +1401,7 @@ fn warning_fields(warning: &Warning) -> &'static [SpliceField] {
             S::Web(WebField::PlateWidth),
             S::Web(WebField::PlateLength),
         ],
+        Warning::ShallowWebPlate => &[S::Web(WebField::PlateWidth)],
     }
 }
 

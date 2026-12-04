@@ -14,14 +14,16 @@ use rustruct_types::report::{Check, Expr, Relation, Row, Stage, Step, Symbol};
 use rustruct_types::steel::{SteelClass, SteelGrade};
 
 use rustruct_types::bolted_splice::WebMomentShare;
+use rustruct_types::rounding_rules::BINARY_ERROR;
 
 use super::standard::{
     CLEARANCE_MAX, END_DISTANCE, FLANGE_PITCH, FLANGE_PITCH_STAGGERED, OUTER_PLATE_ONLY_WIDTH,
     SHIFT_EXTRA_LENGTH, WEB_BOLT_CLEARANCE, WEB_PITCH,
 };
 use super::{
-    Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, Field, FullSection, InvalidInput, Readings,
-    Reason, SectionInput, Warning, ductility, min_edge_distance, reading_note, rounding,
+    Allowable, BOLT_SHEAR_FRACTURE_RATIO, BoltLayout, CHAMFER_OVERLAP, Field, FullSection,
+    InvalidInput, MIN_WEB_PLATE_DEPTH_RATIO, Readings, Reason, SectionInput, Warning, ductility,
+    min_edge_distance, reading_note, rounding,
 };
 
 /// 梁継手の入力。断面・母材の級・高力ボルト・クリアランスと継手の諸元、存在応力。
@@ -1174,11 +1176,23 @@ pub fn evaluate_with(checked: &CheckedBeamSplice, readings: Readings) -> BeamSpl
         bracing,
         demand,
         layout: values.layout,
-        warnings: values.warnings,
+        warnings: with_beam_warnings(input, values.warnings),
         shown,
         readings,
         stages,
     }
+}
+
+/// 共通の警告 `warnings` に梁継手だけの警告を足す。ウェブ添板のせい b3 が梁せい H の
+/// [`MIN_WEB_PLATE_DEPTH_RATIO`] 倍より小さければ [`Warning::ShallowWebPlate`]。比は [`BINARY_ERROR`] で 2 進の誤差を
+/// 落としてから比べる（ADR site-0013）。宣言の最後なので後ろに足す
+fn with_beam_warnings(input: &BeamSpliceInput, mut warnings: Vec<Warning>) -> Vec<Warning> {
+    let depth = input.section.dimensions().h().as_mm();
+    let ratio = BINARY_ERROR.apply(input.web.plate.width.as_mm() / depth);
+    if ratio < MIN_WEB_PLATE_DEPTH_RATIO {
+        warnings.push(Warning::ShallowWebPlate);
+    }
+    warnings
 }
 
 impl CommonStages {
@@ -2371,7 +2385,13 @@ fn standard_sizes(nominal_width: f64) -> &'static [BoltSize] {
     }
 }
 
-/// 警告。[`Warning`] の宣言の順
+/// 内添板とフィレットの余裕 χ = cI − (tw/2 + r) [mm]。cI と tw/2 + r と差のそれぞれから
+/// [`BINARY_ERROR`] で 2 進の誤差を落とす（ADR site-0013）。小数の寸法で 0 や −2 ちょうどの χ が境を跨がない
+fn fillet_margin(c_i: f64, fillet_edge: f64) -> f64 {
+    BINARY_ERROR.apply(BINARY_ERROR.apply(c_i) - BINARY_ERROR.apply(fillet_edge))
+}
+
+/// 梁継手と柱継手に共通の警告。[`Warning`] の宣言の順
 fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
     let section = input.section.dimensions();
     let flange = &input.flange;
@@ -2389,12 +2409,15 @@ fn warnings(input: &BeamSpliceInput, layout: &BoltLayout) -> Vec<Warning> {
         found.push(Warning::ThinWebPlate);
     }
     if let Some(inner) = flange.inner {
-        let c_i = inner_plate_offset(b1, inner);
-        let chi = c_i - section.tw().as_mm() / 2.0 - section.r().as_mm();
-        if chi < 0.0 {
-            found.push(Warning::InnerPlateOverFillet {
-                overlap: Length::mm(-chi),
-            });
+        let chi = fillet_margin(
+            inner_plate_offset(b1, inner),
+            section.tw().as_mm() / 2.0 + section.r().as_mm(),
+        );
+        let overlap = Length::mm(-chi);
+        if overlap >= CHAMFER_OVERLAP {
+            found.push(Warning::InnerPlateNeedsChamfer { overlap });
+        } else if chi < 0.0 {
+            found.push(Warning::InnerPlateOverFillet { overlap });
         }
     }
     if layout.lw < WEB_BOLT_CLEARANCE && !web.shifted {

@@ -1832,7 +1832,7 @@ fn the_page_opens_with_the_performance_and_bolt_tables_of_the_outcome() {
             .to_vec()]
     );
     assert_eq!(notes(lengths).len(), 3);
-    // 初期の継手は M20（dh 22）、フランジ 3 列 × 2、ウェブ 3 本
+    // 初期の継手は M20（dh 22）、フランジ 3 列 × 2、ウェブ 4 本
     let bolts = block(&main, "ボルト");
     assert_eq!(heads(bolts), ["", "本数", "dh（mm）", "Rs（kN）"]);
     assert_eq!(
@@ -1846,7 +1846,7 @@ fn the_page_opens_with_the_performance_and_bolt_tables_of_the_outcome() {
             ],
             vec![
                 "ウェブ".to_string(),
-                "3".to_string(),
+                "4".to_string(),
                 "22".to_string(),
                 sig(s.rs.web.as_kn(), 3),
             ],
@@ -2296,18 +2296,25 @@ fn the_member_switch_heads_the_conditions_and_opens_on_beam() {
     assert_eq!(pressed(&column), ["柱", "JIS"]);
 }
 
-/// 柱にすると、自動入力が柱の標準の決め方で埋め直し、Outcome は部材（柱）と柱継手の解を持つ
+/// 柱にすると、自動入力が柱の標準の決め方で埋め直し、Outcome は部材（柱）と柱継手の解を持つ。断面は、柱と梁で
+/// 標準の継手が違う H-450×200×9×14（初期の H-400×200×8×13 は、梁の Lw の下限が柱と同じ 60 になって同じ継手）
 #[test]
 fn switching_to_column_fills_with_the_column_rules_and_solves_the_column() {
-    let section = listed(HSectionList::Rolled, "H-400×200×8×13");
+    let section = listed(HSectionList::Rolled, "H-450×200×9×14");
     let s10t = bolt(BoltKind::S10T, BoltSize::M20);
     let (flange, web) = column_rules(section, SteelClass::C400, s10t);
+    let beam_rules = rules(section, SteelClass::C400, s10t);
     assert_ne!(
         (flange, web),
-        initial_rules(),
-        "初期の断面は柱と梁で標準の継手が違う"
+        beam_rules,
+        "この断面は柱と梁で標準の継手が違う"
     );
     let mut inputs = SpliceInputs::new();
+    type_in(&mut inputs, SpliceField::RolledSection, "H-450×200×9×14");
+    assert_eq!(
+        joint_fields(&inputs),
+        joint_text(&beam_rules.0, &beam_rules.1)
+    );
     to_column(&mut inputs);
     assert_eq!(joint_fields(&inputs), joint_text(&flange, &web));
     let o = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
@@ -2329,8 +2336,10 @@ fn switching_to_column_fills_with_the_column_rules_and_solves_the_column() {
     assert_eq!(column_solution(o), expected);
     // 梁に戻すと梁の標準の決め方で埋め直す
     to_beam(&mut inputs);
-    let (beam_texts, shifted) = joint_text(&initial_rules().0, &initial_rules().1);
-    assert_eq!(joint_fields(&inputs), (beam_texts, shifted));
+    assert_eq!(
+        joint_fields(&inputs),
+        joint_text(&beam_rules.0, &beam_rules.1)
+    );
 }
 
 /// 柱の幅厚比種別は柱の値（初期の断面は梁と柱で違う）
@@ -3820,7 +3829,7 @@ fn the_manual_names_the_fields_and_tables_as_the_screen_does() {
     }
 }
 
-/// 説明書は、画面の警告の文言を同じ字で書く。重なりの警告は数の後の字
+/// 説明書は、画面の警告の文言を同じ字で書く。重なりの警告 2 つは数の後の字
 #[test]
 fn the_manual_quotes_the_warnings_as_the_screen_does() {
     use rustruct_calc::bolted_splice::Warning;
@@ -3831,14 +3840,20 @@ fn the_manual_quotes_the_warnings_as_the_screen_does() {
         Warning::WebBoltsNearInnerPlate,
         Warning::NonStandardBoltSize,
         Warning::EdgeDistanceTooLarge,
+        Warning::ShallowWebPlate,
     ]
     .map(|w| w.to_string());
-    let overlap = Warning::InnerPlateOverFillet {
-        overlap: Length::mm(3.0),
-    }
-    .to_string();
-    let (_, tail) = overlap.split_once("mm ").expect("重なりの警告に mm が無い");
-    for text in warnings.iter().map(String::as_str).chain([tail]) {
+    let overlap = Length::mm(3.0);
+    let overlaps = [
+        Warning::InnerPlateOverFillet { overlap },
+        Warning::InnerPlateNeedsChamfer { overlap },
+    ]
+    .map(|w| w.to_string());
+    let tails = overlaps.iter().map(|text| {
+        let (_, tail) = text.split_once("mm ").expect("重なりの警告に mm が無い");
+        tail
+    });
+    for text in warnings.iter().map(String::as_str).chain(tails) {
         assert!(shown.contains(text), "警告「{text}」が無い");
     }
 }

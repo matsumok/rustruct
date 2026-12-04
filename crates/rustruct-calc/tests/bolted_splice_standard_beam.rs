@@ -85,7 +85,7 @@ fn solve(
 /// - ZeF = (1 − 0.5·Iw/I0)·Ze = 1,031,848、ZeW = 0.5·(Iw/I0)·Ze = 75,695
 /// - フランジ添板 (9,9): PL_AeF = 200·9 + 2·80·9 − 2·22·18 = 2448、2448·384/ZeF = 0.911。
 ///   (9,12): 200·9 + 2·80·12 − 2·22·21 = 2796、2796·384/ZeF = 1.041 → 外 9・内 12
-/// - h2 = 400 − 2·16 − 2·12 = 344、mmax = ⌊(344 − 110)/60⌋ + 1 = 4
+/// - h2 = 400 − 2·16 − 2·12 = 344、mmax = ⌊(344 − 120)/60⌋ + 1 = 4
 fn hand_section() -> SectionInput {
     built_up(400.0, 200.0, 9.0, 16.0)
 }
@@ -95,12 +95,12 @@ fn hand_section() -> SectionInput {
 /// - Rs（2 面）= 0.45·T0·Ab·2 = 141,372 N
 /// - need = ZeF·235/(Rs·384) = 4.467。nF = 2 は 4/4.467 = 0.895、nF = 3 は 6/4.467 = 1.343 → 3
 /// - ウェブ（QW = (9·368 − mW·22·9)·235/√3、MW = ZeW·235 = 17,788,325）:
-///   2×1@120（P = 234）は 0.572、3×1@90（P = 117）は 0.896、4×1@60（P = 78）は
+///   2×1@120（P = 224）は 0.572、3×1@90（P = 112）は 0.896、4×1@60（P = 74.7）は
 ///   f = √((MW·90/18000)² + (QW/4)²) = √(88,942² + 85,477²) = 123,357 で 141,372/123,357 = 1.146 → 4×1@60
 /// - ウェブ添板 b3 = 60·3 + 80 = 260。t3 = 6 は PL_AeW = 2·6·(260 − 88) = 2064 < AeW = 2520 で不可、
 ///   9 は 3096 ≥ 2520、PL_ZeW = 147,478 ≥ ZeW → 9
 /// - nF 3 = nW + 2 なのでウェブの孔は控除しない
-/// - L = 2·(40 + 60·2 + 40) + 10 = 410、L3 = 2·(40 + 40) + 10 = 170、Lw = (344 − 180)/2 = 82 ≥ 55 でずらさない
+/// - L = 2·(40 + 60·2 + 40) + 10 = 410、L3 = 2·(40 + 40) + 10 = 170、Lw = (344 − 180)/2 = 82 ≥ 60 でずらさない
 /// - αJ = 1.288（α 1.2 以上で、印は無い）
 #[test]
 fn hand_calculation_s10t() {
@@ -483,22 +483,22 @@ fn built_up_190_with_m22_is_not_warned_as_non_standard() {
 }
 
 /// 溶接組立 H-200×200×8×12（呼称のせい 200）、400 級、S10T M20。内添板 9 で h2 = 200 − 24 − 18 = 158、
-/// mmax = ⌊(158 − 110)/60⌋ + 1 = 1 だが、60·1 + 80 = 140 ≤ 158 なので mW = 2（Pc 60）を許す。
-/// Lw = (158 − 60)/2 = 49 < 55 で半ピッチずらしになり、L3 に 60 が足される
+/// mmax = ⌊(158 − 120)/60⌋ + 1 = 1 だが、60·1 + 80 = 140 ≤ 158 なので mW = 2（Pc 60）を許す。
+/// Lw = (158 − 60)/2 = 49 < 60 で半ピッチずらしになり、L3 に 60 が足される
 #[test]
 fn shallow_built_up_section_shifts_the_web_bolts() {
     let section = built_up(200.0, 200.0, 8.0, 12.0);
     let (flange, web, _) = decide(section, SteelClass::C400, s10t_m20()).unwrap();
     let h2 = 200.0 - 2.0 * 12.0 - 2.0 * flange.inner.unwrap().t.as_mm();
     let span = web.p_c.map_or(0.0, |p| p.as_mm() * f64::from(web.m_w - 1));
-    assert!((h2 - span) / 2.0 < 55.0, "{flange:?} {web:?}");
+    assert!((h2 - span) / 2.0 < 60.0, "{flange:?} {web:?}");
     assert!(web.shifted);
     let l3_min = 2.0 * (40.0 + 60.0 * f64::from(web.n_w - 1) + 40.0) + CLEARANCE;
     assert_eq!(web.plate.length, mm(l3_min + 60.0));
 }
 
 /// 半ピッチずらしでないなら L3 は L3_min のまま（手計算の S10T の 170 と同じ形）。呼称のせい 100 の mW = 1 は
-/// b3 = 50 で、Lw = h2/2 = (100 − 16)/2 = 42 < 55 なので半ピッチずらし
+/// b3 = 50 で、Lw = h2/2 = (100 − 16)/2 = 42 < 60 なので半ピッチずらし
 #[test]
 fn depth_100_has_a_50_mm_web_plate_and_shifts() {
     let section = built_up(100.0, 100.0, 6.0, 8.0);
@@ -509,6 +509,68 @@ fn depth_100_has_a_50_mm_web_plate_and_shifts() {
     assert!(web.shifted);
     let l3_min = 2.0 * (40.0 + 60.0 * f64::from(web.n_w - 1) + 40.0) + CLEARANCE;
     assert_eq!(web.plate.length, mm(l3_min + 60.0));
+}
+
+/// 溶接組立 H-130×100×6×9（r = 0、内添板なし）、400 級、S10T M16。h2 = 130 − 2·9 = 112 で、1 列の本数は
+/// ⌊(112 − 120)/60⌋ + 1 = 0 から 1。mW = 2 は 60 + 80 = 140 > 112 で収まらない。mW = 1 の Lw = 112/2 = 56 < 60 で
+/// 半ピッチずらしになり、L3 に 60 が足される
+#[test]
+fn single_row_56_mm_from_the_flanges_shifts() {
+    let section = built_up(130.0, 100.0, 6.0, 9.0);
+    let bolt = bolt(BoltKind::S10T, BoltSize::M16);
+    let (_, web, _) = decide(section, SteelClass::C400, bolt).unwrap();
+    assert_eq!(web.m_w, 1);
+    assert!(web.shifted);
+    let l3_min = 2.0 * (40.0 + 60.0 * f64::from(web.n_w - 1) + 40.0) + CLEARANCE;
+    assert_eq!(web.plate.length, mm(l3_min + 60.0));
+}
+
+/// ウェブのボルトは、第 1 ボルトと内添板の間 Lw を 60 以上あけて並べる（柱継手と同じ式）。決めた継手は、
+/// h2 = H − 2·tF − 2·t2 で mW ≤ max(⌊(h2 − 120)/60⌋ + 1, 1)（呼称のせい 200 以下で半ピッチずらしにする mW = 2 は
+/// 除く）、mW ≥ 2 の Pc は P = (h2 − 120)/(mW − 1) が 90 未満は 60、120 未満は 90、ほかは 120、
+/// 半ピッチずらしは Lw = (h2 − Pc·(mW − 1))/2 < 60 のときだけ
+#[test]
+fn web_bolts_keep_60_mm_from_the_inner_plates() {
+    let sections: Vec<_> = built_up_sections()
+        .into_iter()
+        .chain(listed_sections())
+        .collect();
+    let mut decided_count = 0;
+    for &(_, section) in &sections {
+        let d = section.dimensions();
+        for size in SIZES {
+            for kind in KINDS {
+                for grade in GRADES {
+                    let Ok((flange, web, _)) = decide(section, grade, bolt(kind, size)) else {
+                        continue;
+                    };
+                    decided_count += 1;
+                    let what = format!("{d:?} {grade:?} {kind:?} {size:?} {web:?}");
+                    let t2 = flange.inner.map_or(0.0, |inner| inner.t.as_mm());
+                    let h2 = d.h().as_mm() - 2.0 * d.tf().as_mm() - 2.0 * t2;
+                    let rows = (((h2 - 120.0) / 60.0).floor() + 1.0).max(1.0);
+                    assert!(
+                        f64::from(web.m_w) <= rows || (web.m_w == 2 && web.shifted),
+                        "{what}"
+                    );
+                    if web.m_w >= 2 {
+                        let p = (h2 - 120.0) / f64::from(web.m_w - 1);
+                        let pitch = if p < 90.0 {
+                            60.0
+                        } else if p < 120.0 {
+                            90.0
+                        } else {
+                            120.0
+                        };
+                        assert_eq!(web.p_c, Some(mm(pitch)), "{what}");
+                    }
+                    let span = web.p_c.map_or(0.0, |p| p.as_mm() * f64::from(web.m_w - 1));
+                    assert_eq!(web.shifted, (h2 - span) / 2.0 < 60.0, "{what}");
+                }
+            }
+        }
+    }
+    assert!(decided_count > 1000, "決まった継手 {decided_count}");
 }
 
 /// 溶接組立 H-400×400×16×32（r = 0）、400 級、S10T M20。手順 2〜7 で決まる添板の組では断面二次モーメントの比
