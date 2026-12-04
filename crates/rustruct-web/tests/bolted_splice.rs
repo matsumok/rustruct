@@ -26,9 +26,9 @@ use rustruct_web::{
     BoltedSpliceOutcome, Differs, Dimension, Fetched, FlangeField, ListChange, Opening,
     PRIVATE_TABLES_PATH, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure, SpliceInputs,
     SpliceListState, SpliceSolution, TableState, TableStatus, WebField, add_to_list, edit,
-    grade_symbol, kind_symbol, member_symbol, member_tables, open, origin_label, read_response,
-    render_path, render_path_with, rewrite_in_list, size_symbol, standard_differs, table_path,
-    tables_read,
+    grade_symbol, kind_symbol, list_json, member_symbol, member_tables, open, origin_label,
+    read_list, read_response, render_path, render_path_with, rewrite_in_list, size_symbol,
+    standard_differs, table_path, tables_read,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -3559,6 +3559,95 @@ fn an_opened_splice_offers_rewriting_its_row_first() {
             ("リストに足す".to_string(), true),
             ("計算書".to_string(), false)
         ]
+    );
+}
+
+/// 開いた継手（いちばん大きい id の柱継手）がリストから消され、同じ id が別の継手（H-600×200×11×17、490 級の
+/// 梁継手）に付くと（別のタブで消して足したとき）、開いた継手を直しても書き換えずに `None` で、リストは変わらない。
+/// 画面は「リストの N 番を書き換える」を出さず、「リストに足す」が主ボタン（Issue #225）
+#[test]
+fn another_splice_given_the_opened_id_is_not_rewritten() {
+    let mut list = screen_list();
+    let third = list.list().splices()[2].clone();
+    let (mut inputs, opened) = open(&third).expect("開ける");
+    list.change(ListChange::Remove(third.id));
+    let other = outcome(|i| {
+        type_in(i, SpliceField::RolledSection, "H-600×200×11×17");
+        type_in(
+            i,
+            SpliceField::Grade,
+            &grade_symbol(SteelClass::C490).to_string(),
+        );
+    });
+    assert_eq!(add_to_list(&mut list, &other), Some(3));
+    assert_eq!(list.list().splices()[2].id, opened.id);
+    type_in(&mut inputs, SpliceField::ShortMoment, "150");
+    let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+    assert!(edited.splice.is_some(), "直した継手を読む");
+    let before = list.clone();
+    assert_eq!(rewrite_in_list(&mut list, &opened, &edited), None);
+    assert_eq!(list, before);
+    let html = render_path_with(SPLICE_PATH, (list, Opening(third)));
+    assert_eq!(
+        joint_buttons(&html),
+        [
+            ("リストに足す".to_string(), true),
+            ("計算書".to_string(), false)
+        ]
+    );
+}
+
+/// 開いた継手の行の備考・詳細の印・順番だけが変わったときは、「リストの N 番を書き換える」（N は今の並び）を出し、
+/// 書き換えられる。備考と詳細の印は今のリストのまま（Issue #225）
+#[test]
+fn an_opened_splice_whose_remark_mark_or_order_changed_is_still_rewritten() {
+    let mut list = screen_list();
+    let second = list.list().splices()[1].clone();
+    let (mut inputs, opened) = open(&second).expect("開ける");
+    list.change(ListChange::Remark(second.id, "3 階 大梁".into()));
+    list.change(ListChange::Detailed(second.id, false));
+    list.change(ListChange::MoveUp(second.id));
+    let html = render_path_with(SPLICE_PATH, (list.clone(), Opening(second)));
+    assert_eq!(
+        joint_buttons(&html),
+        [
+            ("リストの 1 番を書き換える".to_string(), true),
+            ("リストに足す".to_string(), false),
+            ("計算書".to_string(), false),
+        ]
+    );
+    type_in(&mut inputs, SpliceField::ShortMoment, "150");
+    let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+    assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(1));
+    let rewritten = &list.list().splices()[0];
+    assert_eq!(rewritten.id, opened.id);
+    assert_eq!(rewritten.remark, "3 階 大梁");
+    assert!(!rewritten.detailed);
+    assert_eq!(rewritten.forces.short.m, Some(Moment::knm(150.0)));
+}
+
+/// 開いた継手のリストを保存形式から読み直しても（別のタブの変更か「読み込む」。保存形式は数を有効数字 15 桁に
+/// 丸める）、同じ継手として書き換えられる。有効数字 18 桁で打った短期の M は、読み直すと値が丸まる（Issue #225）
+#[test]
+fn an_opened_splice_read_back_from_the_saved_form_is_still_rewritten() {
+    let mut list = SpliceListState::default();
+    add_to_list(
+        &mut list,
+        &outcome(|i| type_in(i, SpliceField::ShortMoment, "100.123456789012345")),
+    );
+    let splice = list.list().splices()[0].clone();
+    let (mut inputs, opened) = open(&splice).expect("開ける");
+    list.change(ListChange::Remark(splice.id, "2 階 大梁".into()));
+    let saved = read_list(&list_json(list.list())).expect("読める");
+    list.change(ListChange::Replace(Box::new(saved)));
+    assert_ne!(list.list().splices()[0].forces, splice.forces);
+    type_in(&mut inputs, SpliceField::ShortMoment, "150");
+    let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+    assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(1));
+    assert_eq!(list.list().splices()[0].remark, "2 階 大梁");
+    assert_eq!(
+        list.list().splices()[0].forces.short.m,
+        Some(Moment::knm(150.0))
     );
 }
 
