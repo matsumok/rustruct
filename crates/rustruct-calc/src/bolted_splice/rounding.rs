@@ -54,6 +54,11 @@ pub const FLANGE_DESIGN_FORCE: Rounding = Rounding::significant(3, Mode::Down);
 /// 不正な欄の理由と警告の文言の中の長さ（mm）。小数 1 桁に四捨五入する（ADR bolted-splice-0004 のボルト配置の
 /// 寸法と同じ桁）
 pub const MESSAGE_LENGTH: Rounding = Rounding::places(1, Mode::HalfUp);
+/// 継手の姿図の寸法の数値の桁（小数）。mm の整数（ADR site-0025）
+pub const FIGURE_DIMENSION_PLACES: u32 = 0;
+/// 継手の姿図の寸法の数値（mm）。測る 2 点の間の長さを、小数 [`FIGURE_DIMENSION_PLACES`] 桁（整数）に四捨五入する
+/// （ADR site-0025 の「数は mm の整数」、ADR site-0013 の「丸めは四捨五入」）
+pub const FIGURE_DIMENSION: Rounding = Rounding::places(FIGURE_DIMENSION_PLACES, Mode::HalfUp);
 /// ボルトの行が収まらないときに言う、せい方向のピッチ Pc の上限（mm）。`pitch` = room/(mW − 1) を、言う値を入れた
 /// ときに検査（Pc·(mW − 1) ≤ room）を通る側に 0.1 mm へ切り捨てる。ほかの規則と違い 2 進の誤差を落とさず、f64 の
 /// まま 10 倍して切り捨てる。誤差を落とすと 101.1/3 が 33.7 になり、33.7·3 は f64 で 101.1 を超える
@@ -93,5 +98,17 @@ pub fn flange_design_force(reading: FlangeForceRounding) -> Option<Rounding> {
     match reading {
         FlangeForceRounding::ThreeFigures => Some(FLANGE_DESIGN_FORCE),
         FlangeForceRounding::Unrounded => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 姿図の寸法は mm の整数に、ちょうど中間なら 0 から遠い方へ（偶数丸めなら 62）
+    #[test]
+    fn a_figure_dimension_halfway_rounds_up_to_a_whole_millimetre() {
+        assert_eq!(FIGURE_DIMENSION.apply(62.5), 63.0);
+        assert_eq!(FIGURE_DIMENSION.apply(62.49), 62.0);
     }
 }

@@ -9,6 +9,8 @@
 //!
 //! 内部の計算は長さ mm、力 N（荷重は N/mm²、単位体積重量は N/mm³）の数で行い、入口と出口で量の型に直す。
 
+pub mod rounding;
+
 use std::fmt;
 
 use rustruct_types::concrete::Concrete;
