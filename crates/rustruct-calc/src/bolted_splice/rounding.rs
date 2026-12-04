@@ -29,8 +29,9 @@ pub const CAPACITY: Rounding = Rounding::significant(3, Mode::Down);
 /// 伝達の比の表示と判定。有効 3 桁、規則 B。丸めた値が 1.00 以上で可。標準の決め方の判定も同じ
 /// （ADR bolted-splice-0006・0005）
 pub const TRANSFER_RATIO: Rounding = Rounding::significant(3, Mode::HalfUp);
-/// 計算書の途中の値の表示。有効 4 桁、規則 A（ADR bolted-splice-0004、ADR site-0027）
-pub const REPORT_VALUE: Rounding = Rounding::significant(4, Mode::HalfEven);
+/// 計算書の途中の値の表示（有効 4 桁、規則 A。ADR bolted-splice-0004、ADR site-0027）は Tool をまたぐ規則で、
+/// `rustruct-types` の `rounding_rules` に置く。ここから同じ名前で呼べるようにする
+pub use rustruct_types::rounding_rules::REPORT_VALUE;
 /// αJ の判定。小数 2 桁に四捨五入した値を α と比べる（ADR bolted-splice-0004）
 pub const ALPHA_J_CHECK: Rounding = Rounding::places(2, Mode::HalfUp);
 /// α を満たす αJ の表示。判定の値（小数 2 桁）を小数 1 桁に切り捨てる（ADR bolted-splice-0004）
