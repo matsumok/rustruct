@@ -74,7 +74,7 @@ pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
 
     out.push_str(
         "/* 状態: 組み込みの variant が無いもの。ARIA の無い要素の data-state と、今いるページの aria-current と、\n\
-         \x20  一覧から選ぶ欄の一覧でキーボードやポインタが指している行の data-highlighted（primitives が付ける）。\n\
+         \x20  一覧から選ぶ欄の一覧でキーボードやポインタが指している行の data-highlighted（欄が付ける）。\n\
          \x20  クラスは 1 本にし、状態の差分だけをこの variant で書く（ADR site-0016） */\n\
          @custom-variant error (&[data-state=\"error\"]);\n\
          @custom-variant here (&[aria-current=\"page\"]);\n\

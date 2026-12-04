@@ -10,7 +10,9 @@
 //! その下に結果の表を `space-6` 空けて置く。ng の印（見出しと欄の枠）と `aria-label` もここが付ける。
 //! 読むだけの欄（[`Kind::ReadOnly`]）は書けず、出す値はページが読み取りの中で決めて記録に持たせる（[`Reading::show`]）。
 
+use std::cell::RefCell;
 use std::marker::PhantomData;
+use std::rc::Rc;
 
 use dioxus::prelude::*;
 
@@ -65,7 +67,7 @@ pub enum Kind {
     /// 一覧から選ぶ欄（文字で候補を絞って選ぶ。ADR site-0022）。値は候補の名前の文字で、読み取りで候補に戻す
     /// （[`Reading::candidate`]）
     Candidates {
-        /// 候補を一覧の順で返す。一覧は欄を描くたびでなく、欄ができたときと読むときに引く
+        /// 候補を一覧の順で返す。一覧ごとに最初に引いたときに 1 度だけ呼ぶ（[`CandidateList::prepared`]）
         candidates: CandidateList,
         /// 初期値の候補の名前。無ければ空で始め、空のあいだはページが [`Reading::wait`] で選ぶのを待つ
         initial: Option<&'static str>,
@@ -132,6 +134,56 @@ pub struct CandidateList(pub fn() -> Vec<Candidate>);
 impl PartialEq for CandidateList {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl CandidateList {
+    /// 一覧の候補と絞り込みの下ごしらえ。一覧ごとに最初に引いたときに 1 度だけ作り、ページが閉じるまで持つ
+    /// （読み取りと欄の描画のたびに候補を組み立て直さない）
+    pub(crate) fn prepared(self) -> Rc<PreparedCandidates> {
+        thread_local! {
+            static PREPARED: RefCell<Vec<(CandidateList, Rc<PreparedCandidates>)>> =
+                const { RefCell::new(Vec::new()) };
+        }
+        PREPARED.with(|prepared| {
+            if let Some((_, found)) = prepared.borrow().iter().find(|(list, _)| *list == self) {
+                return Rc::clone(found);
+            }
+            let made = Rc::new(PreparedCandidates::new((self.0)()));
+            prepared.borrow_mut().push((self, Rc::clone(&made)));
+            made
+        })
+    }
+}
+
+/// 一覧の候補と、候補ごとの絞り込みで当てる文字（[`Candidate::keys`]）。[`CandidateList::prepared`] が作る
+#[derive(Debug)]
+pub(crate) struct PreparedCandidates {
+    candidates: Vec<Candidate>,
+    keys: Vec<Vec<String>>,
+}
+
+impl PreparedCandidates {
+    fn new(candidates: Vec<Candidate>) -> Self {
+        let keys = candidates.iter().map(Candidate::keys).collect();
+        Self { candidates, keys }
+    }
+
+    /// 候補。一覧の順
+    pub(crate) fn candidates(&self) -> &[Candidate] {
+        &self.candidates
+    }
+
+    /// `index` 番目の候補に、[`fold`] でそろえた打った文字が当たるか（[`Candidate::matches`] と同じ規則）
+    pub(crate) fn hits(&self, index: usize, folded_query: &str) -> bool {
+        hits(&self.keys[index], folded_query)
+    }
+
+    /// 名前が `name` の候補の位置
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        self.candidates
+            .iter()
+            .position(|candidate| candidate.name == name)
     }
 }
 
@@ -369,9 +421,9 @@ impl<'a, F: Field> Reading<'a, F> {
         else {
             panic!("{field:?} は一覧から選ぶ欄でない");
         };
-        let list = (candidates.0)();
+        let list = candidates.prepared();
         let text = self.inputs.value(field);
-        if list.iter().any(|candidate| candidate.name == text) {
+        if list.position(text).is_some() {
             return text.to_string();
         }
         if initial.is_none() && text.trim().is_empty() {
@@ -381,10 +433,11 @@ impl<'a, F: Field> Reading<'a, F> {
         }
         initial.map_or_else(
             || {
-                list.into_iter()
-                    .next()
+                list.candidates()
+                    .first()
                     .expect("一覧から選ぶ欄の候補は 1 つ以上")
                     .name
+                    .clone()
             },
             String::from,
         )
@@ -792,6 +845,7 @@ fn Cell<F: Field>(
             SheetCombobox {
                 label: name,
                 candidates,
+                lists: candidate_lists::<F>(),
                 empty,
                 value: inputs.read().value(field).to_string(),
                 error,
@@ -799,6 +853,18 @@ fn Cell<F: Field>(
             }
         },
     }
+}
+
+/// ページの一覧から選ぶ欄の一覧。`F::ALL` の順。同じ所の欄が切り替えで入れ替わる（高力ボルト継手の断面の種類で
+/// 替わる圧延と外法一定）ので、欄はページの一覧をすべて裏で描いて持つ
+fn candidate_lists<F: Field>() -> Vec<CandidateList> {
+    F::ALL
+        .iter()
+        .filter_map(|field| match field.definition().kind {
+            Kind::Candidates { candidates, .. } => Some(candidates),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

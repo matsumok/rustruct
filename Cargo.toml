@@ -38,6 +38,8 @@ rust_decimal = { version = "1.43", default-features = false }
 rust_decimal_macros = { version = "1.40" }
 dioxus = { version = "0.7", features = ["fullstack", "router"] }
 dioxus-ssr = { version = "0.7" }
+# 一覧から選ぶ欄の試験が、ブラウザの事件を JSON の形（serialize）で VirtualDom に送る（crates/rustruct-web/src/sheet/tests.rs）
+dioxus-html = { version = "0.7", features = ["serialize"] }
 web-sys = { version = "0.3" }
 js-sys = { version = "0.3" }
 wasm-bindgen = { version = "0.2" }
