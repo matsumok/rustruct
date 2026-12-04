@@ -3,7 +3,9 @@
 
 use std::fmt;
 
-use rustruct_types::list::{FileError, FileOf, Item, List, ListInput, Loaded, Malformed, Rejected};
+use rustruct_types::list::{
+    FileError, FileOf, Item, ItemFields, List, ListInput, Loaded, Malformed, Rejected,
+};
 use serde::{Deserialize, Serialize};
 
 /// 仮の項目の入力: 字 1 つ。空の字は読めない
@@ -169,9 +171,9 @@ fn the_name_remark_detail_mark_and_input_change_only_their_item() {
         .iter()
         .map(|item| {
             (
-                item.name.as_str(),
-                item.remark.as_str(),
-                item.detailed,
+                item.fields.name.as_str(),
+                item.fields.remark.as_str(),
+                item.fields.detailed,
                 item.input.0.as_str(),
             )
         })
@@ -192,9 +194,11 @@ fn the_name_remark_detail_mark_and_input_change_only_their_item() {
 fn the_envelope_writes_its_keys_in_order() {
     let mut list = List::default();
     list.add(Item {
-        name: "G1".into(),
-        remark: "2 階".into(),
-        detailed: true,
+        fields: ItemFields {
+            name: "G1".into(),
+            remark: "2 階".into(),
+            detailed: true,
+        },
         ..note("a")
     });
     assert_eq!(
@@ -260,6 +264,7 @@ fn a_newer_version_is_refused_without_reading_its_items() {
     );
 }
 
+/// 前の形の無い Tool（[`ListInput::FORMER_ITEMS`] が `None`）は、`items` が無ければどのキーでも形が読めない
 #[test]
 fn broken_json_and_a_list_without_items_are_malformed() {
     let written = write(&three());
@@ -269,6 +274,7 @@ fn broken_json_and_a_list_without_items_are_malformed() {
         r#"{"version": 1, "tool": "notes"}"#,
         r#"{"version": 1, "tool": "notes", "items": {"rows": []}}"#,
         r#"{"version": 1, "tool": "notes", "notes": []}"#,
+        r#"{"version": 1, "tool": "notes", "splices": []}"#,
     ] {
         let error = read(text).unwrap_err();
         assert!(

@@ -1769,7 +1769,12 @@ pub fn rewrite_in_list(
 ) -> Option<usize> {
     let splice = outcome.splice.clone()?;
     opened.number_in(list)?;
-    let id = list.change(ListChange::Rewrite(opened.id, Box::new(splice)))?;
+    // 継手の画面に名称の欄は無いので、名称は一覧のまま
+    let id = list.change(ListChange::Rewrite {
+        id: opened.id,
+        input: Box::new(splice),
+        name: None,
+    })?;
     list.number(id)
 }
 

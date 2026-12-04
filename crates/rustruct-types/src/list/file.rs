@@ -2,12 +2,14 @@
 //! `{"version", "tool", "items": [{"id", "name", "remark", "detailed", "input"}]}` で、`input` は Tool の保存の形
 //! （[`ListInput::Record`]）。読むときは `tool` と `version` を先に確かめ、項目の形はその後に項目ごとに見る。
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::{FileError, Item, List, ListInput, Loaded, Malformed, Rejected};
+use super::{FileError, Item, ItemFields, List, ListInput, Loaded, Malformed, Rejected};
+use crate::rounding_rules::saved_number;
 
 /// 書く版
 const VERSION: u64 = 1;
@@ -19,6 +21,9 @@ pub struct ListFile<R> {
     version: Option<u64>,
     tool: Option<String>,
     items: Option<Lenient<Vec<Entry<R>>>>,
+    /// ほかのキー（前の形の項目の並びを見分ける）
+    #[serde(flatten)]
+    other: BTreeMap<String, IgnoredAny>,
 }
 
 /// 入力が `T` の一覧のファイルを読んだもの（web が `serde_json::from_str::<FileOf<T>>` で読む）
@@ -69,8 +74,12 @@ impl<T: ListInput> List<T> {
         if version > VERSION {
             return Err(FileError::NewerVersion(version));
         }
-        let Some(Lenient::Read(entries)) = file.items else {
-            return Err(FileError::Malformed("items が項目の並びでない".to_owned()));
+        let entries = match file.items {
+            Some(Lenient::Read(entries)) => entries,
+            None if T::FORMER_ITEMS.is_some_and(|key| file.other.contains_key(key)) => {
+                return Err(FileError::FormerShape { list: T::LIST });
+            }
+            _ => return Err(FileError::Malformed("items が項目の並びでない".to_owned())),
         };
         let mut items = Vec::new();
         let mut rejected = Vec::new();
@@ -100,9 +109,11 @@ impl<R> ItemRecord<R> {
     fn into_item<T: ListInput<Record = R>>(self) -> Result<Item<T>, T::Error> {
         Ok(Item {
             id: self.id,
-            name: self.name,
-            remark: self.remark,
-            detailed: self.detailed,
+            fields: ItemFields {
+                name: self.name,
+                remark: self.remark,
+                detailed: self.detailed,
+            },
             input: T::from_record(self.input)?,
         })
     }
@@ -125,9 +136,9 @@ impl<T: ListInput> Serialize for List<T> {
                 .iter()
                 .map(|item| ItemRecord {
                     id: item.id,
-                    name: item.name.clone(),
-                    remark: item.remark.clone(),
-                    detailed: item.detailed,
+                    name: item.fields.name.clone(),
+                    remark: item.fields.remark.clone(),
+                    detailed: item.fields.detailed,
                     input: item.input.record(),
                 })
                 .collect(),
@@ -136,9 +147,7 @@ impl<T: ListInput> Serialize for List<T> {
     }
 }
 
-/// 書く数。有効数字 15 桁に丸めて単位の換算の 2 進の誤差を落とし、整数は整数で書く。
-/// 15 桁はエージェントの判断（ADR site-0003）。表示の丸めの [`crate::rounding::CLEAN_FIGURES`]（12 桁）とは
-/// 別の規則で、保存は打った入力をそのまま残すので、f64 が 10 進に戻せる 15 桁までを残す。
+/// 書く数。保存の丸め（[`saved_number`]）で単位の換算の 2 進の誤差を落とし、整数は整数で書く。
 /// 有限でない数は書かない（JSON に無く、`null` になって読み戻せない）。画面の入力の検査が先に断る。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Number(pub(crate) f64);
@@ -149,7 +158,7 @@ const EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
 impl Serialize for Number {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         debug_assert!(self.0.is_finite(), "有限でない数は保存しない: {}", self.0);
-        let rounded: f64 = format!("{:.14e}", self.0).parse().unwrap_or(self.0);
+        let rounded = saved_number(self.0);
         if rounded.fract() == 0.0 && rounded.abs() < EXACT_INTEGER {
             serializer.serialize_i64(rounded as i64)
         } else {

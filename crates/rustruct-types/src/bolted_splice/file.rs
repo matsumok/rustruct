@@ -25,6 +25,7 @@ const BUILT_UP: &str = "built_up";
 impl ListInput for Splice {
     const TOOL: &'static str = TOOL;
     const LIST: &'static str = "継手リスト";
+    const FORMER_ITEMS: Option<&'static str> = Some("splices");
     type Record = SpliceRecord;
     type Error = SpliceError;
 

@@ -3501,8 +3501,8 @@ fn an_opened_splice_reads_back_and_rewriting_changes_only_its_row() {
     assert_eq!(after[0], before[0]);
     assert_eq!(after[2], before[2]);
     assert_eq!(after[1].id, 2);
-    assert_eq!(after[1].remark, "2 階 大梁");
-    assert!(after[1].detailed);
+    assert_eq!(after[1].fields.remark, "2 階 大梁");
+    assert!(after[1].fields.detailed);
     assert_eq!(after[1].input.forces.short.m, Some(Moment::knm(150.0)));
     list.change(ListChange::Remove(2));
     let removed = list.clone();
@@ -3614,9 +3614,9 @@ fn an_opened_splice_whose_remark_mark_or_order_changed_is_still_rewritten() {
     assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(1));
     let rewritten = &list.list().items()[0];
     assert_eq!(rewritten.id, opened.id);
-    assert_eq!(rewritten.name, "G2");
-    assert_eq!(rewritten.remark, "3 階 大梁");
-    assert!(!rewritten.detailed);
+    assert_eq!(rewritten.fields.name, "G2");
+    assert_eq!(rewritten.fields.remark, "3 階 大梁");
+    assert!(!rewritten.fields.detailed);
     assert_eq!(rewritten.input.forces.short.m, Some(Moment::knm(150.0)));
 }
 
@@ -3638,7 +3638,7 @@ fn an_opened_splice_read_back_from_the_saved_form_is_still_rewritten() {
     type_in(&mut inputs, SpliceField::ShortMoment, "150");
     let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
     assert_eq!(rewrite_in_list(&mut list, &opened, &edited), Some(1));
-    assert_eq!(list.list().items()[0].remark, "2 階 大梁");
+    assert_eq!(list.list().items()[0].fields.remark, "2 階 大梁");
     assert_eq!(
         list.list().items()[0].input.forces.short.m,
         Some(Moment::knm(150.0))

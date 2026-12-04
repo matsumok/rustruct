@@ -15,7 +15,7 @@ use dioxus_primitives::alert_dialog::{
     AlertDialogAction, AlertDialogActions, AlertDialogCancel, AlertDialogContent,
     AlertDialogDescription, AlertDialogRoot, AlertDialogTitle,
 };
-use rustruct_types::list::{Item, Loaded, Rejected};
+use rustruct_types::list::{Item, ItemFields, Loaded, Rejected};
 
 use super::{
     ImportStep, ListChange, ListSignal, ListTool, OpenSlot, Picked, Storage, Unread, import,
@@ -132,7 +132,7 @@ impl<T: ListTool> ListPage<T> {
             let page = page.clone();
             spawn(async move {
                 let text = file.read_string().await.unwrap_or_default();
-                page.read(&text);
+                page.read_file(&text);
             });
         };
         let failure = self.failure.read().clone();
@@ -162,7 +162,7 @@ impl<T: ListTool> ListPage<T> {
     }
 
     /// 読み込んだファイルの文字 `text` で一覧を置き換える。空でない一覧なら、置き換える前に確かめる
-    fn read(&self, text: &str) {
+    fn read_file(&self, text: &str) {
         let (mut failure, mut selected, mut pending, mut list) =
             (self.failure, self.selected, self.pending, self.list);
         let mut writing = list.write();
@@ -295,9 +295,7 @@ impl<T: ListTool> ListPage<T> {
             ItemRow {
                 key: "{id}",
                 number,
-                name: item.name.clone(),
-                remark: item.remark.clone(),
-                detailed: item.detailed,
+                fields: item.fields.clone(),
                 selected: picked == Some(id),
                 onpick,
                 onname: move |text: String| {
@@ -432,13 +430,11 @@ pub(crate) fn RowAction(name: &'static str, enabled: bool, onpress: EventHandler
 }
 
 /// 行の Sheet の 1 行: 番号（押すと選ぶ）、名称（文字）、Tool のセル（`children`）、備考（文字）、詳細（チェック）。
-/// 名称・備考・詳細を変えると、それぞれの事件に新しい値を渡す
+/// 名称・備考・詳細は行の共通の欄（`fields`）から描き、変えるとそれぞれの事件に新しい値を渡す
 #[component]
 pub(crate) fn ItemRow(
     number: usize,
-    name: String,
-    remark: String,
-    detailed: bool,
+    fields: ItemFields,
     selected: bool,
     onpick: EventHandler<()>,
     onname: EventHandler<String>,
@@ -456,7 +452,7 @@ pub(crate) fn ItemRow(
             SheetCell {
                 SheetInput {
                     label: format!("{number} 番の名称"),
-                    value: name,
+                    value: fields.name,
                     error: false,
                     numeric: false,
                     oninput: move |e: FormEvent| onname.call(e.value()),
@@ -466,7 +462,7 @@ pub(crate) fn ItemRow(
             SheetCell {
                 SheetInput {
                     label: format!("{number} 番の備考"),
-                    value: remark,
+                    value: fields.remark,
                     error: false,
                     numeric: false,
                     oninput: move |e: FormEvent| onremark.call(e.value()),
@@ -475,7 +471,7 @@ pub(crate) fn ItemRow(
             SheetCell {
                 SheetCheck {
                     label: format!("{number} 番の詳細を印刷する"),
-                    checked: detailed,
+                    checked: fields.detailed,
                     onchange: move |checked: bool| ondetailed.call(checked),
                 }
             }

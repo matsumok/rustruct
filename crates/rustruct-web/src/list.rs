@@ -58,8 +58,13 @@ pub enum ListChange<T: ListInput> {
     Detailed(u32, bool),
     /// 読み込んだファイルで一覧を置き換える。読めなかった項目は理由と一緒に覚える
     Replace(Box<Loaded<T>>),
-    /// id の項目の入力を、Tool の画面で開いて直した入力に書き換える。id・名称・備考・詳細の印は今の一覧のまま
-    Rewrite(u32, Box<T>),
+    /// id の項目の入力を、Tool の画面で開いて直した入力に書き換える。名称は `name` があればそれに替え（Tool の画面に
+    /// 名称の欄がある Tool）、無ければ今の一覧のまま。id・備考・詳細の印は今の一覧のまま
+    Rewrite {
+        id: u32,
+        input: Box<T>,
+        name: Option<String>,
+    },
 }
 
 /// 一覧の状態。一覧と、直前に消した項目（元に戻すための、消した位置と項目）と、保存先の様子と、最後に読み込んだ
@@ -212,8 +217,14 @@ impl<T: ListTool> ListState<T> {
                 self.list = list;
                 self.rejected = rejected;
             }
-            ListChange::Rewrite(id, input) => {
-                return self.list.set_input(id, *input).then_some(id);
+            ListChange::Rewrite { id, input, name } => {
+                if !self.list.set_input(id, *input) {
+                    return None;
+                }
+                if let Some(name) = name {
+                    self.list.set_name(id, name);
+                }
+                return Some(id);
             }
         }
         None

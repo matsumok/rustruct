@@ -7,7 +7,7 @@ use rustruct_types::bolted_splice::{
 };
 use rustruct_types::h_section::{HSection, HSectionError, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
-use rustruct_types::list::{FileError, FileOf, Item, Loaded};
+use rustruct_types::list::{FileError, FileOf, Item, ItemFields, Loaded};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 
@@ -190,9 +190,11 @@ fn example_splice() -> Splice {
 fn example_item(splice: Splice) -> Item<Splice> {
     Item {
         id: 1,
-        name: "G1".to_owned(),
-        remark: "2 階 大梁".to_owned(),
-        detailed: false,
+        fields: ItemFields {
+            name: "G1".to_owned(),
+            remark: "2 階 大梁".to_owned(),
+            detailed: false,
+        },
         input: splice,
     }
 }
@@ -525,12 +527,47 @@ fn a_file_of_another_tool_is_not_a_splice_list() {
     assert_eq!(not_list.to_string(), "継手リストのファイルではない");
 }
 
-/// 一覧の封筒の前の形（継手を `splices` に並べた形）は読めない（Issue #263、本人の決定で互換を取らない）
+/// 一覧の封筒の前の形（継手を `splices` に並べ、継手に id・備考・詳細の印を入れた形）
+const FORMER: &str = r#"{
+  "version": 1,
+  "tool": "bolted-splice",
+  "splices": [
+    {
+      "id": 1,
+      "member": "beam",
+      "section": {"list": "rolled", "designation": "H-400×200×8×13"},
+      "grade": "400",
+      "bolt": {"kind": "S10T", "size": "M20"},
+      "clearance_mm": 10,
+      "auto": true,
+      "origin": {"kind": "rules", "outside_table": false},
+      "flange": {"n_f": 3, "m_f": 2, "g1_mm": 120, "g2_mm": null,
+                 "outer": {"t_mm": 9, "length_mm": 410},
+                 "inner": {"t_mm": 9, "width_mm": 80}},
+      "web": {"m_w": 3, "n_w": 1, "p_c_mm": 60, "shifted": false,
+              "plate": {"t_mm": 6, "width_mm": 200, "length_mm": 170}},
+      "forces": {"long":  {"m_knm": null, "q_kn": null, "n_kn": null},
+                 "short": {"m_knm": 120,  "q_kn": 80,   "n_kn": null}},
+      "remark": "2 階 大梁",
+      "detailed": false
+    }
+  ]
+}"#;
+
+/// 一覧の封筒の前の形は、前の形のファイルとして読まない（Issue #263、本人の決定で互換を取らない）。文にキーの名を
+/// 出さない。`items` も前の形のキーも無いファイルは形が読めない
 #[test]
-fn the_former_shape_with_splices_is_malformed() {
-    let former = EXAMPLE.replace("\"items\": [", "\"splices\": [");
+fn the_former_shape_is_refused_as_the_former_shape() {
+    let error = read(FORMER).unwrap_err();
+    assert_eq!(
+        error,
+        FileError::FormerShape {
+            list: "継手リスト"
+        }
+    );
+    assert_eq!(error.to_string(), "前の形の継手リストのファイルで読めない");
     assert!(matches!(
-        read(&former).unwrap_err(),
+        read(r#"{"version": 1, "tool": "bolted-splice", "joints": []}"#).unwrap_err(),
         FileError::Malformed(_)
     ));
 }
@@ -754,7 +791,7 @@ fn the_remark_and_the_detail_mark_change_only_their_splice() {
     let marks: Vec<(&str, bool)> = list
         .items()
         .iter()
-        .map(|s| (s.remark.as_str(), s.detailed))
+        .map(|s| (s.fields.remark.as_str(), s.fields.detailed))
         .collect();
     assert_eq!(
         marks,

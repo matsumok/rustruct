@@ -218,7 +218,7 @@ fn spec_row(number: usize, item: &Item<Splice>) -> Vec<Cell> {
         .map(|p_c| format!("{}{}", if web.shifted { "*" } else { "" }, mm(p_c)));
     vec![
         number.to_string().into(),
-        item.name.clone().into(),
+        item.fields.name.clone().into(),
         joint_name(splice).into(),
         designation(splice.section).into(),
         splice.grade.name().into(),
@@ -244,7 +244,7 @@ fn spec_row(number: usize, item: &Item<Splice>) -> Vec<Cell> {
             mm(web.plate.length)
         )
         .into(),
-        item.remark.clone().into(),
+        item.fields.remark.clone().into(),
     ]
 }
 
@@ -553,7 +553,7 @@ fn ListReport(items: Vec<Item<Splice>>, parts: Vec<ReportPart>, printed: String)
     let details: Vec<Element> = items
         .iter()
         .zip(&parts)
-        .filter(|(item, part)| item.detailed && part.unsolved.is_none())
+        .filter(|(item, part)| item.fields.detailed && part.unsolved.is_none())
         .filter_map(|(_, part)| part.outcome.clone())
         .map(|outcome| {
             rsx! {
@@ -569,8 +569,7 @@ fn ListReport(items: Vec<Item<Splice>>, parts: Vec<ReportPart>, printed: String)
         for (at , (item , part)) in items.iter().cloned().zip(parts).enumerate() {
             report::Excerpt {
                 number: at + 1,
-                name: item.name,
-                remark: item.remark,
+                fields: item.fields,
                 splice: item.input,
                 outcome: part.outcome,
                 unsolved: part.unsolved,

@@ -1,7 +1,7 @@
 //! Tool の一覧（ADR site-0029）。1 つの Tool の項目（高力ボルト継手の継手、梁のせん断保証設計の案）を並べたもの。
 //! 言葉は `GLOSSARY.md`「一覧」。
 //!
-//! どの項目も id・名称・備考・詳細の印を持ち（[`Item`]）、Tool ごとの入力（[`Item::input`]）は [`ListInput`] を
+//! どの項目も id と、名称・備考・詳細の印（[`ItemFields`]）を持ち（[`Item`]）、Tool ごとの入力（[`Item::input`]）は [`ListInput`] を
 //! 持つ型。id の振り方、並び、名称・備考・詳細の印の変え方と、保存形式（ADR site-0003 の JSON の封筒、[`file`]）は
 //! どの Tool も同じ。Tool は入力の型と、その保存の形と、読めない理由を持つ。
 
@@ -22,6 +22,9 @@ pub trait ListInput: Sized {
     const TOOL: &'static str;
     /// 一覧の言葉（「継手リスト」）。読めないファイルの理由の文に使う
     const LIST: &'static str;
+    /// 前の形（一覧の封筒の前の、Tool だけの形）のファイルで項目を並べていたキー。前の形の無い Tool は `None`。
+    /// `items` が無くこのキーがあるファイルは、前の形のファイルとして読まない（[`FileError::FormerShape`]）
+    const FORMER_ITEMS: Option<&'static str> = None;
     /// 保存形式の `input` の形
     type Record: Serialize + DeserializeOwned;
     /// 項目の入力を読めない理由。形の合わない項目（[`Malformed`]）もこの型で言う
@@ -38,17 +41,24 @@ pub trait ListInput: Sized {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Malformed;
 
-/// 一覧の 1 行。どの Tool も持つ欄と、Tool の入力
-#[derive(Debug, Clone, PartialEq)]
-pub struct Item<T> {
-    /// 一覧の中で一意な番号。一覧に足すときと読むときに [`List`] が振る
-    pub id: u32,
-    /// 名称。人が入れる（空でよい）
+/// 一覧の行の、どの Tool も持つ欄（id のほか）。人が入れる欄で、計算には使わない
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemFields {
+    /// 名称。人が入れる名（空でよい）
     pub name: String,
     /// 備考
     pub remark: String,
     /// 詳細の計算書を付けるかの印
     pub detailed: bool,
+}
+
+/// 一覧の 1 行。id と、どの Tool も持つ欄と、Tool の入力
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item<T> {
+    /// 一覧の中で一意な番号。一覧に足すときと読むときに [`List`] が振る
+    pub id: u32,
+    /// 名称・備考・詳細の印
+    pub fields: ItemFields,
     /// Tool の入力
     pub input: T,
 }
@@ -58,9 +68,7 @@ impl<T> Item<T> {
     pub fn new(input: T) -> Self {
         Self {
             id: 0,
-            name: String::new(),
-            remark: String::new(),
-            detailed: false,
+            fields: ItemFields::default(),
             input,
         }
     }
@@ -166,18 +174,22 @@ impl<T> List<T> {
 
     /// id の項目の名称を替える。無い id なら `false`
     pub fn set_name(&mut self, id: u32, name: String) -> bool {
-        self.item_mut(id).map(|item| item.name = name).is_some()
+        self.item_mut(id)
+            .map(|item| item.fields.name = name)
+            .is_some()
     }
 
     /// id の項目の備考を替える。無い id なら `false`
     pub fn set_remark(&mut self, id: u32, remark: String) -> bool {
-        self.item_mut(id).map(|item| item.remark = remark).is_some()
+        self.item_mut(id)
+            .map(|item| item.fields.remark = remark)
+            .is_some()
     }
 
     /// id の項目の詳細の計算書の印を替える。無い id なら `false`
     pub fn set_detailed(&mut self, id: u32, detailed: bool) -> bool {
         self.item_mut(id)
-            .map(|item| item.detailed = detailed)
+            .map(|item| item.fields.detailed = detailed)
             .is_some()
     }
 
@@ -233,6 +245,8 @@ pub enum FileError {
     Malformed(String),
     /// `tool` が一覧の Tool でないか、`version`・`tool` が無い。`list` は一覧の言葉（[`ListInput::LIST`]）
     NotList { list: &'static str },
+    /// 一覧の封筒の前の、Tool だけの形のファイル（[`ListInput::FORMER_ITEMS`]）。`list` は一覧の言葉
+    FormerShape { list: &'static str },
     /// 知っている版（1）より新しい版
     NewerVersion(u64),
 }
@@ -242,6 +256,7 @@ impl fmt::Display for FileError {
         match self {
             Self::Malformed(detail) => write!(f, "ファイルの形が読めない（{detail}）"),
             Self::NotList { list } => write!(f, "{list}のファイルではない"),
+            Self::FormerShape { list } => write!(f, "前の形の{list}のファイルで読めない"),
             Self::NewerVersion(version) => {
                 write!(f, "新しい版（{version}）のファイルで読めない")
             }

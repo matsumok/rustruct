@@ -16,6 +16,7 @@ use rustruct_calc::bolted_splice::beam::FlangePattern;
 use rustruct_calc::bolted_splice::{SectionInput, required_alpha, rounding};
 use rustruct_types::bolted_splice::{Forces, Origin, Splice};
 use rustruct_types::h_section::Member;
+use rustruct_types::list::ItemFields;
 use rustruct_types::quantity::Length;
 use rustruct_types::report::{Check, Expr, Row, Stage, Step};
 
@@ -773,7 +774,7 @@ fn FinalNotes(outcome: BoltedSpliceOutcome) -> Element {
 }
 
 /// 抜粋の計算書（継手リストの計算書、Issue #187）: 1 つの継手を半頁ほどに。上の 1 行に番号・継手名称
-/// （`heading`）・出どころ（`label` の `muted`）・行の名称と備考（`label`。空なら出さない）、その下に継手の注記
+/// （`heading`）・出どころ（`label` の `muted`）・行の名称と備考（`fields`。`label`。空なら出さない）、その下に継手の注記
 /// （[`JointNotes`]）。その下を 1 単位の 2 列（間は `space-4`）に分け、
 /// 左に「条件」（1 行の文）「継手の諸元」「性能」「検定」、右に姿図。スマホでは 1 列。計算の行は出さず、頁を
 /// またがない。名前と出どころはリストの継手のもの。計算できない継手（`unsolved` にその理由）は、性能と検定の代わりに
@@ -781,8 +782,7 @@ fn FinalNotes(outcome: BoltedSpliceOutcome) -> Element {
 #[component]
 pub(super) fn Excerpt(
     number: usize,
-    name: String,
-    remark: String,
+    fields: ItemFields,
     splice: Splice,
     outcome: Option<BoltedSpliceOutcome>,
     unsolved: Option<String>,
@@ -825,11 +825,11 @@ pub(super) fn Excerpt(
                     span { class: "font-mono text-num", "{number}" }
                     h2 { class: "text-heading", {joint} }
                     span { class: "text-label text-muted", {origin} }
-                    if !name.is_empty() {
-                        span { class: "text-label", {name} }
+                    if !fields.name.is_empty() {
+                        span { class: "text-label", {fields.name.clone()} }
                     }
-                    if !remark.is_empty() {
-                        span { class: "text-label", {remark} }
+                    if !fields.remark.is_empty() {
+                        span { class: "text-label", {fields.remark.clone()} }
                     }
                 }
                 JointNotes { notes }

@@ -35,13 +35,34 @@ use rustruct_web::{
     BoltedSpliceOutcome, Differs, ImportStep, LIST_KEY, ListChange, ListStore, Picked,
     STANDARD_TABLE_NAME, SpliceListState, Storage, StoreError, TableState, Unopenable, Unread,
     export_file_name, import, list_json, open as open_splice, read_list, render_path,
-    render_path_with, replace_question, standard_differs,
+    render_path_with, replace_question, standard_differs, unread_key,
 };
 
 const PATH: &str = "/tools/bolted-splice/list";
 
 /// 開いたときに読めなかった保存の値を移す鍵
-const UNREAD_KEY: &str = "rustruct.bolted-splice.list.unread";
+fn unread() -> String {
+    unread_key(LIST_KEY)
+}
+
+/// `list` を一覧の封筒の前の形（継手を `splices` に並べ、継手に id・備考・詳細の印を入れた形）にした JSON
+fn former_shape(list: &SpliceList) -> String {
+    let file: serde_json::Value = serde_json::from_str(&list_json(list)).expect("JSON");
+    let splices: Vec<serde_json::Value> = file["items"]
+        .as_array()
+        .expect("項目の並び")
+        .iter()
+        .map(|item| {
+            let mut splice = item["input"].clone();
+            for key in ["id", "remark", "detailed"] {
+                splice[key] = item[key].clone();
+            }
+            splice
+        })
+        .collect();
+    let former = serde_json::json!({"version": 1, "tool": "bolted-splice", "splices": splices});
+    serde_json::to_string_pretty(&former).expect("JSON")
+}
 
 const BOLT: BoltSpec = BoltSpec {
     kind: BoltKind::S10T,
@@ -215,9 +236,9 @@ fn the_remark_and_the_detail_mark_go_into_the_list() {
     list.change(ListChange::Remark(2, "2 階 大梁".to_owned()));
     list.change(ListChange::Detailed(3, true));
     let splices = list.list().items();
-    assert_eq!(splices[1].remark, "2 階 大梁");
-    assert!(splices[2].detailed);
-    assert!(!splices[0].detailed);
+    assert_eq!(splices[1].fields.remark, "2 階 大梁");
+    assert!(splices[2].fields.detailed);
+    assert!(!splices[0].fields.detailed);
     let html = render_path_with(PATH, list.list().clone());
     assert_eq!(
         markup::count_tags(&html, "input", &[("value", "2 階 大梁")]),
@@ -700,17 +721,18 @@ fn a_store_that_cannot_be_written_keeps_the_list_on_the_page_and_warns() {
 #[test]
 fn an_unreadable_value_moves_to_the_unread_key_and_the_list_starts_empty() {
     for unreadable in [
-        "{\"version\": 1, \"tool\": \"bolted-splice\", \"items\": [",
-        "{\"version\": 2, \"tool\": \"bolted-splice\", \"items\": []}",
-        "{\"version\": 1, \"tool\": \"slab-thickness\"}",
-        "{\"version\": 1, \"tool\": \"bolted-splice\", \"splices\": []}",
+        "{\"version\": 1, \"tool\": \"bolted-splice\", \"items\": [".to_owned(),
+        "{\"version\": 2, \"tool\": \"bolted-splice\", \"items\": []}".to_owned(),
+        "{\"version\": 1, \"tool\": \"slab-thickness\"}".to_owned(),
+        former_shape(&three()),
     ] {
+        let unreadable = unreadable.as_str();
         let store = TestStore::with(LIST_KEY, unreadable);
         let list = open(&store);
         assert!(list.is_empty(), "{unreadable}");
         assert_eq!(list.unread(), Some(Unread::List), "{unreadable}");
         assert_eq!(list.storage(), Storage::Browser, "{unreadable}");
-        assert_eq!(store.value(UNREAD_KEY).as_deref(), Some(unreadable));
+        assert_eq!(store.value(&unread()).as_deref(), Some(unreadable));
         assert_eq!(
             store.value(LIST_KEY),
             Some(list_json(&SpliceList::default())),
@@ -729,15 +751,15 @@ fn an_unreadable_value_moves_to_the_unread_key_and_the_list_starts_empty() {
 /// 退避の鍵が別の値で埋まっていれば、番号を足した鍵に移し、前に退避した値は消さない。同じ値は重ねない
 #[test]
 fn an_earlier_unread_value_is_kept() {
-    let store = TestStore::with(UNREAD_KEY, "前に退避した値");
+    let store = TestStore::with(&unread(), "前に退避した値");
     store
         .values
         .borrow_mut()
         .insert(LIST_KEY.to_owned(), "{".to_owned());
     open(&store);
-    assert_eq!(store.value(UNREAD_KEY).as_deref(), Some("前に退避した値"));
+    assert_eq!(store.value(&unread()).as_deref(), Some("前に退避した値"));
     assert_eq!(
-        store.value(&format!("{UNREAD_KEY}.2")).as_deref(),
+        store.value(&format!("{}.2", unread())).as_deref(),
         Some("{")
     );
     store
@@ -745,7 +767,7 @@ fn an_earlier_unread_value_is_kept() {
         .borrow_mut()
         .insert(LIST_KEY.to_owned(), "{".to_owned());
     open(&store);
-    assert_eq!(store.value(&format!("{UNREAD_KEY}.3")), None);
+    assert_eq!(store.value(&format!("{}.3", unread())), None);
 }
 
 /// 一部の継手だけ読めない値は、退避の鍵に移して読めた継手で始め、読めなかった数を注記に出す
@@ -756,7 +778,7 @@ fn a_value_with_unreadable_splices_keeps_the_readable_ones() {
     let list = open(&store);
     assert_eq!(ids(&list), [1, 3]);
     assert_eq!(list.unread(), Some(Unread::Items(1)));
-    assert_eq!(store.value(UNREAD_KEY), Some(saved));
+    assert_eq!(store.value(&unread()), Some(saved));
     assert_eq!(store.value(LIST_KEY), Some(list_json(list.list())));
     let text = main_text(list);
     assert!(
@@ -775,7 +797,7 @@ fn an_unreadable_value_that_cannot_be_moved_stays() {
     store.refuse_set.set(false);
     list.change(ListChange::Add(Box::new(three().items()[0].clone())));
     assert_eq!(store.value(LIST_KEY).as_deref(), Some("{"));
-    assert_eq!(store.value(UNREAD_KEY), None);
+    assert_eq!(store.value(&unread()), None);
     let text = main_text(list);
     assert!(
         text.contains("保存していた継手リストを読めなかった"),
@@ -887,7 +909,7 @@ fn a_name_shows_on_its_row_and_survives_saving_and_files() {
         .list()
         .items()
         .iter()
-        .map(|i| i.name.as_str())
+        .map(|i| i.fields.name.as_str())
         .collect();
     assert_eq!(names, ["", "G2", ""]);
     let html = render_path_with(PATH, list.clone());
@@ -917,6 +939,35 @@ fn a_name_shows_on_its_row_and_survives_saving_and_files() {
     assert_eq!(read.list(), list.list());
 }
 
+/// 書き換えは入力を替え、名称は渡したときだけ替える。どちらも 1 回の変更で保存する。id・備考・詳細の印は残る
+#[test]
+fn rewriting_replaces_the_input_and_the_name_only_when_given() {
+    let store = Rc::new(TestStore::default());
+    let mut list = open(&store);
+    for item in noted().items() {
+        list.change(ListChange::Add(Box::new(item.clone())));
+    }
+    list.change(ListChange::Name(1, "G1".to_owned()));
+    let other = three().items()[1].input.clone();
+    let rewrite = |id: u32, name: Option<&str>| ListChange::Rewrite {
+        id,
+        input: Box::new(other.clone()),
+        name: name.map(str::to_owned),
+    };
+    assert_eq!(list.change(rewrite(1, None)), Some(1));
+    let first = &list.list().items()[0];
+    assert_eq!(first.input, other);
+    assert_eq!(first.fields.name, "G1");
+    assert_eq!(first.fields.remark, "2 階 大梁");
+    assert_eq!(list.change(rewrite(1, Some("G9"))), Some(1));
+    assert_eq!(list.list().items()[0].fields.name, "G9");
+    assert_eq!(list.list().items()[0].fields.remark, "2 階 大梁");
+    assert_eq!(store.value(LIST_KEY), Some(list_json(list.list())));
+    let before = list.list().clone();
+    assert_eq!(list.change(rewrite(9, Some("無い"))), None);
+    assert_eq!(list.list(), &before);
+}
+
 /// ファイル名は書き出した日の YYYYMMDD
 #[test]
 fn the_file_is_named_by_the_day_it_is_exported() {
@@ -930,10 +981,12 @@ fn the_file_is_named_by_the_day_it_is_exported() {
     );
 }
 
-/// 読み込めない場合（JSON でない、`tool` が違う、`version` が新しい、一覧の封筒の前の形で継手を `splices` に
-/// 並べたファイル）は理由を返し、リストは変えない
+/// 読み込めない場合（JSON でない、`tool` が違う、`version` が新しい、一覧の封筒の前の形のファイル）は理由を返し、
+/// リストは変えない。前の形の理由の文にキーの名は出さない
 #[test]
 fn an_unreadable_file_leaves_the_list_and_says_why() {
+    let former = former_shape(&three());
+    assert!(former.contains("\"splices\": [\n    {"), "{former}");
     for (text, reason) in [
         ("継手", "ファイルの形が読めない（"),
         (
@@ -944,10 +997,7 @@ fn an_unreadable_file_leaves_the_list_and_says_why() {
             r#"{"version": 2, "tool": "bolted-splice", "items": []}"#,
             "新しい版（2）のファイルで読めない",
         ),
-        (
-            r#"{"version": 1, "tool": "bolted-splice", "splices": []}"#,
-            "ファイルの形が読めない（",
-        ),
+        (former.as_str(), "前の形の継手リストのファイルで読めない"),
     ] {
         for mut list in [SpliceListState::default(), state()] {
             let before = list.clone();
