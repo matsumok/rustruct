@@ -406,7 +406,9 @@ fn choosing_a_section_into_an_empty_one_fills_again_when_auto_is_on_and_checks_w
     type_in(
         &mut inputs,
         SpliceField::BoltSize,
-        &size_symbol(BoltSize::M22).to_string(),
+        &size_symbol(BoltSize::M22)
+            .expect("選べる呼び径")
+            .to_string(),
     );
     assert_eq!(joint_fields(&inputs), before);
     type_in(
@@ -472,7 +474,7 @@ fn opening_a_splice_fills_its_kind_and_leaves_the_others_as_on_a_new_page() {
     let splice = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default())
         .splice
         .expect("継手を読む");
-    let (opened, _) = open(&splice);
+    let (opened, _) = open(&splice).expect("開ける");
     assert_eq!(
         opened.value(SpliceField::FixedOuterSection),
         "H-400×200×9×16"
@@ -892,7 +894,9 @@ fn changing_the_section_grade_bolt_or_size_fills_again() {
     type_in(
         &mut inputs,
         SpliceField::BoltSize,
-        &size_symbol(BoltSize::M22).to_string(),
+        &size_symbol(BoltSize::M22)
+            .expect("選べる呼び径")
+            .to_string(),
     );
     assert_eq!(
         joint_fields(&inputs),
@@ -2084,7 +2088,9 @@ fn a_narrow_section_has_one_friction_plane_and_may_fail_on_its_base() {
         type_in(
             i,
             SpliceField::BoltSize,
-            &size_symbol(BoltSize::M16).to_string(),
+            &size_symbol(BoltSize::M16)
+                .expect("選べる呼び径")
+                .to_string(),
         );
         type_in(i, SpliceField::RolledSection, "H-200×100×5.5×8");
     };
@@ -3478,7 +3484,7 @@ fn screen_list() -> SpliceListState {
 fn an_opened_splice_reads_back_and_rewriting_changes_only_its_row() {
     let mut list = screen_list();
     for splice in list.list().splices().to_vec() {
-        let (inputs, opened) = open(&splice);
+        let (inputs, opened) = open(&splice).expect("開ける");
         assert_eq!(opened.id, splice.id);
         let o = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
         let read = o.splice.expect("継手を読む");
@@ -3494,7 +3500,7 @@ fn an_opened_splice_reads_back_and_rewriting_changes_only_its_row() {
         assert_eq!(o.differs, None);
     }
     let second = list.list().splices()[1].clone();
-    let (mut inputs, opened) = open(&second);
+    let (mut inputs, opened) = open(&second).expect("開ける");
     type_in(&mut inputs, SpliceField::ShortMoment, "150");
     let edited = BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
     let before = list.list().splices().to_vec();
@@ -3556,6 +3562,51 @@ fn an_opened_splice_offers_rewriting_its_row_first() {
     );
 }
 
+/// 呼び径の欄の記号は、型の呼び径（M12〜M30）のどれとも重ならない。記号を持つのは欄の選択肢（M16・M20・M22）
+/// だけで、欄にその記号を入れればその呼び径を読む。選べない呼び径は記号を持たず、欄に入れられない（Issue #223）
+#[test]
+fn size_symbols_do_not_overlap_across_bolt_sizes() {
+    let symbols: Vec<(BoltSize, char)> = BoltSize::ALL
+        .iter()
+        .filter_map(|&size| Some((size, size_symbol(size)?)))
+        .collect();
+    assert_eq!(
+        symbols.iter().map(|(size, _)| *size).collect::<Vec<_>>(),
+        [BoltSize::M16, BoltSize::M20, BoltSize::M22]
+    );
+    for (at, (_, symbol)) in symbols.iter().enumerate() {
+        for (_, other) in &symbols[at + 1..] {
+            assert_ne!(symbol, other, "{symbols:?}");
+        }
+    }
+    for (size, symbol) in symbols {
+        let mut inputs = SpliceInputs::new();
+        inputs.set(SpliceField::BoltSize, symbol.to_string());
+        let read = BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default());
+        assert_eq!(read.splice.expect("継手を読む").bolt.size, size);
+    }
+}
+
+/// 継手の画面に Tool で選べない呼び径（M12・M24・M27・M30）の継手が渡されても開かず、新しい画面で始める
+/// （リストの番号を書き換えるボタンが無い。Issue #223）
+#[test]
+fn a_splice_with_a_size_the_tool_does_not_offer_starts_a_new_splice_page() {
+    let list = screen_list();
+    for size in [BoltSize::M12, BoltSize::M24, BoltSize::M27, BoltSize::M30] {
+        let mut second = list.list().splices()[1].clone();
+        second.bolt.size = size;
+        let html = render_path_with(SPLICE_PATH, (list.clone(), Opening(second)));
+        assert_eq!(
+            joint_buttons(&html),
+            [
+                ("リストに足す".to_string(), true),
+                ("計算書".to_string(), false)
+            ],
+            "{size:?}"
+        );
+    }
+}
+
 /// 架空の表から埋めて保存した継手を、表なしで開くと、欄・継手名称・出どころは保存した値のままで、今の埋める元
 /// （標準の決め方）と違うと注記する。そのまま書き換えても出どころは変わらない。表を読んでいる最中は注記しない。
 /// 自動入力をいったんオフにしてオンに戻すと、標準の値に揃う
@@ -3568,7 +3619,7 @@ fn a_table_splice_opened_without_the_table_keeps_its_name_and_origin() {
     let row = &fake_beam_tables()[0].rows[0];
     assert_eq!((splice.flange, splice.web), (row.flange, row.web));
     let missing = failed(TableStatus::Missing);
-    let (mut inputs, opened) = open(&splice);
+    let (mut inputs, opened) = open(&splice).expect("開ける");
     assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
     let o = BoltedSpliceOutcome::from_opened(&inputs, &missing, Some(&opened));
     assert_eq!(o.joint_name(), "TEST-1");
@@ -3643,7 +3694,7 @@ fn an_out_of_range_table_splice_opened_without_the_table_keeps_its_name_and_orig
     let row = &fake_out_of_range_tables()[0].rows[0];
     assert_eq!((splice.flange, splice.web), (row.flange, row.web));
     let missing = failed(TableStatus::Missing);
-    let (mut inputs, opened) = open(&splice);
+    let (mut inputs, opened) = open(&splice).expect("開ける");
     assert_eq!(joint_fields(&inputs), joint_text(&row.flange, &row.web));
     let o = BoltedSpliceOutcome::from_opened(&inputs, &missing, Some(&opened));
     assert_eq!(o.joint_name(), "TEST-9");
@@ -3686,7 +3737,7 @@ fn a_rules_splice_opened_with_the_table_is_noted_as_unlike_the_table() {
     let mut list = SpliceListState::default();
     add_to_list(&mut list, &outcome(|_| {}));
     let splice = list.list().splices()[0].clone();
-    let (inputs, opened) = open(&splice);
+    let (inputs, opened) = open(&splice).expect("開ける");
     let o = BoltedSpliceOutcome::from_opened(&inputs, &ready(fake_beam_tables()), Some(&opened));
     assert_eq!(o.joint_notes(), ["標準の継手の表と違う"]);
     assert_eq!(o.origin_label().as_deref(), Some("標準の決め方"));

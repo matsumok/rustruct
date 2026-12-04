@@ -77,11 +77,12 @@ pub use bolted_splice::standard_tables::{
 };
 pub use bolted_splice::{
     BoltedSpliceOutcome, Differs, Dimension, FlangeField, ImportStep, LIST_KEY, ListChange,
-    ListStore, Opened, Opening, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure,
-    SpliceInputs, SpliceListState, SpliceSolution, Storage, StoreError, TableState, UNREAD_KEY,
-    Unread, WebField, add_to_list, edit, export_file_name, export_json, grade_symbol, import,
-    kind_symbol, list_json, member, member_symbol, open, origin_label, read_list, replace_question,
-    rewrite_in_list, section_kind, size_symbol, standard_differs, tables_read,
+    ListStore, Opened, Opening, Picked, STANDARD_TABLE_NAME, SectionKind, SpliceField,
+    SpliceFigure, SpliceInputs, SpliceListState, SpliceSolution, Storage, StoreError, TableState,
+    UNREAD_KEY, Unopenable, Unread, WebField, add_to_list, edit, export_file_name, export_json,
+    grade_symbol, import, kind_symbol, list_json, member, member_symbol, open, origin_label,
+    read_list, replace_question, rewrite_in_list, section_kind, size_symbol, standard_differs,
+    tables_read,
 };
 /// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
 #[cfg(not(target_arch = "wasm32"))]
