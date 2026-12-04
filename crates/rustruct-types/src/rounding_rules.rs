@@ -8,7 +8,7 @@
 use crate::rounding::{CLEAN_FIGURES, Mode, Rounding};
 
 /// 2 進の誤差を落とす丸め。有効数字 [`CLEAN_FIGURES`] 桁。単位の換算や引き算で出た 0.30000000000000004 のような値を
-/// 10 進で言える値に戻す。丸めた値は表示の規則（桁を落とす規則）の前に使う
+/// 10 進で言える値に戻す。丸めた値は表示の規則（桁を落とす規則）の前に使う（ADR site-0013、ADR materials-0003 の「表示」）
 pub const BINARY_ERROR: Rounding = Rounding::significant(CLEAN_FIGURES, Mode::HalfEven);
 
 /// 形鋼の断面積（A・Af など、cm²）の表示の桁（有効数字）
@@ -27,5 +27,5 @@ pub const SECTION_PROPERTY_FIGURES: u32 = 3;
 pub const SECTION_PROPERTY: Rounding =
     Rounding::significant(SECTION_PROPERTY_FIGURES, Mode::HalfEven);
 
-/// 断面二次半径の計算に使う断面積 A（mm²）の丸め。1 mm²（0.01 cm²）、規則 A
+/// 断面二次半径の計算に使う断面積 A（mm²）の丸め。1 mm²（0.01 cm²）、規則 A（ADR materials-0006 の「断面積を途中で丸める量」）
 pub const SECTION_AREA_FOR_RADIUS: Rounding = Rounding::places(0, Mode::HalfEven);
