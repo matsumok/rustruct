@@ -775,7 +775,8 @@ fn FinalNotes(outcome: BoltedSpliceOutcome) -> Element {
 /// 抜粋の計算書（継手リストの計算書、Issue #187）: 1 つの継手を半頁ほどに。上の 1 行に番号・継手名称
 /// （`heading`）・出どころ（`label` の `muted`）・備考（`label`）、その下に継手の注記
 /// （[`JointNotes`]）。その下を 1 単位の 2 列（間は `space-4`）に分け、
-/// 左に「条件」（1 行の文）「継手の諸元」「性能」「検定」、右に姿図。スマホでは 1 列。計算の行は出さず、頁を
+/// 左に「条件」（1 行の文）「継手の諸元」「性能」「検定」、右に姿図（内添板がフィレットに重なれば、図の下に「!」と
+/// その警告の箇条）。スマホでは 1 列。計算の行は出さず、頁を
 /// またがない。名前と出どころはリストの継手のもの。計算できない継手（`unsolved` にその理由）は、性能と検定の代わりに
 /// 理由を出し、姿図は「—」
 #[component]
@@ -856,7 +857,12 @@ pub(super) fn Excerpt(
                     h3 { class: "text-label text-muted", "継手の姿図（mm）" }
                     match figure {
                         Some(figure) => rsx! {
-                            super::Drawing { figure }
+                            super::Drawing { figure: figure.clone() }
+                            if let Some(note) = figure.note {
+                                Notes {
+                                    li { "! {note}" }
+                                }
+                            }
                         },
                         None => rsx! {
                             p { class: "font-mono text-num", {NO_VALUE} }
@@ -872,7 +878,7 @@ pub(super) fn Excerpt(
 /// 余りを残した高さ（梁せいの大きい梁の姿図は 1 単位の幅で描くとこれを超える）。継手の注記があれば、1 つにつき
 /// [`NOTE_LINE_HEIGHT`]（`label` の行送りと `space-1` の和）だけ低くする。注記の箇条は上の 1 行との間に `space-1`
 /// を 1 つと注記ごとに `label` の 1 行を取るので、下げる高さは注記の箇条の高さ以上で、上限に掛かる姿図の抜粋も
-/// 注記 3 つまで頁に 2 つ入る
+/// 注記 3 つまで頁に 2 つ入る。図の下の注記の 1 行は [`super::SpliceFigure::within`] がこの上限の中で取る
 const EXCERPT_FIGURE_HEIGHT: f64 = 400.0;
 
 /// 計算書の継手の注記（[`BoltedSpliceOutcome::joint_notes`]）。画面の結果「継手」と同じ箇条（[`Notes`]、`label` の

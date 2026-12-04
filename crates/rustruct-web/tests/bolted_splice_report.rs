@@ -789,20 +789,120 @@ fn the_print_action_heads_the_list_actions_and_waits_for_a_splice() {
 fn a_figure_within_a_height_scales_down_only_when_it_is_taller() {
     let deep = outcome(|i| section(i, "H-600×200×11×17"));
     let splice = deep.splice.as_ref().expect("継手");
-    let layout = deep.solution.as_ref().expect("解").layout();
-    let full = SpliceFigure::new(splice, layout).scene;
+    let solution = deep.solution.as_ref().expect("解");
+    let (layout, warnings) = (solution.layout(), solution.warnings());
+    let full = SpliceFigure::new(splice, layout, warnings).scene;
     let limit = full.height - 50.0;
-    let within = SpliceFigure::within(splice, layout, limit).scene;
+    let within = SpliceFigure::within(splice, layout, warnings, limit).scene;
     assert!(within.height <= limit, "{} > {limit}", within.height);
     assert!(within.height > limit - 1.0, "{}", within.height);
     assert_eq!(within.width, full.width);
     let shallow = outcome(to_column);
     let splice = shallow.splice.as_ref().expect("継手");
-    let layout = shallow.solution.as_ref().expect("解").layout();
+    let solution = shallow.solution.as_ref().expect("解");
+    let (layout, warnings) = (solution.layout(), solution.warnings());
     assert_eq!(
-        SpliceFigure::within(splice, layout, f64::MAX),
-        SpliceFigure::new(splice, layout)
+        SpliceFigure::within(splice, layout, warnings, f64::MAX),
+        SpliceFigure::new(splice, layout, warnings)
     );
+}
+
+// 内添板のフィレットへの重なりの姿図の注記（Issue #233）
+
+/// 内添板の幅 b2 を `width` にする
+fn inner_width(inputs: &mut SpliceInputs, width: &str) {
+    type_in(
+        inputs,
+        SpliceField::Flange(rustruct_web::FlangeField::InnerWidth),
+        width,
+    );
+}
+
+/// 初期の断面 H-400×200×8×13（r 13）の内添板の幅と、そのときの警告の文言。cI = 100 − b2、tw/2 + r = 17 なので、
+/// 84.5 で χ = −1.5（重なるだけ）、85 で χ = −2（面取りが要る）
+const OVERLAPS: [(&str, &str); 2] = [
+    ("84.5", "内添板がフィレットに 1.5 mm 重なる"),
+    ("85", "内添板がフィレットに 2 mm 重なる。面取りが要る"),
+];
+
+/// 詳細の計算書の姿図も、画面と同じく注記の先頭に「!」と重なりの警告を出す。重ならない継手には出ない
+#[test]
+fn the_report_figure_notes_an_inner_plate_over_the_fillet() {
+    let notes = |html: &str| -> Vec<String> {
+        elements(block(html, "継手の姿図（mm）"), "li")
+            .into_iter()
+            .map(text_of)
+            .collect()
+    };
+    let legend = ["破線は見えない線", "ピッチ・ゲージは表「ボルト配置の寸法」"];
+    assert_eq!(notes(&report(|_| {})), legend);
+    for (width, warning) in OVERLAPS {
+        let mut expected = vec![format!("! {warning}")];
+        expected.extend(legend.map(String::from));
+        assert_eq!(notes(&report(|i| inner_width(i, width))), expected);
+    }
+}
+
+/// 抜粋の姿図の下の注記の箇条の字
+fn excerpt_figure_notes(excerpt: &str) -> Vec<String> {
+    let at = excerpt
+        .find(">継手の姿図（mm）</h3>")
+        .expect("抜粋の姿図の見出し");
+    elements(&excerpt[at..], "li")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}
+
+/// 抜粋の姿図は、内添板がフィレットに重なる継手だけ、図の下に「!」と重なりの警告を出す
+#[test]
+fn an_excerpt_figure_notes_an_inner_plate_over_the_fillet() {
+    let list = SpliceList::from_splices(vec![
+        screen_splice(|_| {}),
+        screen_splice(|i| inner_width(i, OVERLAPS[0].0)),
+        screen_splice(|i| inner_width(i, OVERLAPS[1].0)),
+    ]);
+    let html = render_list_report(list, PRINTED);
+    let notes: Vec<Vec<String>> = excerpts(&html)
+        .into_iter()
+        .map(excerpt_figure_notes)
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            vec![],
+            vec![format!("! {}", OVERLAPS[0].1)],
+            vec![format!("! {}", OVERLAPS[1].1)],
+        ]
+    );
+}
+
+/// 注記のある姿図は、高さの上限から注記 1 行ぶん（`NOTE_LINE_HEIGHT`）低い高さに入り、注記の行が上限に収まる。
+/// 梁せいの大きい H-600×200×11×17 の内添板を、フィレットに 2 mm 重なる幅にした継手
+#[test]
+fn a_figure_with_a_note_leaves_a_line_for_it_within_a_height() {
+    const DEEP: &str = "H-600×200×11×17";
+    let d = screen_splice(|i| section(i, DEEP)).section.dimensions();
+    let over = d.b().as_mm() / 2.0 - d.tw().as_mm() / 2.0 - d.r().as_mm() + 2.0;
+    let deep = outcome(|i| {
+        section(i, DEEP);
+        inner_width(i, &over.to_string());
+    });
+    let splice = deep.splice.as_ref().expect("継手");
+    let solution = deep.solution.as_ref().expect("解");
+    let (layout, warnings) = (solution.layout(), solution.warnings());
+    let full = SpliceFigure::new(splice, layout, warnings);
+    assert!(full.note.is_some(), "{warnings:?}");
+    let limit = full.scene.height - 50.0;
+    let within = SpliceFigure::within(splice, layout, warnings, limit);
+    let cap = limit - NOTE_LINE_HEIGHT;
+    assert!(
+        within.scene.height <= cap,
+        "{} > {cap}",
+        within.scene.height
+    );
+    assert!(within.scene.height > cap - 1.0, "{}", within.scene.height);
+    assert_eq!(within.note, full.note);
 }
 
 /// 外法一定 H 形鋼の梁継手の表の行の断面

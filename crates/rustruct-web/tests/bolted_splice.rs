@@ -1178,13 +1178,13 @@ fn the_five_origins_have_their_words() {
 // 継手の姿図（Issue #179）
 
 /// 断面 `name`（JIS）、400 級、S10T と呼び径 `size`、クリアランス 10 mm の標準の決め方の継手を部材
-/// `member` の継手にしたものと、その部材の計算核の解のボルト配置
+/// `member` の継手にしたものと、その部材の計算核の解のボルト配置と警告で描いた姿図
 fn figure_of(name: &str, size: BoltSize, member: Member) -> (Splice, SpliceFigure) {
     let section = listed(HSectionList::Rolled, name);
     let bolt = bolt(BoltKind::S10T, size);
     let (flange, web) = rules(section, SteelClass::C400, bolt);
     let clearance = Length::mm(10.0);
-    let layout = match member {
+    let (layout, warnings) = match member {
         Member::Beam => {
             let input = BeamSpliceInput {
                 section: SectionInput::from(section),
@@ -1195,7 +1195,8 @@ fn figure_of(name: &str, size: BoltSize, member: Member) -> (Splice, SpliceFigur
                 web,
                 forces: Forces::default(),
             };
-            beam::evaluate(&beam::check(&input).expect("検査を通る")).layout
+            let solution = beam::evaluate(&beam::check(&input).expect("検査を通る"));
+            (solution.layout, solution.warnings)
         }
         Member::Column => {
             let input = ColumnSpliceInput {
@@ -1207,7 +1208,8 @@ fn figure_of(name: &str, size: BoltSize, member: Member) -> (Splice, SpliceFigur
                 web,
                 forces: Forces::default(),
             };
-            column::evaluate(&column::check(&input).expect("検査を通る")).layout
+            let solution = column::evaluate(&column::check(&input).expect("検査を通る"));
+            (solution.layout, solution.warnings)
         }
     };
     let splice = Splice {
@@ -1227,7 +1229,7 @@ fn figure_of(name: &str, size: BoltSize, member: Member) -> (Splice, SpliceFigur
         remark: String::new(),
         detailed: false,
     };
-    let figure = SpliceFigure::new(&splice, &layout);
+    let figure = SpliceFigure::new(&splice, &layout, &warnings);
     (splice, figure)
 }
 
@@ -1673,6 +1675,50 @@ fn the_figure_follows_the_inputs_and_is_a_dash_while_a_field_is_unread() {
         "{}",
         text_of(&main[at..])
     );
+}
+
+// 内添板のフィレットへの重なりの姿図の注記（Issue #233）
+
+/// 初期の断面 H-400×200×8×13（r 13）で、内添板の幅 b2 を `width` にする。cI = 100 − b2、tw/2 + r = 17 なので、
+/// 84.5 で χ = −1.5（重なるだけ）、85 で χ = −2（面取りが要る）
+fn inner_width(inputs: &mut SpliceInputs, width: &str) {
+    type_in(inputs, SpliceField::Flange(FlangeField::InnerWidth), width);
+}
+
+/// 画面の「継手の姿図（mm）」の注記の箇条の字と、図の読み上げの文言
+fn figure_notes_and_label(change: impl FnOnce(&mut SpliceInputs)) -> (Vec<String>, String) {
+    let mut inputs = SpliceInputs::new();
+    change(&mut inputs);
+    let html = render_path_with("/tools/bolted-splice", inputs);
+    let figure = block(&html, "継手の姿図（mm）");
+    let notes = elements(figure, "li").into_iter().map(text_of).collect();
+    let label = markup::tags(figure)
+        .into_iter()
+        .find(|tag| tag.name == "figure")
+        .and_then(|tag| tag.get("aria-label").map(str::to_string))
+        .expect("図がある");
+    (notes, label)
+}
+
+/// 内添板がフィレットに重なる継手は、姿図の注記の先頭に「!」と警告の文言を出し、読み上げの文言の終わりにも足す。
+/// 重なりが 2 mm 未満は重なるだけ、2 mm 以上は面取りが要る。重ならない継手には出ない
+#[test]
+fn the_figure_notes_an_inner_plate_over_the_fillet_and_a_needed_chamfer() {
+    const LEGEND: [&str; 2] = ["破線は見えない線", "ピッチ・ゲージは表「ボルト配置の寸法」"];
+    let (notes, label) = figure_notes_and_label(|_| {});
+    assert_eq!(notes, LEGEND);
+    assert!(!label.contains("フィレット"), "{label}");
+
+    for (width, warning) in [
+        ("84.5", "内添板がフィレットに 1.5 mm 重なる"),
+        ("85", "内添板がフィレットに 2 mm 重なる。面取りが要る"),
+    ] {
+        let (notes, label) = figure_notes_and_label(|i| inner_width(i, width));
+        let mut expected = vec![format!("! {warning}")];
+        expected.extend(LEGEND.map(String::from));
+        assert_eq!(notes, expected, "b2 {width}");
+        assert!(label.ends_with(&format!("。{warning}")), "{label}");
+    }
 }
 
 // 継手の性能の表・ボルトの表・存在応力の検定（Issue #178）

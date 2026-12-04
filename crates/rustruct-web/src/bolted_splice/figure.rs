@@ -11,19 +11,25 @@
 //! ピッチずつ並ぶ（半ピッチずらしは添板のはしあきに入っている）。千鳥は、継ぎ目にいちばん近いボルトを外側の
 //! ゲージに置き、内側と交互に並ぶ（ADR bolted-splice-0004）。
 //!
+//! 内添板がフィレットに重なる継手は、計算核の警告（[`Warning::InnerPlateOverFillet`] か
+//! [`Warning::InnerPlateNeedsChamfer`]）の文言を図の注記（[`SpliceFigure::note`]）に持ち、ページが図の下に置く。
+//! 重なりは数 mm で図の縮尺では見えないので、図の中には描かない。
+//!
 //! 面の座標は mm で、u が材軸（継ぎ目の中央が 0）、v が材軸に直交（見下げはウェブ心、側面はせいの中央が
 //! 0）。梁の図では u が右、v が下。
 
 use charta::{Anchor, Dimension, DimensionStyle, Font, HALO_WIDTH, Item, Paint, Pt, Scene, Stroke};
 use numerus::fixed;
 use rustruct_calc::bolted_splice::rounding::{FIGURE_DIMENSION, FIGURE_DIMENSION_PLACES};
-use rustruct_calc::bolted_splice::{BoltLayout, GaugeLine, SectionInput, flange_row_gauges};
+use rustruct_calc::bolted_splice::{
+    BoltLayout, GaugeLine, SectionInput, Warning, flange_row_gauges,
+};
 use rustruct_types::bolted_splice::Splice;
 use rustruct_types::h_section::Member;
 use rustruct_types::quantity::Length;
 
 use super::millimetres;
-use crate::COLUMN_WIDTH;
+use crate::{COLUMN_WIDTH, NOTE_LINE_HEIGHT};
 
 /// 母材の外形、隠れ線、ボルトの円とフランジのボルトの中心線、寸法の線の太さ
 const THIN: f64 = 0.5;
@@ -53,27 +59,51 @@ const FACE_GAP: f64 = 16.0;
 /// 継手の姿図。図の名（「継手の姿図（mm）」）と注記はページが置く
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpliceFigure {
-    /// 読み上げの文言。面の名と添板の寸法（「外添板 9×200×410」）
+    /// 読み上げの文言。面の名と添板の寸法（「外添板 9×200×410」）、注記があればその文言
     pub label: String,
     /// 図。色は役割名で、SVG にするのはページ
     pub scene: Scene,
+    /// 図の注記: 内添板がフィレットに重なる警告の文言（計算核の [`Warning`] の `Display`）。ページが図の下の
+    /// 注記の先頭に「!」を付けて置く。重ならなければ無い
+    pub note: Option<String>,
 }
 
 impl SpliceFigure {
-    /// 継手 `splice` の部材（梁か柱）の姿図。`layout` はその継手の計算核の解のボルト配置
-    pub fn new(splice: &Splice, layout: &BoltLayout) -> Self {
-        Self::within(splice, layout, f64::INFINITY)
+    /// 継手 `splice` の部材（梁か柱）の姿図。`layout` と `warnings` はその継手の計算核の解のボルト配置と警告
+    pub fn new(splice: &Splice, layout: &BoltLayout, warnings: &[Warning]) -> Self {
+        Self::within(splice, layout, warnings, f64::INFINITY)
     }
 
-    /// 高さが `height` 以下の姿図（抜粋の計算書）。縮尺は、1 単位の幅と `height` の高さの両方に入る最大の値
-    pub fn within(splice: &Splice, layout: &BoltLayout, height: f64) -> Self {
+    /// 図と下の注記の行を合わせて高さが `height` 以下の姿図（抜粋の計算書）。縮尺は、1 単位の幅と、`height` から
+    /// 注記があれば 1 行ぶん（[`NOTE_LINE_HEIGHT`]）を引いた高さの両方に入る最大の値
+    pub fn within(splice: &Splice, layout: &BoltLayout, warnings: &[Warning], height: f64) -> Self {
         let shape = Shape::new(splice, layout);
         let member = splice.member;
+        let note = fillet_note(warnings);
+        let note_height = if note.is_some() {
+            NOTE_LINE_HEIGHT
+        } else {
+            0.0
+        };
         Self {
-            label: label(&shape, member),
-            scene: fitted(&shape, member, height),
+            label: label(&shape, member, note.as_deref()),
+            scene: fitted(&shape, member, height - note_height),
+            note,
         }
     }
+}
+
+/// 内添板がフィレットに重なる警告の文言。重なるだけか面取りが要るかは計算核が決め、図で決め直さない
+fn fillet_note(warnings: &[Warning]) -> Option<String> {
+    warnings
+        .iter()
+        .find(|warning| {
+            matches!(
+                warning,
+                Warning::InnerPlateOverFillet { .. } | Warning::InnerPlateNeedsChamfer { .. }
+            )
+        })
+        .map(ToString::to_string)
 }
 
 /// 2 つの面の名（上か左が先）
@@ -84,8 +114,9 @@ fn face_names(member: Member) -> [&'static str; 2] {
     }
 }
 
-/// 読み上げの文言。「継手の姿図。見下げと側面。外添板 9×200×410、内添板 9×80×410、ウェブ添板 6×250×170」
-fn label(shape: &Shape, member: Member) -> String {
+/// 読み上げの文言。「継手の姿図。見下げと側面。外添板 9×200×410、内添板 9×80×410、ウェブ添板 6×250×170」に、
+/// 注記 `note` があれば「。」で続ける
+fn label(shape: &Shape, member: Member, note: Option<&str>) -> String {
     let plate = |name: &str, t: f64, b: f64, l: f64| {
         format!(
             "{name} {}×{}×{}",
@@ -103,7 +134,11 @@ fn label(shape: &Shape, member: Member) -> String {
     .flatten()
     .collect();
     let [first, second] = face_names(member);
-    format!("継手の姿図。{first}と{second}。{}", plates.join("、"))
+    let text = format!("継手の姿図。{first}と{second}。{}", plates.join("、"));
+    match note {
+        Some(note) => format!("{text}。{note}"),
+        None => text,
+    }
 }
 
 /// 図に描く寸法とボルトの位置（mm、面の座標）。継手の諸元とボルト配置から 1 度だけ読む
