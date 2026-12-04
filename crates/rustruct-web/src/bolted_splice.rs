@@ -50,7 +50,7 @@ use rustruct_types::h_section::{
 };
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
-use rustruct_types::rounding::{CLEAN_FIGURES, Mode, Rounding};
+use rustruct_types::rounding_rules::BINARY_ERROR;
 use rustruct_types::steel::SteelClass;
 
 use self::list::{OpenSlot, use_splice_list};
@@ -1130,11 +1130,9 @@ impl Opened {
     }
 }
 
-/// 量の欄に入れる文字。単位の換算の 2 進の誤差を落とし（有効 [`CLEAN_FIGURES`] 桁）、f64 の最短の書き方で
+/// 量の欄に入れる文字。単位の換算の 2 進の誤差を落とし（[`BINARY_ERROR`]）、f64 の最短の書き方で
 fn quantity_text(value: f64) -> String {
-    Rounding::significant(CLEAN_FIGURES, Mode::HalfEven)
-        .apply(value)
-        .to_string()
+    BINARY_ERROR.apply(value).to_string()
 }
 
 /// 「開く」（ページの関数、Issue #184）。リストの継手を入れた値の置き場と、開いた継手。部材・条件・断面・自動入力・
