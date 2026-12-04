@@ -8,19 +8,13 @@
 //! 描画の合間に足す。打ち直すと前の絞り込みは捨てる。SSG の HTML と hydration の初回は、欄の文字に選んだ名前を
 //! 出すだけで一覧の行を持たない
 
-use dioxus::dioxus_core::Task;
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 
-use super::later::{idle, next_frame};
+use super::later::idle;
+use super::narrowing::{Narrower, Narrowing, use_narrower};
 use crate::icons::ChevronIcon;
-use crate::inputs::{CandidateList, PreparedCandidates, fold};
-
-/// 打った後すぐ出す、残る行の数。残りは描画の合間に足す
-const SHOWN_AT_ONCE: usize = 30;
-
-/// 描画の合間ごとに足す、残る行の数
-const SHOWN_PER_FRAME: usize = 200;
+use crate::inputs::{CandidateList, fold};
 
 /// 手の空いた時間 1 ミリ秒あたりに描く一覧の行の数。release の WASM を headless Chrome（PC）で開き、400 行を
 /// 一度に描いても long task（50 ミリ秒）にならなかったので、1 行 0.125 ミリ秒と見積もる
@@ -95,47 +89,6 @@ enum Pointing {
     Last,
 }
 
-/// 打った文字で一覧の行を絞った結果。行は上から決め、決めた行までを持つ
-#[derive(Debug, Clone, PartialEq)]
-struct Narrowing {
-    list: CandidateList,
-    /// [`fold`] でそろえた打った文字
-    query: String,
-    /// 決めた行ごとに、残るか
-    shown: Vec<bool>,
-}
-
-impl Narrowing {
-    /// `text` でまだどの行も決めていない絞り込み
-    fn start(list: CandidateList, text: &str) -> Self {
-        Self {
-            list,
-            query: fold(text),
-            shown: Vec::new(),
-        }
-    }
-
-    /// 残る行を `count` 行見つけるか一覧の終わりまで、行を決め進める
-    fn advance(&mut self, prepared: &PreparedCandidates, count: usize) {
-        let mut found = 0;
-        while found < count && self.shown.len() < prepared.candidates().len() {
-            let hit = prepared.hits(self.shown.len(), &self.query);
-            self.shown.push(hit);
-            found += usize::from(hit);
-        }
-    }
-
-    /// 全部の行を決め終えたか
-    fn finished(&self, prepared: &PreparedCandidates) -> bool {
-        self.shown.len() >= prepared.candidates().len()
-    }
-
-    /// `index` 番目の行が残ると決まったか
-    fn shows(&self, index: usize) -> bool {
-        self.shown.get(index).copied().unwrap_or(false)
-    }
-}
-
 /// 起きた後の欄の状態。描くたびに今の一覧で作り、事件の処理が持っていく
 #[derive(Clone, Copy)]
 struct Field {
@@ -146,9 +99,8 @@ struct Field {
     query: Signal<String>,
     /// 指している行
     pointed: Signal<Option<usize>>,
-    narrowing: Signal<Narrowing>,
-    /// 描画の合間に絞り込みを進める処理
-    worker: Signal<Option<Task>>,
+    /// 打った文字での一覧の絞り込み
+    narrower: Narrower,
 }
 
 impl Field {
@@ -161,37 +113,9 @@ impl Field {
             .collect()
     }
 
-    /// 打った文字 `text` で絞り直す。前の絞り込みは捨て、残る行の最初の [`SHOWN_AT_ONCE`] 行をすぐ決め、
-    /// 残りは描画の合間に決める
+    /// 打った文字 `text` で欄の今の一覧を絞り直す（[`Narrower::narrow`]）
     fn narrow(&mut self, text: &str) {
-        let prepared = self.list.prepared();
-        if let Some(task) = self.worker.take() {
-            task.cancel();
-        }
-        {
-            let now = self.narrowing.peek();
-            if now.list == self.list && now.query == fold(text) && now.finished(&prepared) {
-                return;
-            }
-        }
-        let mut narrowing = Narrowing::start(self.list, text);
-        narrowing.advance(&prepared, SHOWN_AT_ONCE);
-        let finished = narrowing.finished(&prepared);
-        self.narrowing.set(narrowing);
-        if finished {
-            return;
-        }
-        let mut narrowing = self.narrowing;
-        self.worker.set(Some(spawn(async move {
-            loop {
-                next_frame().await;
-                let mut narrowing = narrowing.write();
-                narrowing.advance(&prepared, SHOWN_PER_FRAME);
-                if narrowing.finished(&prepared) {
-                    break;
-                }
-            }
-        })));
+        self.narrower.narrow(self.list, text);
     }
 
     /// 打った文字を空にして開き、`pointing` の行を指す
@@ -275,15 +199,13 @@ fn AwakeCombobox(
     let open = use_signal(|| false);
     let query = use_signal(String::new);
     let pointed = use_signal(|| None::<usize>);
-    let narrowing = use_signal(|| Narrowing::start(candidates, ""));
-    let worker = use_signal(|| None::<Task>);
+    let narrower = use_narrower(|| Narrowing::start(candidates, ""));
     let mut field = Field {
         list: candidates,
         open,
         query,
         pointed,
-        narrowing,
-        worker,
+        narrower,
     };
     let point = use_callback(move |(list, index): (CandidateList, usize)| {
         if list == field.list {
@@ -400,7 +322,7 @@ fn AwakeCombobox(
                     list,
                     current: position == current,
                     shown: is_open && position == current,
-                    narrowing,
+                    narrowing: narrower.narrowing(),
                     pointed: if position == current { pointed_row } else { None },
                     selected: list.prepared().position(&value),
                     empty,
@@ -456,7 +378,7 @@ fn CandidatePanel(
     let hidden = |index: usize| narrowed.is_some() && !shows(index) && pointed != Some(index);
     let nothing = narrowed
         .as_ref()
-        .is_some_and(|n| n.finished(&prepared) && !n.shown.contains(&true));
+        .is_some_and(|n| n.finished(&prepared) && n.nothing_shown());
     rsx! {
         div {
             id: id.clone(),

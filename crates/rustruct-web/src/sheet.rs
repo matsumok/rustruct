@@ -6,7 +6,7 @@
 //! - 読むだけの欄と、1 欄だけの行の空きは書けないので `fill`
 //!
 //! 単位は見出しに括弧で書く（「Lx（m）」）。入力の組の上の切り替えと、分布図の量の切替（[`Switch`]）もここに置く。
-//! 一覧から選ぶ欄（[`SheetCombobox`]）は `combobox.rs`。
+//! 一覧から選ぶ欄（[`SheetCombobox`]）は `combobox.rs`、打った文字で一覧を絞る処理（[`Narrower`]）は `narrowing.rs`。
 
 use std::collections::HashSet;
 
@@ -19,10 +19,12 @@ use crate::icons::{CheckIcon, ChevronIcon};
 
 mod combobox;
 mod later;
+mod narrowing;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use combobox::SheetCombobox;
+pub(crate) use narrowing::{Narrower, Narrowing, use_narrower};
 
 /// 入力の Sheet の枠。中に `thead`・`tbody` を置く。列は等分（入力で幅が動かない）
 #[component]
