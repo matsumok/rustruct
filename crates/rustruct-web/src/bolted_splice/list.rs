@@ -288,6 +288,11 @@ impl OpenSlot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Opening(pub Splice);
 
+/// 継手リストのページで選んだ行の継手の id を、描く前に根の context に置く（テストの `render_path_with`）。
+/// アプリでは行の番号か継手を押して選ぶ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Picked(pub u32);
+
 /// アプリの 1 か所に置く継手リストの状態。`None` は WASM が起きる前（SSG）で、件数がまだ分からない
 pub(crate) type ListSignal = Signal<Option<SpliceListState>>;
 
@@ -705,7 +710,7 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
     use_list_table_requests(list);
     let slot = use_context::<OpenSlot>();
     let navigator = use_navigator();
-    let mut selected = use_signal(|| None::<u32>);
+    let mut selected = use_signal(|| try_consume_context::<Picked>().map(|Picked(id)| id));
     let mut failure = use_signal(|| None::<String>);
     let mut pending = use_signal(|| None::<Box<Loaded>>);
     // 継手リストの計算書の層。開いている間はページを置き換える。開いた後と閉じた後に文書の名前と縦の位置を替える
@@ -740,6 +745,9 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
         .map_or_else(Vec::new, |state| state.rejected().to_vec());
     drop(state);
     let rows = splices.as_ref().filter(|splices| !splices.is_empty());
+    let unopenable = picked
+        .and_then(|id| splices.as_ref()?.iter().find(|s| s.id == id))
+        .and_then(|splice| super::open(splice).err());
     if let (Some(open), Some(splices)) = (report_opened(), rows) {
         let parts = report_parts(splices, &tables.read());
         return rsx! {
@@ -848,7 +856,7 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                                 }
                                 RowAction {
                                     name: "開く",
-                                    enabled: picked.is_some(),
+                                    enabled: picked.is_some() && unopenable.is_none(),
                                     onpress: move |_| {
                                         let splice = picked.and_then(|id| {
                                             list.read().as_ref().and_then(|state| {
@@ -871,6 +879,9 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
                             }
                             if rows.is_some() && picked.is_none() {
                                 p { class: "text-label text-muted", "行を選ぶと使える" }
+                            }
+                            if let Some(why) = unopenable {
+                                p { class: "text-label text-muted", "{why}" }
                             }
                         }
                         match &splices {
@@ -1050,10 +1061,10 @@ fn PerformanceBlock(splices: Vec<Splice>, report: bool) -> Element {
 const LIST_REPORT_TITLE: &str = "継手リストの計算書";
 
 /// 継手リストの計算書に綴じる、継手ごとの計算書の材料: 継手の画面で開いたときと同じ読み方の結果
-/// （`super::open` と [`BoltedSpliceOutcome::from_opened`]）と、計算できなければその理由
+/// （`super::open` と [`BoltedSpliceOutcome::from_opened`]。開けない継手は無い）と、計算できなければその理由
 #[derive(Debug, Clone, PartialEq)]
 struct ReportPart {
-    outcome: BoltedSpliceOutcome,
+    outcome: Option<BoltedSpliceOutcome>,
     unsolved: Option<String>,
 }
 
@@ -1061,12 +1072,11 @@ struct ReportPart {
 fn report_parts(splices: &[Splice], tables: &TableState) -> Vec<ReportPart> {
     splices
         .iter()
-        .map(|splice| {
-            let (inputs, opened) = super::open(splice);
-            ReportPart {
-                outcome: BoltedSpliceOutcome::from_opened(&inputs, tables, Some(&opened)),
-                unsolved: performance(splice).err().map(|invalid| unsolved(&invalid)),
-            }
+        .map(|splice| ReportPart {
+            outcome: super::open(splice).ok().map(|(inputs, opened)| {
+                BoltedSpliceOutcome::from_opened(&inputs, tables, Some(&opened))
+            }),
+            unsolved: performance(splice).err().map(|invalid| unsolved(&invalid)),
         })
         .collect()
 }
@@ -1082,7 +1092,7 @@ fn ListReport(splices: Vec<Splice>, parts: Vec<ReportPart>, printed: String) -> 
         .iter()
         .zip(&parts)
         .filter(|(splice, part)| splice.detailed && part.unsolved.is_none())
-        .map(|(_, part)| part.outcome.clone())
+        .filter_map(|(_, part)| part.outcome.clone())
         .collect();
     rsx! {
         div { class: "flex flex-col gap-1",

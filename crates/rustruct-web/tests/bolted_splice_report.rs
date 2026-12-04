@@ -14,6 +14,7 @@ use rustruct_types::bolted_splice::{
     StandardSpliceTable, StandardTable, TableGoverns,
 };
 use rustruct_types::h_section::{HSectionList, ListedHSection, Member};
+use rustruct_types::high_strength_bolt::BoltSize;
 use rustruct_types::quantity::Length;
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
@@ -630,7 +631,7 @@ fn the_list_report_binds_the_tables_the_excerpts_and_the_details_in_order() {
         .splices()
         .iter()
         .map(|splice| {
-            let (inputs, _) = rustruct_web::open(splice);
+            let (inputs, _) = rustruct_web::open(splice).expect("開ける");
             BoltedSpliceOutcome::from_inputs(&inputs, &TableState::default()).joint_name()
         })
         .collect();
@@ -749,6 +750,28 @@ fn an_unreadable_splice_shows_why_in_the_table_and_its_excerpt_and_has_no_detail
     assert!(!excerpt.contains("検定"), "{excerpt}");
     assert_eq!(elements(excerpts[1], "figure").len(), 0);
     assert_eq!(elements(&html, "h1").len(), 1);
+}
+
+/// Tool で選べない呼び径（M12・M24・M27・M30）の継手は、抜粋に呼び径を頭にした理由を出し、姿図を描かない（別の
+/// 呼び径の継手として描かない。Issue #223）
+#[test]
+fn an_excerpt_of_a_size_the_tool_does_not_offer_shows_why_and_no_figure() {
+    for size in [BoltSize::M12, BoltSize::M24, BoltSize::M27, BoltSize::M30] {
+        let mut list = SpliceList::default();
+        let mut other = screen_splice(|_| {});
+        other.bolt.size = size;
+        list.add(screen_splice(|_| {}));
+        list.add(other);
+        let html = render_list_report(list, PRINTED);
+        let excerpts = excerpts(&html);
+        assert_eq!(excerpts.len(), 2);
+        let excerpt = text_of(excerpts[1]);
+        assert!(
+            excerpt.contains("計算できない（呼び径: M16・M20・M22 から選ぶ"),
+            "{excerpt}"
+        );
+        assert_eq!(elements(excerpts[1], "figure").len(), 0, "{size:?}");
+    }
 }
 
 /// リストのページの操作の並びの先頭に「印刷」。継手が無いときと、リストがまだ読めていない SSG では押せない。
@@ -1001,7 +1024,7 @@ fn the_report_head_tells_the_joint_notes_of_the_screen_under_the_origin() {
 fn a_report_opened_from_the_list_tells_that_the_joint_differs_from_the_table() {
     let tables = fake_tables();
     let splice = screen_splice(|_| {});
-    let (inputs, opened) = rustruct_web::open(&splice);
+    let (inputs, opened) = rustruct_web::open(&splice).expect("開ける");
     let o = BoltedSpliceOutcome::from_opened(&inputs, &tables, Some(&opened));
     let notes = ["標準の継手の表と違う".to_string()];
     assert_eq!(o.joint_notes(), notes);
@@ -1101,7 +1124,7 @@ fn the_list_report_tells_the_notes_decided_with_the_tables_read_now() {
             .skip(1)
             .map(|(at, _)| &html[html[..at].rfind("<div").expect("表題は組の中")..]);
         for ((splice, excerpt), notes) in list.splices().iter().zip(&excerpts).zip(&expected) {
-            let (inputs, opened) = rustruct_web::open(splice);
+            let (inputs, opened) = rustruct_web::open(splice).expect("開ける");
             let o = BoltedSpliceOutcome::from_opened(&inputs, &tables, Some(&opened));
             assert_eq!(&o.joint_notes(), notes, "{}", o.joint_name());
             assert_eq!(&excerpt_notes(excerpt), notes, "{excerpt}");

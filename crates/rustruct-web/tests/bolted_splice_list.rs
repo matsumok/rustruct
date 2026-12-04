@@ -31,9 +31,10 @@ use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
-    Differs, ImportStep, LIST_KEY, ListChange, ListStore, STANDARD_TABLE_NAME, SpliceListState,
-    Storage, StoreError, TableState, UNREAD_KEY, Unread, export_file_name, export_json, import,
-    list_json, read_list, render_path, render_path_with, replace_question, standard_differs,
+    BoltedSpliceOutcome, Differs, ImportStep, LIST_KEY, ListChange, ListStore, Picked,
+    STANDARD_TABLE_NAME, SpliceListState, Storage, StoreError, TableState, UNREAD_KEY, Unopenable,
+    Unread, export_file_name, export_json, import, list_json, open as open_splice, read_list,
+    render_path, render_path_with, replace_question, standard_differs,
 };
 
 const PATH: &str = "/tools/bolted-splice/list";
@@ -941,6 +942,75 @@ fn a_file_with_an_unreadable_splice_replaces_with_the_rest_and_lists_why() {
     assert_eq!(list.rejected(), []);
     let html = render_path_with(PATH, list);
     assert!(!html.contains("読めなかった継手"), "{html}");
+}
+
+/// `text` の継手の呼び径を、どれも M20 から `size` にした JSON
+fn with_size(text: &str, size: BoltSize) -> String {
+    assert!(text.contains("\"size\": \"M20\""), "{text}");
+    text.replace(
+        "\"size\": \"M20\"",
+        &format!("\"size\": \"{}\"", size.symbol()),
+    )
+}
+
+/// 呼び径を `size` にした 3 件のファイルを読み込み、2 番の行を選んだ継手リストのページの `main`
+fn read_and_pick_second(size: BoltSize) -> (SpliceListState, String) {
+    let mut list = SpliceListState::default();
+    let text = with_size(&export_json(&three()), size);
+    assert_eq!(import(&mut list, &text), Ok(ImportStep::Replaced));
+    let html = render_path_with(PATH, (list.clone(), Picked(2)));
+    (list, element(&html, "main").to_string())
+}
+
+/// 選んだ行の「開く」のボタンが使えるか
+fn open_enabled(main: &str) -> bool {
+    let open = elements(main, "button")
+        .into_iter()
+        .find(|b| text_of(b) == "開く")
+        .expect("「開く」がある");
+    markup::tags(open)[0].get("disabled").is_none()
+}
+
+/// Tool で選べない呼び径（M12・M24・M27・M30）の継手のファイルは読めてリストに入り、行は「計算できない」で
+/// 理由の頭が呼び径。開くと別の呼び径になるので開かず、選んだ行の「開く」は使えない状態で理由を添える（Issue #223）
+#[test]
+fn a_read_splice_with_a_size_the_tool_does_not_offer_does_not_open() {
+    let why = "開けない（呼び径: M16・M20・M22 から選ぶ）";
+    for size in [BoltSize::M12, BoltSize::M24, BoltSize::M27, BoltSize::M30] {
+        let (list, main) = read_and_pick_second(size);
+        assert_eq!(list.rejected(), [], "{size:?}");
+        assert_eq!(ids(&list), [1, 2, 3]);
+        for splice in list.list().splices() {
+            assert_eq!(splice.bolt.size, size);
+            assert_eq!(open_splice(splice), Err(Unopenable { size }));
+            assert_eq!(open_splice(splice).unwrap_err().to_string(), why);
+        }
+        let (_, joint) = &sheet_rows(&main)[1];
+        assert!(
+            joint.contains("計算できない（呼び径: M16・M20・M22 から選ぶ"),
+            "{joint}"
+        );
+        assert!(!open_enabled(&main), "{size:?}");
+        assert!(text_of(&main).contains(why), "{size:?}");
+    }
+}
+
+/// 選べる呼び径（M16・M20・M22）の継手のファイルは読めて、その呼び径のまま開ける。選んだ行の「開く」は使え、
+/// 開けない理由は無い（Issue #223）
+#[test]
+fn a_read_splice_with_an_offered_size_opens_with_that_size() {
+    for size in [BoltSize::M16, BoltSize::M20, BoltSize::M22] {
+        let (list, main) = read_and_pick_second(size);
+        assert_eq!(list.rejected(), [], "{size:?}");
+        for splice in list.list().splices() {
+            let (inputs, opened) = open_splice(splice).expect("開ける");
+            let read =
+                BoltedSpliceOutcome::from_opened(&inputs, &TableState::default(), Some(&opened));
+            assert_eq!(read.splice.expect("継手を読む").bolt.size, size);
+        }
+        assert!(open_enabled(&main), "{size:?}");
+        assert!(!text_of(&main).contains("開けない"), "{size:?}");
+    }
 }
 
 /// 空でないリストへの読み込みは、置き換える前に確かめる（今の件数と読み込んだ件数）。「やめる」ならリストは変わらず、

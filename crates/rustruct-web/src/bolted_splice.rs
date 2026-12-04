@@ -37,7 +37,7 @@ use rustruct_calc::bolted_splice::standard::{
     OutOfRange, standard_beam_splice, standard_column_splice,
 };
 use rustruct_calc::bolted_splice::{
-    BoltLayout, Field as CalcField, InvalidInput, Readings, SectionInput, Warning,
+    BoltLayout, Field as CalcField, InvalidInput, Readings, Reason, SectionInput, Warning,
 };
 use rustruct_types::bolted_splice::{
     BoltSpec, FixedOuterMarks, FlangeSplice, ForceSet, Forces, InnerPlate, Method, Origin,
@@ -77,8 +77,8 @@ mod storage;
 
 pub(crate) use list::{BoltedSpliceListPage, provide_splice_list};
 pub use list::{
-    ImportStep, ListChange, Opening, SpliceListState, export_file_name, export_json, import,
-    read_list, replace_question,
+    ImportStep, ListChange, Opening, Picked, SpliceListState, export_file_name, export_json,
+    import, read_list, replace_question,
 };
 /// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
 #[cfg(not(target_arch = "wasm32"))]
@@ -386,9 +386,9 @@ impl Field for SpliceField {
                 Kind::Choice {
                     options: BOLT_SIZES
                         .iter()
-                        .map(|&size| (size_symbol(size), size.symbol()))
+                        .map(|&size| (choice_symbol(size), size.symbol()))
                         .collect(),
-                    initial: size_symbol(INITIAL_BOLT.size),
+                    initial: choice_symbol(INITIAL_BOLT.size),
                 },
             ),
             Self::Clearance => ("c（mm）", Kind::number(false, INITIAL_CLEARANCE)),
@@ -520,8 +520,14 @@ pub fn kind_symbol(kind: BoltKind) -> char {
     kind.symbol().chars().next().expect("種類の記号は空でない")
 }
 
-/// 呼び径の欄の記号
-pub fn size_symbol(size: BoltSize) -> char {
+/// 呼び径の欄の記号。Tool で選べない呼び径（欄の選択肢 M16・M20・M22 の外）は記号を持たない（`None`）。
+/// 型の呼び径のどれにも、ほかの呼び径と同じ記号は付かない
+pub fn size_symbol(size: BoltSize) -> Option<char> {
+    BOLT_SIZES.contains(&size).then(|| choice_symbol(size))
+}
+
+/// 呼び径の欄の選択肢 `size` の記号: 呼びの末尾の 1 字。選択肢の中でだけ重ならない
+fn choice_symbol(size: BoltSize) -> char {
     size.symbol()
         .chars()
         .last()
@@ -965,7 +971,7 @@ fn basis(reading: &mut Reading<'_, SpliceField>) -> Basis {
             ),
             size: from_symbol(
                 &BOLT_SIZES,
-                size_symbol,
+                choice_symbol,
                 reading.choice(SpliceField::BoltSize),
             ),
         },
@@ -1135,17 +1141,41 @@ fn quantity_text(value: f64) -> String {
     BINARY_ERROR.apply(value).to_string()
 }
 
+/// 「開く」で継手の画面に入れられない継手（Issue #223）。Tool で選べない呼び径（呼び径の欄の選択肢の外）の
+/// 継手で、欄に入れると別の呼び径になる。文言は継手リストの計算できない継手の理由と同じ欄の名と理由
+/// （「開けない（呼び径: M16・M20・M22 から選ぶ）」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unopenable {
+    /// 保存した継手の呼び径
+    pub size: BoltSize,
+}
+
+impl std::fmt::Display for Unopenable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "開けない（{}: {}）",
+            CalcField::BoltSize.name(),
+            Reason::UnsupportedBoltSize
+        )
+    }
+}
+
 /// 「開く」（ページの関数、Issue #184）。リストの継手を入れた値の置き場と、開いた継手。部材・条件・断面・自動入力・
 /// フランジとウェブ・存在応力を継手のとおりに入れ、埋め直さない（諸元は保存した方のまま）。選んでいない種類の
-/// 断面の欄は新しい画面と同じ（圧延は既定の断面、外法一定と溶接組立は空）
-pub fn open(splice: &Splice) -> (SpliceInputs, Opened) {
+/// 断面の欄は新しい画面と同じ（圧延は既定の断面、外法一定と溶接組立は空）。Tool で選べない呼び径の継手は
+/// 開かない（[`Unopenable`]、Issue #223）
+pub fn open(splice: &Splice) -> Result<(SpliceInputs, Opened), Unopenable> {
     use SpliceField as F;
+    let size = size_symbol(splice.bolt.size).ok_or(Unopenable {
+        size: splice.bolt.size,
+    })?;
     let mut inputs = SpliceInputs::new();
     let mut texts = vec![
         (F::Member, member_symbol(splice.member).to_string()),
         (F::Grade, grade_symbol(splice.grade).to_string()),
         (F::BoltKind, kind_symbol(splice.bolt.kind).to_string()),
-        (F::BoltSize, size_symbol(splice.bolt.size).to_string()),
+        (F::BoltSize, size.to_string()),
         (F::Clearance, splice.clearance.as_mm().to_string()),
         (F::Auto, splice.auto.to_string()),
     ];
@@ -1183,7 +1213,7 @@ pub fn open(splice: &Splice) -> (SpliceInputs, Opened) {
     for (field, text) in texts {
         inputs.set(field, text);
     }
-    (inputs, Opened::new(splice.id, splice))
+    Ok((inputs, Opened::new(splice.id, splice)))
 }
 
 /// 欄を変える（ページの関数。ADR bolted-splice-0003）。打った文字を入れ、自動入力がオンなら、条件と断面の欄が
@@ -1972,13 +2002,14 @@ fn use_table_requests(outcome: Memo<BoltedSpliceOutcome>, inputs: Signal<SpliceI
 ///
 /// リストの「開く」で来たときは（アプリの context の [`OpenSlot`] に継手がある）、その継手を [`open`] で欄に入れて
 /// 始め、開いた継手を覚えて「リストの N 番を書き換える」を出す。開いた継手の諸元は、条件・断面・自動入力・
-/// フランジ・ウェブの欄を変えるまで、表を読み終えても埋め直さない
+/// フランジ・ウェブの欄を変えるまで、表を読み終えても埋め直さない。開けない継手（[`Unopenable`]）は開かず、
+/// 新しい画面で始める
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
     let opening = use_hook(|| {
         consume_context::<OpenSlot>()
             .take()
-            .map(|splice| open(&splice))
+            .and_then(|splice| open(&splice).ok())
     });
     let mut inputs = use_signal(|| match &opening {
         Some((inputs, _)) => inputs.clone(),

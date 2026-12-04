@@ -777,12 +777,12 @@ fn FinalNotes(outcome: BoltedSpliceOutcome) -> Element {
 /// （[`JointNotes`]）。その下を 1 単位の 2 列（間は `space-4`）に分け、
 /// 左に「条件」（1 行の文）「継手の諸元」「性能」「検定」、右に姿図。スマホでは 1 列。計算の行は出さず、頁を
 /// またがない。名前と出どころはリストの継手のもの。計算できない継手（`unsolved` にその理由）は、性能と検定の代わりに
-/// 理由を出し、姿図は「—」
+/// 理由を出し、姿図は「—」。継手の画面で開けない継手（`outcome` が無い）は、継手の注記も無い
 #[component]
 pub(super) fn Excerpt(
     number: usize,
     splice: Splice,
-    outcome: BoltedSpliceOutcome,
+    outcome: Option<BoltedSpliceOutcome>,
     unsolved: Option<String>,
 ) -> Element {
     let name = super::joint_name(&splice);
@@ -799,15 +799,18 @@ pub(super) fn Excerpt(
         splice.bolt.kind.symbol(),
         splice.bolt.size.symbol()
     );
-    let notes = outcome.joint_notes();
-    let figure =
-        outcome.figure_within(EXCERPT_FIGURE_HEIGHT - NOTE_LINE_HEIGHT * notes.len() as f64);
+    let notes = outcome
+        .as_ref()
+        .map_or_else(Vec::new, BoltedSpliceOutcome::joint_notes);
+    let figure = outcome.as_ref().and_then(|outcome| {
+        outcome.figure_within(EXCERPT_FIGURE_HEIGHT - NOTE_LINE_HEIGHT * notes.len() as f64)
+    });
     let performance = outcome
-        .solution
         .as_ref()
         .filter(|_| unsolved.is_none())
-        .and_then(|solution| {
-            let summary = tables::summary(&outcome)?;
+        .and_then(|outcome| {
+            let solution = outcome.solution.as_ref()?;
+            let summary = tables::summary(outcome)?;
             Some((
                 excerpt_performance(solution, &summary),
                 excerpt_demand(&splice, &summary),

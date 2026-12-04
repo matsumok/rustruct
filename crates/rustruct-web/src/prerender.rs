@@ -19,7 +19,7 @@ use rustruct_types::bolted_splice::SpliceList;
 
 use crate::App;
 use crate::inputs::{Field, Inputs};
-use crate::{Opening, SpliceListState, TableState};
+use crate::{Opening, Picked, SpliceListState, TableState};
 
 /// `path`（`/tools` など）を開いたときのページ全体の HTML。
 pub fn render_path(path: &str) -> String {
@@ -61,6 +61,12 @@ impl RootContexts for SpliceListState {
 }
 
 impl RootContexts for Opening {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
+impl RootContexts for Picked {
     fn provide(self, dom: &VirtualDom) {
         dom.provide_root_context(self);
     }
