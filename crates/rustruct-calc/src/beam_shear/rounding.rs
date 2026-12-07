@@ -8,6 +8,10 @@ use rustruct_types::rounding::{Mode, Rounding};
 /// 上限以下なら表示も上限以下になるので、表示と判定が食い違わない（ADR beam-shear-0001）
 pub const RATIO: Rounding = Rounding::places(3, Mode::Ceiling);
 
+/// pw を % で書く桁。有効 4 桁、規則 A で、計算書の途中の行（[`REPORT_VALUE`]）と同じ桁。pw は計算核では比
+/// （[`super::Evaluation::pw`]）で、画面が % に直して書く
+pub const PW_PERCENT: Rounding = Rounding::significant(4, Mode::HalfEven);
+
 /// 計算書の式の中の値と途中の行の値（Mu・Qd_Mu・Qsu を含む）の表示（有効 4 桁、規則 A。ADR site-0027）は Tool を
 /// またぐ規則で、`rustruct-types` の `rounding_rules` に置く。ここから同じ名前で呼べるようにする
 pub use rustruct_types::rounding_rules::REPORT_VALUE;

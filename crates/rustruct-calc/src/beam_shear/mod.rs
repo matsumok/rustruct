@@ -3,7 +3,8 @@
 //! ADR beam-shear-0001。
 //!
 //! 入口は [`evaluate`] の 1 つ。確かめた入力（`rustruct_types::beam_shear` の [`CheckedBeam`]）から、計算書の段
-//! （[`Evaluation::stages`]）と、画面と逆算が使う値（Qd_Mu・Qsu・検定値・適用式・決定・判定）を返す。
+//! （[`Evaluation::stages`]）と、画面と逆算が使う値（Mu・Qd_Mu・側・pw・適用式の 2 つの強度と決定・Qsu・Qo・
+//! 検定値・適用式・判定）を返す。
 //! 段の値は式の木（`rustruct_types::report`）から求め、返す値は段の値と同じもの。判定は [`judge`] の 1 つから出す。
 //! 内部の計算は長さ mm、応力 N/mm²、力 kN、モーメント kN·m の f64 で、途中で丸めない。丸めは [`rounding`] の規則だけ。
 
@@ -64,6 +65,15 @@ impl Formula {
         }
     }
 
+    /// 適用式の 2 つの強度の記号。並びは [`Strength::values`] と同じ（トラス・アーチの式は Vu・Vbu、塑性理論の式は
+    /// Q_SU・Q_BU）。計算の結果が無くても適用式から決まる
+    pub fn strengths(self) -> [Governing; 2] {
+        match self {
+            Self::TrussArch => [Governing::Vu, Governing::Vbu],
+            Self::PlasticUb | Self::PlasticSpr => [Governing::QSu, Governing::QBu],
+        }
+    }
+
     /// 塑性理論の式（UB・SPR）か
     pub fn is_plastic(self) -> bool {
         !matches!(self, Self::TrussArch)
@@ -80,8 +90,16 @@ pub enum Side {
 }
 
 impl Side {
-    /// 「上」か「下」
+    /// 「上端」か「下端」。画面の側の名
     pub fn name(self) -> &'static str {
+        match self {
+            Self::Top => "上端",
+            Self::Bottom => "下端",
+        }
+    }
+
+    /// 「上」か「下」。計算書の側の注記（「側: 下（主筋の少ない側）」）の短い名
+    pub fn short_name(self) -> &'static str {
         match self {
             Self::Top => "上",
             Self::Bottom => "下",
@@ -123,6 +141,17 @@ pub enum Strength {
     Plastic { q_su: Force, q_bu: Force },
 }
 
+impl Strength {
+    /// 2 つの強度の（記号、値）。並びは適用式の [`Formula::strengths`] と同じで、記号は [`Governing`] の記号。
+    /// [`Evaluation::governing`] はこの記号のどちらか
+    pub fn values(self) -> [(Governing, Force); 2] {
+        match self {
+            Self::TrussArch { vu, vbu } => [(Governing::Vu, vu), (Governing::Vbu, vbu)],
+            Self::Plastic { q_su, q_bu } => [(Governing::QSu, q_su), (Governing::QBu, q_bu)],
+        }
+    }
+}
+
 /// Fc が塑性理論の式の適用範囲（[`PLASTIC_FC_MIN`]〜[`PLASTIC_FC_MAX`]）の外であることの注記。判定には使わない
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FcOutsideRange;
@@ -144,6 +173,7 @@ pub struct Evaluation {
     mu_bottom: Moment,
     qd_mu: Force,
     side: Side,
+    pw: f64,
     strength: Strength,
     qsu: Force,
     governing: Governing,
@@ -179,6 +209,12 @@ impl Evaluation {
         self.side
     }
 
+    /// 側のあばら筋比 pw = Σaw/(b·x)。塑性理論の式の 0.2%〜1.2% の頭打ちの前の値で、計算書の Qsu の段の
+    /// 「あばら筋比」の行と同じ
+    pub fn pw(&self) -> f64 {
+        self.pw
+    }
+
     /// 適用式の 2 つの強度
     pub fn strength(&self) -> Strength {
         self.strength
@@ -192,6 +228,11 @@ impl Evaluation {
     /// Qsu を決めた強度
     pub fn governing(&self) -> Governing {
         self.governing
+    }
+
+    /// 常時のせん断力 Qo。入力のまま
+    pub fn qo(&self) -> Force {
+        self.qo
     }
 
     /// 検定値 n·Qd_Mu/(Qsu − Qo)。Qsu = Qo ちょうどは +∞。丸めない値
@@ -272,6 +313,7 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
         mu_bottom: Moment::knm(flexure.mu_bottom.value()),
         qd_mu: Force::kn(flexure.qd_mu.value()),
         side: shear.side,
+        pw: shear.pw,
         strength: shear.strength,
         qsu,
         governing: shear.governing,

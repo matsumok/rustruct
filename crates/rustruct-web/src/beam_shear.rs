@@ -7,15 +7,19 @@
 //!
 //! 入力の組は「断面と Fc」「主筋」「スラブ筋」「あばら筋」「長さと端の条件と Qo」の 5 つで、主筋・スラブ筋・
 //! あばら筋は同じ形の欄（種類・径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
-//! 判定、NG ならわけ、適用式の名だけを置く。逆算の節（[`inverse`]）は区切りの右の列に置く。計算書・案の保存はまだ無い。
+//! 判定、NG ならわけ、適用式の名だけを置く。区切りの右の列に、検定値に至る途中の値（[`intermediate`]）と逆算の節
+//! （[`inverse`]）を置く。計算書・案の保存はまだ無い。
 
+mod intermediate;
 mod inverse;
 
 pub use inverse::{InverseField, InverseInputs, InverseOutcome, InverseState, unknown_symbol};
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::beam_shear::{Candidate, Evaluation, Judgement, Unknown, evaluate, rounding};
+use rustruct_calc::beam_shear::{
+    Candidate, Evaluation, Formula, Judgement, Unknown, evaluate, rounding,
+};
 use rustruct_types::beam_shear::{
     BeamBarKind, BeamInput, CheckedBeam, Ends, Field as InputField, InvalidInput, Layers, MainBars,
     SlabBars, StirrupBar, Stirrups, Ulbon, table,
@@ -367,6 +371,12 @@ impl BeamOutcome {
     }
 }
 
+/// あばら筋の種類の欄の適用式（計算核の `Formula::of`）。選択の欄はいつも読めるので、読めない欄があっても決まる。
+/// 途中の値の強度の欄の名前と注記が使う
+fn formula_of(inputs: &BeamInputs) -> Formula {
+    Formula::of(kind_of(inputs.choice(BeamField::StirrupKind)))
+}
+
 /// 欄をすべて読み、確かめる前の入力にする
 fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
     let mm = |reading: &mut Reading<'_, BeamField>, field| Length::mm(reading.number(field));
@@ -519,10 +529,10 @@ fn groups() -> [Group; 5] {
     ]
 }
 
-/// `/tools/beam-shear`。左の列に入力の組を並べて最後の組の下に結果（検定値と判定）を置き、区切りの右の列に逆算の
-/// 節を置く（iPad・PC は 2 列、スマホは縦に積んで区切りは横の線。`docs/design/README.md`「ツール画面の約束」）。
-/// 右の列は結果から導く節の列で、逆算はその最後に置く。入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か
-/// 逆算の欄が変わったときに計算し直す
+/// `/tools/beam-shear`。左の列に入力の組を並べて最後の組の下に結果（検定値と判定）を置き、区切りの右の列に途中の
+/// 値と逆算の節をこの順に置く（iPad・PC は 2 列、スマホは縦に積んで区切りは横の線なので、途中の値は結果の下、
+/// 逆算の上。`docs/design/README.md`「ツール画面の約束」）。右の列は結果から導く節の列で、逆算はその最後に置く。
+/// 入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か逆算の欄が変わったときに計算し直す
 #[component]
 pub(crate) fn BeamShearPage() -> Element {
     let inputs = use_inputs::<BeamField>();
@@ -549,6 +559,7 @@ pub(crate) fn BeamShearPage() -> Element {
                 }
                 Divider {}
                 Column {
+                    intermediate::IntermediateBlock { outcome: outcome(), formula: formula_of(&inputs.read()) }
                     inverse::InverseSection { beam_inputs: inputs, inputs: inverse_inputs, outcome: inverse() }
                 }
             }
