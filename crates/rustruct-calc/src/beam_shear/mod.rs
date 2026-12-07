@@ -8,6 +8,7 @@
 //! 内部の計算は長さ mm、応力 N/mm²、力 kN、モーメント kN·m の f64 で、途中で丸めない。丸めは [`rounding`] の規則だけ。
 
 mod flexure;
+mod inverse;
 mod judge;
 pub mod rounding;
 mod strength;
@@ -19,6 +20,7 @@ use rustruct_types::beam_shear::{BeamBarKind, CheckedBeam, Ends};
 use rustruct_types::quantity::{Force, Moment};
 use rustruct_types::report::{Expr, Row, Stage, Step};
 
+pub use inverse::{Candidate, DEFAULT_TARGET, Inverse, Stop, Unknown, invert};
 pub use judge::{Failure, Judgement, RATIO_LIMIT, judge};
 
 /// 割増係数 n。Qd_Mu に掛けて、せん断終局強度に求める余裕を見る
