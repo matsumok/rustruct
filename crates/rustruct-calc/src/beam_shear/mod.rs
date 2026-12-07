@@ -65,6 +65,15 @@ impl Formula {
         }
     }
 
+    /// 適用式の 2 つの強度の記号。並びは [`Strength::values`] と同じ（トラス・アーチの式は Vu・Vbu、塑性理論の式は
+    /// Q_SU・Q_BU）。計算の結果が無くても適用式から決まる
+    pub fn strengths(self) -> [Governing; 2] {
+        match self {
+            Self::TrussArch => [Governing::Vu, Governing::Vbu],
+            Self::PlasticUb | Self::PlasticSpr => [Governing::QSu, Governing::QBu],
+        }
+    }
+
     /// 塑性理論の式（UB・SPR）か
     pub fn is_plastic(self) -> bool {
         !matches!(self, Self::TrussArch)
@@ -81,8 +90,16 @@ pub enum Side {
 }
 
 impl Side {
-    /// 「上」か「下」
+    /// 「上端」か「下端」。画面の側の名
     pub fn name(self) -> &'static str {
+        match self {
+            Self::Top => "上端",
+            Self::Bottom => "下端",
+        }
+    }
+
+    /// 「上」か「下」。計算書の側の注記（「側: 下（主筋の少ない側）」）の短い名
+    pub fn short_name(self) -> &'static str {
         match self {
             Self::Top => "上",
             Self::Bottom => "下",
@@ -122,6 +139,17 @@ pub enum Strength {
     TrussArch { vu: Force, vbu: Force },
     /// 塑性理論の式の Q_SU（せん断破壊）と Q_BU（付着割裂破壊）
     Plastic { q_su: Force, q_bu: Force },
+}
+
+impl Strength {
+    /// 2 つの強度の（記号、値）。並びは適用式の [`Formula::strengths`] と同じで、記号は [`Governing`] の記号。
+    /// [`Evaluation::governing`] はこの記号のどちらか
+    pub fn values(self) -> [(Governing, Force); 2] {
+        match self {
+            Self::TrussArch { vu, vbu } => [(Governing::Vu, vu), (Governing::Vbu, vbu)],
+            Self::Plastic { q_su, q_bu } => [(Governing::QSu, q_su), (Governing::QBu, q_bu)],
+        }
+    }
 }
 
 /// Fc が塑性理論の式の適用範囲（[`PLASTIC_FC_MIN`]〜[`PLASTIC_FC_MAX`]）の外であることの注記。判定には使わない

@@ -263,7 +263,7 @@ pub(super) fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> 
             formula.name(),
             stirrups.kind.symbol()
         )),
-        Row::Note(format!("側: {}（{side_reason}）", side.name())),
+        Row::Note(format!("側: {}（{side_reason}）", side.short_name())),
     ];
     rows.extend(
         [

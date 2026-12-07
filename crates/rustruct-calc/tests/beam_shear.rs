@@ -1064,3 +1064,60 @@ fn qo_is_the_input() {
         Force::kn(2000.0)
     );
 }
+
+/// 側の名は「上端」「下端」。計算書の側の注記は短い名「上」「下」
+#[test]
+fn side_names() {
+    assert_eq!(Side::Top.name(), "上端");
+    assert_eq!(Side::Bottom.name(), "下端");
+    assert_eq!(Side::Top.short_name(), "上");
+    assert_eq!(Side::Bottom.short_name(), "下");
+}
+
+/// 適用式の 2 つの強度の記号の並びと、強度の（記号、値）の並びは同じ順で、決定はその小さい方（同じなら前）
+#[test]
+fn strengths_pair_symbols_and_values_in_the_formula_order() {
+    assert_eq!(
+        Formula::TrussArch.strengths(),
+        [Governing::Vu, Governing::Vbu]
+    );
+    assert_eq!(
+        Formula::PlasticUb.strengths(),
+        [Governing::QSu, Governing::QBu]
+    );
+    assert_eq!(
+        Formula::PlasticSpr.strengths(),
+        [Governing::QSu, Governing::QBu]
+    );
+    let cases = [
+        evaluated(|_| {}),
+        evaluated(|i| {
+            i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.legs = 4.0
+        }),
+        evaluated(|i| {
+            i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
+            i.stirrups.pitch = Length::mm(75.0)
+        }),
+    ];
+    for evaluation in cases {
+        let values = evaluation.strength().values();
+        assert_eq!(values.map(|(g, _)| g), evaluation.formula().strengths());
+        let [(first, a), (second, b)] = values;
+        let governing = if a <= b { first } else { second };
+        assert_eq!(evaluation.governing(), governing);
+        assert_eq!(evaluation.qsu(), if a <= b { a } else { b });
+    }
+}
+
+/// pw を % で書く桁: 有効 4 桁の偶数への丸め（A の 0.508、C の 0.66666… は 0.6667）
+#[test]
+fn pw_percent_rounding() {
+    assert_eq!(rounding::PW_PERCENT.apply(0.508), 0.508);
+    assert_eq!(
+        rounding::PW_PERCENT.apply(2.0 * 125.0 / (500.0 * 75.0) * 100.0),
+        0.6667
+    );
+    assert_eq!(rounding::PW_PERCENT.significant_figures(), Some(4));
+}
