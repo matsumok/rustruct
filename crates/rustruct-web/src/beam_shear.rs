@@ -7,7 +7,7 @@
 //!
 //! 入力の組は「断面と Fc」「主筋」「スラブ筋」「あばら筋」「長さと端の条件と Qo」の 5 つで、主筋・スラブ筋・
 //! あばら筋は同じ形の欄（種類・径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
-//! 判定、NG ならわけ、適用式の名だけを置く。その下に逆算の節（[`inverse`]）を置く。計算書・案の保存はまだ無い。
+//! 判定、NG ならわけ、適用式の名だけを置く。逆算の節（[`inverse`]）は区切りの右の列に置く。計算書・案の保存はまだ無い。
 
 mod inverse;
 
@@ -29,7 +29,7 @@ use crate::inputs::{
     use_inputs,
 };
 use crate::page::Page;
-use crate::table::{Block, Caption, Column, Columns, FigureVerdict, NO_VALUE, Notes};
+use crate::table::{Block, Caption, Column, Columns, Divider, FigureVerdict, NO_VALUE, Notes};
 
 /// 欄。並びは入力の組の順、組の中は Sheet の行の順
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -412,7 +412,7 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
     }
 }
 
-/// 逆算の選んだ候補を画面の入力に移す（「この候補を入力にする」）。[`read_input`] の逆向きで、移すのは決めるものの
+/// 逆算の候補を画面の入力に移す（「採用」）。[`read_input`] の逆向きで、移すのは決めるものの
 /// 欄（あばら筋は種類・径・脚数・ピッチ、Fc、主筋は上端と下端の 1 段目・2 段目の本数）だけ。名称もほかの欄も元のまま
 pub fn take_candidate(inputs: &mut BeamInputs, unknown: Unknown, candidate: &Candidate) {
     let input = &candidate.input;
@@ -519,8 +519,10 @@ fn groups() -> [Group; 5] {
     ]
 }
 
-/// `/tools/beam-shear`。入力の組を並べ、最後の組の下に結果（検定値と判定）を、その下に逆算の節を置く 1 列。
-/// 入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か逆算の欄が変わったときに計算し直す
+/// `/tools/beam-shear`。左の列に入力の組を並べて最後の組の下に結果（検定値と判定）を置き、区切りの右の列に逆算の
+/// 節を置く（iPad・PC は 2 列、スマホは縦に積んで区切りは横の線。`docs/design/README.md`「ツール画面の約束」）。
+/// 右の列は結果から導く節の列で、逆算はその最後に置く。入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か
+/// 逆算の欄が変わったときに計算し直す
 #[component]
 pub(crate) fn BeamShearPage() -> Element {
     let inputs = use_inputs::<BeamField>();
@@ -544,6 +546,9 @@ pub(crate) fn BeamShearPage() -> Element {
                         record,
                         ResultBlock { outcome: outcome() }
                     }
+                }
+                Divider {}
+                Column {
                     inverse::InverseSection { beam_inputs: inputs, inputs: inverse_inputs, outcome: inverse() }
                 }
             }

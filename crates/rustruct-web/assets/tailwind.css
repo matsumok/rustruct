@@ -934,6 +934,16 @@
       color: var(--color-muted);
     }
   }
+  .aria-checked\:border-ink {
+    &[aria-checked="true"] {
+      border-color: var(--color-ink);
+    }
+  }
+  .aria-checked\:bg-ink {
+    &[aria-checked="true"] {
+      background-color: var(--color-ink);
+    }
+  }
   .aria-invalid\:outline-2 {
     &[aria-invalid="true"] {
       outline-style: var(--tw-outline-style);

@@ -251,40 +251,46 @@ pub(super) fn InverseSection(
     }
 }
 
-/// 選んだ候補の行の「満たすか」の字
-const CHOSEN: &str = "満たす・採用";
-
-/// 候補の表（候補・検定値・満たすか）と選び方の注記、「この候補を入力にする」のボタン。満たすかは、満たせば
-/// 「満たす」、選んだ候補は「満たす・採用」、満たさなければ計算核のわけ（`ng`）。満たす候補が無ければ、ボタンを
-/// 使えない状態にして下に「満たす候補が無い」
+/// 候補の表（選ぶ印・候補・検定値）と選び方の注記、「採用」のボタン。検定値は、計算核の判定（上限 = 目標値）で
+/// 満たさない候補だけ `ng`（目標値ちょうどは満たす）。印は初め計算核の選んだ候補に付き、どの候補にも付け替えられる
+/// （満たさない候補にも）。決めるもの・目標値・入力が替わって候補の表が替われば、計算核の選んだ候補に戻す。満たす
+/// 候補が無ければ印はどれにも付かず、下に「満たす候補が無い」。「採用」は印の付いた候補の入力を画面の入力に移し
+/// （[`take_candidate`]）、印が無ければ使えない
 #[component]
 fn CandidateTable(beam_inputs: Signal<BeamInputs>, inverse: Inverse) -> Element {
+    let mut picked = use_signal(|| None::<(Inverse, usize)>);
+    use_effect(use_reactive((&inverse,), move |_| picked.set(None)));
     let unknown = inverse.unknown;
     let (_, row) = deciding(unknown);
-    let chosen = inverse.chosen().cloned();
+    let chosen = inverse
+        .chosen()
+        .and_then(|c| inverse.candidates().iter().position(|x| std::ptr::eq(x, c)));
+    let pick = picked
+        .read()
+        .as_ref()
+        .filter(|(on, _)| *on == inverse)
+        .map(|(_, at)| *at)
+        .or(chosen);
     let rows: Vec<Vec<Cell>> = inverse
         .candidates()
         .iter()
-        .map(|candidate| {
-            candidate_row(
-                candidate,
-                row.break_after,
-                chosen.as_ref() == Some(candidate),
-            )
-        })
+        .enumerate()
+        .map(|(at, candidate)| candidate_row(candidate, row.break_after, pick == Some(at)))
         .collect();
-    let can_take = chosen.is_some();
+    let taken = pick.map(|at| inverse.candidates()[at].clone());
+    let on = inverse.clone();
     rsx! {
         Block {
             Caption { {table_name(row.name)} }
             Table {
                 fixed: true,
                 columns: vec![
+                    TableColumn::pick("採用する候補"),
                     TableColumn::name("候補"),
                     TableColumn::number("検定値"),
-                    TableColumn::name("満たすか"),
                 ],
                 rows,
+                onpick: move |at: usize| picked.set(Some((on.clone(), at))),
             }
             Notes {
                 for note in row.notes {
@@ -295,15 +301,15 @@ fn CandidateTable(beam_inputs: Signal<BeamInputs>, inverse: Inverse) -> Element 
                 button {
                     r#type: "button",
                     class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                    disabled: !can_take,
+                    disabled: taken.is_none(),
                     onclick: move |_| {
-                        if let Some(candidate) = &chosen {
+                        if let Some(candidate) = &taken {
                             take_candidate(&mut beam_inputs.write(), unknown, candidate);
                         }
                     },
-                    "この候補を入力にする"
+                    "採用"
                 }
-                if !can_take {
+                if chosen.is_none() {
                     p { class: "text-label text-muted", "満たす候補が無い" }
                 }
             }
@@ -311,17 +317,22 @@ fn CandidateTable(beam_inputs: Signal<BeamInputs>, inverse: Inverse) -> Element 
     }
 }
 
-/// 候補の表の 1 行。名は `break_after` の字の後で改行する（[`candidate_name`]）
-fn candidate_row(candidate: &Candidate, break_after: Option<char>, chosen: bool) -> Vec<Cell> {
-    let satisfied = match candidate.reason() {
-        None if chosen => CHOSEN.into(),
-        None => "満たす".into(),
-        Some(failure) => Cell::Fails(failure.to_string()),
-    };
+/// 候補の表の 1 行。名は `break_after` の字の後で改行する（[`candidate_name`]）。検定値は、計算核が満たさないと
+/// した候補だけ `ng`
+fn candidate_row(candidate: &Candidate, break_after: Option<char>, picked: bool) -> Vec<Cell> {
+    let name = candidate_name(&candidate.name, break_after);
+    let ratio = ratio_text(candidate.ratio);
     vec![
-        candidate_name(&candidate.name, break_after).into(),
-        ratio_text(candidate.ratio).into(),
-        satisfied,
+        Cell::Pick {
+            checked: picked,
+            label: candidate.name.clone(),
+        },
+        name.into(),
+        if candidate.satisfied() {
+            ratio.into()
+        } else {
+            Cell::Exceeds(ratio)
+        },
     ]
 }
 

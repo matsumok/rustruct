@@ -13,9 +13,10 @@
 use std::cmp::Ordering;
 
 use dioxus::prelude::*;
+use dioxus_primitives::radio_group::{RadioGroup, RadioItem};
 use numerus::{FIGURE_SPACE, point_pads};
 
-use crate::icons::{ChevronIcon, ChevronUpIcon};
+use crate::icons::{CheckIcon, ChevronIcon, ChevronUpIcon};
 
 /// 本文の列を並べる（ui-decisions「列の単位」）。iPad・PC では1単位（`width-column`）の列と区切りを横に並べ、
 /// 間は tokens の `layout` の `gap`（iPad `space-4`、PC `space-9`。区切りの線の左右が同じ空きになる）。スマホでは縦に積み、間は `space-8`
@@ -110,7 +111,7 @@ pub(crate) fn FigureVerdict(value: String, passes: Option<bool>, children: Eleme
     }
 }
 
-/// 表の列の定義。種類（名前・数値・括弧書き・式）、見出し、単位、まとまり
+/// 表の列の定義。種類（名前・数値・括弧書き・式・選ぶ印）、見出し、単位、まとまり
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TableColumn {
     kind: Kind,
@@ -125,6 +126,8 @@ enum Kind {
     Number,
     Paren,
     Formula,
+    /// 行を 1 つ選ぶ印の列。最初の列に置く。見出しは画面に出さず、印の組の `aria-label` にする
+    Pick,
 }
 
 /// 表のセルの値。値か無し（`None`、「—」で描く）か、式か、判定か、判定の印
@@ -134,12 +137,18 @@ pub(crate) enum Cell {
     Formula(Formula),
     /// 判定。可（`true`）は「OK」を `ink` で、否は「NG」を `ng` で、判定できない（`None`）ときは「—」。名前の列に置く
     Verdict(Option<bool>),
-    /// 否の判定を「NG」でなく理由の文言で（柱継手の「軸力で超過」、逆算の候補の「検定値 > 0.9」）。`ng` で、名前の
-    /// 列に置く。`\n` は名前と同じく改行
-    Fails(String),
+    /// 否の判定を「NG」でなく理由の文言で（柱継手の「軸力で超過」）。`ng` で、名前の列に置く。`\n` は名前と同じく改行
+    Fails(&'static str),
     /// 判定の印。`true` なら「NG」を `ng` で描き、`false` なら空。括弧書きの列（`paren`）に置いて、前の数値の
     /// 列の値の後ろに添える（数値の列は数だけにして、小数点を揃える）
     Ng(bool),
+    /// 数値の列の、限度を超えた値。値を `ng` で（逆算の候補の、目標値を満たさない検定値）
+    Exceeds(String),
+    /// 行を選ぶ印（選ぶ印の列に置く）。`checked` の行に印が付き、`label` は印の `aria-label`（行の名）
+    Pick {
+        checked: bool,
+        label: String,
+    },
 }
 
 /// 1単位に収まる列の数。鉄筋の呼び名の表（名前と値 4 つ）が収まり、これを超える表は横にスクロールする
@@ -162,12 +171,18 @@ const FIXED_NUMBER_COLUMNS: usize = 3;
 ///   見出しとまとまりを分け合う
 /// - 列が1単位に入りきらない表（`COLUMNS_IN_UNIT` を超える）は、その表だけ横にスクロールする。中身の幅で組み
 ///   （セルを折り返さない）、最初の列は横に動いても左に残る（`position: sticky` と `paper` の地）
-/// - `fixed` の表は列の幅を中身で変えず、すべての列を等分する（入力で値が変わっても列が動かない）
+/// - `fixed` の表は列の幅を中身で変えず、すべての列を等分する（入力で値が変わっても列が動かない）。選ぶ印の列だけは
+///   狭い列（`w-7`）
+/// - 選ぶ印の列（`TableColumn::pick`）のある表は、行を 1 つ選べる（`dioxus-primitives` の radio_group。`role="radio"`
+///   と `aria-checked`、組の中は上下の矢印で移る）。印はチェックの欄の箱と同じ形（`size-4`、`line-strong` の枠、
+///   選ぶと `ink` で塗って `paper` の `checkmark`）。押すと `onpick` に行の番号を渡す。印は `Cell::Pick` の
+///   `checked` のとおりに付き、表は選んだ行を持たない
 #[component]
 pub(crate) fn Table(
     columns: Vec<TableColumn>,
     rows: Vec<Vec<Cell>>,
     #[props(default)] fixed: bool,
+    onpick: Option<EventHandler<usize>>,
 ) -> Element {
     debug_assert!(
         rows.iter().all(|row| row.len() == columns.len()),
@@ -188,7 +203,7 @@ pub(crate) fn Table(
             at: r,
         })
         .collect();
-    draw(&columns, lines, fixed, None)
+    draw(&columns, lines, fixed, None, onpick)
 }
 
 /// 列の見出しで並べ替えられる表示用の表（README「表」、ADR site-0023）。形は `Table` と同じで、列の見出しが
@@ -239,7 +254,7 @@ fn SortedTable(
             at: r,
         })
         .collect();
-    draw(&columns, lines, false, Some(Sorting { sort, onsort }))
+    draw(&columns, lines, false, Some(Sorting { sort, onsort }), None)
 }
 
 /// 列の見出しで並べ替えられる表の 1 行
@@ -322,7 +337,18 @@ fn draw(
     lines: Vec<Line<'_>>,
     fixed: bool,
     sorting: Option<Sorting>,
+    onpick: Option<EventHandler<usize>>,
 ) -> Element {
+    let picking = columns
+        .iter()
+        .find(|c| c.kind == Kind::Pick)
+        .map(|c| c.head);
+    let picked = lines.iter().find_map(|line| {
+        line.cells
+            .iter()
+            .any(|cell| matches!(cell, Cell::Pick { checked: true, .. }))
+            .then_some(line.at)
+    });
     let mut by_list: Vec<&Line<'_>> = lines.iter().collect();
     by_list.sort_by_key(|line| line.at);
     let pads: Vec<Vec<usize>> = (0..columns.len())
@@ -357,19 +383,34 @@ fn draw(
                         key: "{line.key}",
                         class: "border-b border-line *:first:sticky *:first:left-0 *:first:bg-paper",
                         for (c, cell) in line.cells.iter().enumerate() {
-                            {body_cell(columns[c].kind, cell, pads[c][line.at])}
+                            {body_cell(columns[c].kind, cell, pads[c][line.at], line.at)}
                         }
                     }
                 }
             }
         }
     };
-    if scrolls {
+    let table = if scrolls {
         rsx! {
             div { class: "overflow-x-auto", {table} }
         }
     } else {
         table
+    };
+    match picking {
+        Some(label) => rsx! {
+            RadioGroup {
+                aria_label: label,
+                value: picked.map(|at| at.to_string()),
+                on_value_change: move |value: String| {
+                    if let (Some(onpick), Ok(at)) = (onpick, value.parse()) {
+                        onpick.call(at);
+                    }
+                },
+                {table}
+            }
+        },
+        None => table,
     }
 }
 
@@ -395,6 +436,8 @@ enum Head {
     },
     /// まとまりの見出し。`span` 列にまたがる
     Group { text: &'static str, span: u32 },
+    /// 選ぶ印の列の見出し。文字は無く、列の幅（`w-7`）を決める
+    Pick,
 }
 
 /// 列の定義から見出しの行を組む。括弧書きの列は前の列の見出しとまとまりに入る
@@ -404,6 +447,10 @@ fn heads(columns: &[TableColumn]) -> Heads {
     let has_groups = columns.iter().any(|c| c.group.is_some());
     let mut group: Option<&'static str> = None;
     for (index, column) in columns.iter().enumerate() {
+        if column.kind == Kind::Pick {
+            heads.push(Head::Pick);
+            continue;
+        }
         if column.kind == Kind::Paren {
             // 前の列の見出しは、まとまりのある表でまとまりの無い列なら、まとまりの行に 2 行またいで置いた
             let last = if has_groups && group.is_none() {
@@ -500,6 +547,9 @@ impl Head {
                     }
                 }
             },
+            Self::Pick => rsx! {
+                th { class: "w-7 py-2" }
+            },
             Self::Group { text, span } => rsx! {
                 th {
                     colspan: *span,
@@ -561,9 +611,21 @@ fn SortButton(sorting: Sorting, column: usize, left: bool, children: Element) ->
 
 /// 本体のセル。名前は `body` で左、数値は `num` の等幅で右（足りない桁を `pad` 個の U+2007 で右に埋め、
 /// 埋めた空白は読み上げから外す）。括弧書きは左を詰めて左に揃え、括弧の外の数値が括弧の無い行の数値と
-/// 右端で揃う。式は `num` で左、勝手には折り返さない。判定の印は前の値と `space-1` 離す
-fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
+/// 右端で揃う。式は `num` で左、勝手には折り返さない。判定の印は前の値と `space-1` 離す。限度を超えた値は `ng`。
+/// 選ぶ印は `at`（一覧の順の行の番号）を値にした radio で、印の `checkmark` は塗っていないときは地と同じ色
+fn body_cell(kind: Kind, cell: &Cell, pad: usize, at: usize) -> Element {
     match (kind, cell) {
+        (_, Cell::Pick { label, .. }) => rsx! {
+            td { class: "py-2 pl-3 first:pl-0 first:pr-3",
+                RadioItem {
+                    class: "flex size-4 items-center justify-center border border-line-strong bg-paper text-paper aria-checked:border-ink aria-checked:bg-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
+                    value: at.to_string(),
+                    index: at,
+                    aria_label: label.clone(),
+                    CheckIcon { class: "size-3" }
+                }
+            }
+        },
         (_, Cell::Ng(ng)) => rsx! {
             td { class: "py-2 pl-1 font-mono text-num text-ng whitespace-nowrap",
                 if *ng {
@@ -593,6 +655,9 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
                 {lines(cell.text())}
             }
         },
+        (Kind::Pick, _) => rsx! {
+            td { class: "py-2 pl-3 first:pl-0 first:pr-3" }
+        },
         (Kind::Name, cell) => rsx! {
             td { class: "py-2 pl-3 first:pl-0 first:pr-3 text-body", {lines(cell.text())} }
         },
@@ -604,7 +669,9 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize) -> Element {
         (Kind::Number, cell) => {
             let pad = FIGURE_SPACE.to_string().repeat(pad);
             rsx! {
-                td { class: "py-2 pl-3 first:pl-0 first:pr-3 font-mono text-num text-right whitespace-nowrap",
+                td {
+                    class: "py-2 pl-3 first:pl-0 first:pr-3 font-mono text-num text-right whitespace-nowrap error:text-ng",
+                    "data-state": cell.fails().then_some("error"),
                     {cell.text()}
                     if !pad.is_empty() {
                         span { aria_hidden: "true", {pad} }
@@ -651,6 +718,10 @@ impl TableColumn {
     pub(crate) const fn paren() -> Self {
         Self::of(Kind::Paren, "")
     }
+    /// 選ぶ印の列。`label` は印の組の `aria-label`（画面には出さない）
+    pub(crate) const fn pick(label: &'static str) -> Self {
+        Self::of(Kind::Pick, label)
+    }
     pub(crate) const fn unit(self, unit: &'static str) -> Self {
         Self {
             unit: Some(unit),
@@ -692,13 +763,17 @@ impl Cell {
             Self::Verdict(Some(true)) => VERDICT_OK,
             Self::Verdict(Some(false)) => VERDICT_NG,
             Self::Fails(reason) => reason,
-            Self::Formula(_) | Self::Ng(_) => "",
+            Self::Exceeds(value) => value,
+            Self::Formula(_) | Self::Ng(_) | Self::Pick { .. } => "",
         }
     }
 
     /// 否の判定か（`ng` の印を付ける）
     fn fails(&self) -> bool {
-        matches!(self, Self::Verdict(Some(false)) | Self::Fails(_))
+        matches!(
+            self,
+            Self::Verdict(Some(false)) | Self::Fails(_) | Self::Exceeds(_)
+        )
     }
 }
 
@@ -738,10 +813,62 @@ mod tests {
                 columns,
                 rows,
                 fixed,
+                onpick: None,
             },
         );
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
+    }
+
+    /// 選ぶ印の列は狭い列（`w-7`）で見出しの字が無く、表を印の組（`radiogroup`、`aria-label` は列の見出し）が
+    /// 包む。印は `checked` の行だけ `aria-checked` で、`aria-label` は行の名。限度を超えた値は `ng` の印つき
+    #[test]
+    fn a_pick_column_marks_the_checked_row_and_an_exceeding_value_is_an_error() {
+        let pick = |checked, label: &str| Cell::Pick {
+            checked,
+            label: label.into(),
+        };
+        let html = render(
+            vec![
+                TableColumn::pick("採る行"),
+                TableColumn::name("名"),
+                TableColumn::number("値"),
+            ],
+            vec![
+                vec![pick(false, "甲"), "甲".into(), Cell::Exceeds("1.2".into())],
+                vec![pick(true, "乙"), "乙".into(), "0.8".into()],
+            ],
+            true,
+        );
+        let tags = crate::markup::tags(&html);
+        let group = tags
+            .iter()
+            .find(|t| t.get("role") == Some("radiogroup"))
+            .expect("印の組が無い");
+        assert_eq!(group.get("aria-label"), Some("採る行"));
+        let th = tags.iter().find(|t| t.name == "th").expect("見出しが無い");
+        assert!(th.classes().any(|c| c == "w-7"));
+        let radios: Vec<(Option<&str>, Option<&str>)> = tags
+            .iter()
+            .filter(|t| t.get("role") == Some("radio"))
+            .map(|t| {
+                (
+                    t.get("aria-label"),
+                    t.get("aria-checked").map(|v| v.trim_matches('"')),
+                )
+            })
+            .collect();
+        assert_eq!(
+            radios,
+            [(Some("甲"), Some("false")), (Some("乙"), Some("true"))]
+        );
+        assert_eq!(text_of(&html), "名値甲1.2乙0.8");
+        let flagged: Vec<String> = crate::markup::elements(&html, "td")
+            .into_iter()
+            .filter(|td| td.contains("data-state=\"error\""))
+            .map(text_of)
+            .collect();
+        assert_eq!(flagged, ["1.2"]);
     }
 
     /// タグの名前の並び（属性は見ない）。要素の分かれ方を見る
@@ -832,7 +959,7 @@ mod tests {
             vec![TableColumn::name(""), TableColumn::name("判定")],
             vec![
                 vec!["長期".into(), Cell::Verdict(Some(true))],
-                vec!["短期".into(), Cell::Fails("軸力で超過".into())],
+                vec!["短期".into(), Cell::Fails("軸力で超過")],
             ],
             true,
         );

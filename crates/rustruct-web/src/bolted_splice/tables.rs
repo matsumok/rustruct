@@ -1011,7 +1011,7 @@ fn column_demand_tables(solved: Option<&Solved<'_>>) -> Element {
             Cell::Verdict(axial_bending.map(|r| r <= 1.0)),
         ];
         let verdict = match r.map(|r| r.shear) {
-            Some(ShearRatio::ExceededByAxial) => Cell::Fails(EXCEEDED_BY_AXIAL.into()),
+            Some(ShearRatio::ExceededByAxial) => Cell::Fails(EXCEEDED_BY_AXIAL),
             _ => Cell::Verdict(shear.map(|r| r <= 1.0)),
         };
         let shear_row = vec![
