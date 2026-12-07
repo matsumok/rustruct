@@ -19,10 +19,10 @@ use rustruct_types::rounding_rules::BINARY_ERROR;
 use super::report::ReportBody;
 use super::{BeamField, BeamInputs, BeamOutcome, inputs_of, ratio_text};
 use crate::Route;
-use crate::bolted_splice::report::{Layer, Opened, entered, left};
 use crate::list::view::{ListPage, RowCells, ToolRows, list_report, use_list_page};
 use crate::list::{ListChange, ListState, ListTool, use_list};
 use crate::page::Page;
+use crate::report::{Layer, use_report_layer};
 use crate::sheet::{RowColumn, RowSheetName, RowWidth};
 use crate::table::{
     Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn, VERDICT_NG, VERDICT_OK,
@@ -305,22 +305,13 @@ fn RatioCell(input: BeamInput, onpick: EventHandler<()>) -> Element {
 pub(crate) fn BeamShearListPage() -> Element {
     let page: ListPage<BeamInput> = use_list_page();
     // 案の一覧の計算書の層。開いている間はページを置き換える。開いた後と閉じた後に文書の名前と縦の位置を替える
-    let mut report_opened = use_signal(|| None::<Opened>);
-    let mut report_closed = use_signal(|| None::<Opened>);
-    use_effect(move || {
-        if report_opened.read().is_some() {
-            entered(LIST_REPORT_TITLE);
-        }
-        if let Some(before) = report_closed.write().take() {
-            left(&before);
-        }
-    });
+    let report_layer = use_report_layer(|| LIST_REPORT_TITLE.to_string());
     let items = page.items();
     let rows = items.as_ref().filter(|items| !items.is_empty());
-    if let (Some(open), Some(items)) = (report_opened(), rows) {
+    if let (Some(open), Some(items)) = (report_layer.opened(), rows) {
         return rsx! {
             Layer {
-                onclose: move |_| report_closed.set(report_opened.take()),
+                onclose: move |_| report_layer.close(),
                 ListReport { items: items.clone(), printed: open.opened_on }
             }
         };
@@ -346,7 +337,7 @@ pub(crate) fn BeamShearListPage() -> Element {
         Page { route: Route::ToolsBeamShearList {},
             div { class: "flex flex-col gap-7",
                 div { class: "flex flex-col gap-6",
-                    {page.file_actions(EventHandler::new(move |_| report_opened.set(Some(Opened::now()))))}
+                    {page.file_actions(EventHandler::new(move |_| report_layer.open()))}
                     {page.rows(tool)}
                     {page.rejected()}
                     if let Some(items) = rows {
