@@ -10,6 +10,7 @@
 //! 判定、NG ならわけ、適用式の名だけを置き、その下の「計算書」で計算書の層（[`report`]）を開く。区切りの右の列に、
 //! 検定値に至る途中の値（[`intermediate`]）と逆算の節（[`inverse`]）を置く。案の保存はまだ無い。
 
+mod figure;
 mod intermediate;
 mod inverse;
 mod report;

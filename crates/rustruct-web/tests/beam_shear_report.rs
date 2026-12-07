@@ -203,21 +203,23 @@ fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
         ]
     );
     let values = entered_values(input);
+    let names: Vec<&str> = values.iter().map(|row| row[0].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "dt1上（mm）",
+            "dt1下（mm）",
+            "dcs（mm）",
+            "sd（mm）",
+            "L（mm）",
+            "端の条件",
+            "Qo（kN）"
+        ],
+        "名称・1 段目上限と、配筋の文字に書いた欄は表に出さない"
+    );
     for expected in [
-        ["b（mm）", "500"],
-        ["D（mm）", "800"],
-        ["Fc（N/mm²）", "36"],
-        ["種類", "SD390"],
-        ["径", "D25"],
-        ["上端 1 段目", "4"],
-        ["上端 2 段目", "2"],
-        ["下端 2 段目", "0"],
         ["dcs（mm）", "—"],
-        ["間隔（mm）", "200"],
-        ["有効幅（mm）", "1000"],
         ["sd（mm）", "60"],
-        ["ピッチ（mm）", "100"],
-        ["σwy（N/mm²）", "—"],
         ["L（mm）", "6000"],
         ["端の条件", "両端"],
         ["Qo（kN）", "100"],
@@ -227,12 +229,6 @@ fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
             "{expected:?} が無い: {values:?}"
         );
     }
-    assert!(
-        !values
-            .iter()
-            .any(|row| row[0] == "名称" || row[0] == "1 段目上限"),
-        "名称と 1 段目上限は表に出さない: {values:?}"
-    );
 }
 
 /// C のあばら筋はウルボンの呼び名とピッチ 75、D は端の条件がピン
@@ -479,16 +475,10 @@ fn the_input_section_writes_the_values_as_entered() {
     });
     let input = section(&html, "入力");
     let values = entered_values(input);
-    for expected in [
-        ["L（mm）", "12345"],
-        ["b（mm）", "500.0"],
-        ["ピッチ（mm）", "102.5"],
-    ] {
-        assert!(
-            values.iter().any(|row| *row == expected),
-            "{expected:?} が無い: {values:?}"
-        );
-    }
+    assert!(
+        values.iter().any(|row| *row == ["L（mm）", "12345"]),
+        "{values:?}"
+    );
     let lines = paragraphs(input);
     assert!(
         lines.contains(&"断面 500.0×800（b×D）Fc36".to_string()),
@@ -527,4 +517,80 @@ fn the_input_section_notes_come_from_the_screen_groups() {
             .any(|n| n.contains("1 段目上限") || n.contains("径は U10")),
         "{notes:?}"
     );
+}
+
+/// 入力の節の断面図（Issue #259）: 配筋の文字の前に図の名「断面図（mm）」と図。主筋の円は A で 10、寸法は b と D
+/// だけ。A はどの段もあきが足りるので知らせは無い
+#[test]
+fn the_input_section_draws_the_section_before_the_bar_arrangement() {
+    let html = report(|_| {});
+    let input = section(&html, "入力");
+    let figure = element(input, "figure");
+    assert_eq!(count_tags(figure, "circle", &[]), 10, "{figure}");
+    assert_eq!(
+        elements(figure, "text")
+            .into_iter()
+            .map(text_of)
+            .collect::<Vec<_>>(),
+        ["800", "500"],
+        "{figure}"
+    );
+    assert!(
+        markup::tags(figure)
+            .first()
+            .and_then(|tag| tag.get("aria-label"))
+            .is_some_and(|label| label.starts_with("断面図。")),
+        "{figure}"
+    );
+    assert_in_order(
+        &text_of(input),
+        &[
+            "断面図（mm）",
+            "800",
+            "上端 6-D25",
+            "断面 500×800（b×D）Fc36",
+            "dt1上（mm）",
+        ],
+    );
+    assert!(!text_of(input).contains("あき"), "{input}");
+}
+
+/// A の上端 1 段目を 9 本: その段だけあきが足りない知らせを、配筋の文字の後・値の表の前に「!」と文言で出す。
+/// 計算は止めない（計算の段も書く）。あきと必要なあきは数と単位を折り返さない
+#[test]
+fn nine_bars_in_the_top_first_layer_bring_the_clearance_notice() {
+    let html = report(|i| i.set(BeamField::TopFirst, "9"));
+    let input = section(&html, "入力");
+    let notice = "! 上端 1 段目: あきが足りない（9 本、あき 17.0 mm < 必要 37.5 mm）";
+    let lines = paragraphs(input);
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.contains("あき"))
+            .collect::<Vec<_>>(),
+        [notice],
+        "{lines:?}"
+    );
+    assert_in_order(
+        &text_of(input),
+        &[
+            "上端 11-D25",
+            "断面 500×800（b×D）Fc36",
+            notice,
+            "dt1上（mm）",
+        ],
+    );
+    assert_eq!(count_tags(element(input, "figure"), "circle", &[]), 15);
+    assert!(captions(&html).contains(&"検定値".to_string()));
+    let unbroken: Vec<String> = elements(input, "span")
+        .into_iter()
+        .filter(|span| {
+            markup::tags(span)
+                .first()
+                .and_then(|tag| tag.get("class"))
+                .is_some_and(|class| class.split(' ').any(|c| c == "whitespace-nowrap"))
+        })
+        .map(text_of)
+        .collect();
+    assert_eq!(unbroken, ["17.0 mm", "37.5 mm"], "数と単位を同じ行に置く");
 }

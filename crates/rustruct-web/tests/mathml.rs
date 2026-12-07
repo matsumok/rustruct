@@ -71,8 +71,14 @@ fn quotient_root_power_and_min_have_their_elements() {
     let (a, b, c, d) = (sym("a", 6.0), sym("b", 2.0), sym("c", 9.0), sym("d", 2.0));
     let e = Expr::min([a / b, c.sqrt(), d.pow(2)]);
     assert_eq!(e.value(), 3.0);
-    for html in [mathml::symbolic(&e), mathml::numeric(&e, &plain)] {
-        assert_eq!(count_tags(&html, "mfrac", &[]), 1, "{html}");
+    let numeric = mathml::numeric(&e, &plain);
+    assert_eq!(count_tags(&numeric, "mfrac", &[]), 0, "{numeric}");
+    assert!(
+        numeric.contains("<mn>6</mn><mo>/</mo><mn>2</mn>"),
+        "{numeric}"
+    );
+    for (html, fractions) in [(mathml::symbolic(&e), 1), (numeric, 0)] {
+        assert_eq!(count_tags(&html, "mfrac", &[]), fractions, "{html}");
         assert_eq!(count_tags(&html, "msqrt", &[]), 1, "{html}");
         assert_eq!(count_tags(&html, "msup", &[]), 1, "{html}");
         assert!(html.starts_with("<math><mi>min</mi>"), "{html}");
@@ -112,6 +118,37 @@ fn fractions_stand_without_brackets_except_under_a_power() {
         mathml::symbolic(&(a.clone() / b.clone()).pow(2)),
         "<math><msup><mrow><mo>(</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><mo>)</mo></mrow>\
          <mn>2</mn></msup></math>"
+    );
+}
+
+/// 数値の式の商は「/」の 1 行。左の和と差、右の積と商に括弧が付き、伸ばさない
+#[test]
+fn numeric_quotients_are_written_on_one_line() {
+    let (a, b, c) = (sym("a", 6.0), sym("b", 2.0), sym("c", 3.0));
+    let open = r#"<mo stretchy="false">(</mo>"#;
+    let close = r#"<mo stretchy="false">)</mo>"#;
+    assert_eq!(
+        mathml::numeric(&(a.clone() / b.clone() * c.clone()), &plain),
+        "<math><mn>6</mn><mo>/</mo><mn>2</mn><mo>×</mo><mn>3</mn></math>"
+    );
+    assert_eq!(
+        mathml::numeric(&((a.clone() + b.clone()) / (2.0 * c.clone())), &plain),
+        format!(
+            "<math><mrow>{open}<mn>6</mn><mo>+</mo><mn>2</mn>{close}</mrow><mo>/</mo>\
+             <mrow>{open}<mn>2</mn><mo>×</mo><mn>3</mn>{close}</mrow></math>"
+        )
+    );
+    assert_eq!(
+        mathml::numeric(&(a.clone() / (b.clone() / c.clone())), &plain),
+        format!(
+            "<math><mn>6</mn><mo>/</mo><mrow>{open}<mn>2</mn><mo>/</mo><mn>3</mn>{close}</mrow></math>"
+        )
+    );
+    assert_eq!(
+        mathml::numeric(&(a / b).pow(2), &plain),
+        format!(
+            "<math><msup><mrow>{open}<mn>6</mn><mo>/</mo><mn>2</mn>{close}</mrow><mn>2</mn></msup></math>"
+        )
     );
 }
 
@@ -175,7 +212,8 @@ fn negative_numbers_are_bracketed_inside_the_numeric_expression() {
     );
 }
 
-/// 記号の葉と定数を 1 字に、演算子の「·」を「×」に置き換えた並び。記号の式と数値の式で同じになるはず
+/// 記号の葉と定数を 1 字に、演算子の「·」を「×」に置き換え、商の形と括弧を外した並び。記号の式と数値の式で
+/// 同じになるはず
 fn skeleton(html: &str) -> String {
     let mut out = html
         .replace("<mi>min</mi>", "min")
@@ -185,6 +223,20 @@ fn skeleton(html: &str) -> String {
             let end = start + out[start..].find(close).expect("閉じタグ") + close.len();
             out.replace_range(start..end, "L");
         }
+    }
+    // 商は記号の式で `mfrac`、数値の式で「/」と結びの括弧。項の並びだけを比べる
+    for drop in [
+        "<mfrac>",
+        "</mfrac>",
+        "<mrow>",
+        "</mrow>",
+        "<mo>/</mo>",
+        "<mo>(</mo>",
+        "<mo>)</mo>",
+        r#"<mo stretchy="false">(</mo>"#,
+        r#"<mo stretchy="false">)</mo>"#,
+    ] {
+        out = out.replace(drop, "");
     }
     out.replace("<mo>·</mo>", "<mo>×</mo>")
 }
@@ -273,8 +325,8 @@ fn check_writes_both_sides_with_the_relation() {
         Expr::num(1.0),
     );
     let html = mathml::check(&check, &plain);
-    assert_eq!(rows(&html), ["MdMy≦1", "6080≦1"]);
-    assert_eq!(count_tags(&html, "mfrac", &[]), 2, "{html}");
+    assert_eq!(rows(&html), ["MdMy≦1", "60/80≦1"]);
+    assert_eq!(count_tags(&html, "mfrac", &[]), 1, "{html}");
 
     let constants = Check::new("定数", Expr::num(1.0), Relation::AtMost, Expr::num(2.0));
     assert_eq!(rows(&mathml::check(&constants, &plain)), ["1≦2"]);
@@ -309,13 +361,15 @@ fn min_split_over_rows_stretches_only_the_bracket_beside_a_fraction() {
     let html = mathml::step(&step, &plain);
     assert_eq!(
         rows(&html),
-        ["x=min(ab,", "c+d)", "=min(24,", "4+5)", "=0.5"]
+        ["x=min(ab,", "c+d)", "=min(2/4,", "4+5)", "=0.5"]
     );
     let trs = elements(&html, "mtr");
-    for first in [trs[0], trs[2]] {
-        assert!(first.contains("<mo>(</mo>"), "{first}");
-        assert!(!first.contains(r#"<mo stretchy="false">(</mo>"#), "{first}");
-    }
+    assert!(trs[0].contains("<mo>(</mo>"), "{}", trs[0]);
+    assert!(
+        trs[2].contains(r#"<mo stretchy="false">(</mo>"#),
+        "数値の式の商は 1 行なので伸ばさない: {}",
+        trs[2]
+    );
     for last in [trs[1], trs[3]] {
         assert!(last.contains(r#"<mo stretchy="false">)</mo>"#), "{last}");
     }

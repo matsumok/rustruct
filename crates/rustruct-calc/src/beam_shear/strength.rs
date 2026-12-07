@@ -110,6 +110,10 @@ pub(super) struct Shear {
     pub qsu: Step,
     pub strength: Strength,
     pub governing: Governing,
+    /// 側面の縁から主筋の中心までの距離 dcs の値（空欄なら側の dt1）。Qsu の段の行と同じ
+    pub dcs: f64,
+    /// あばら筋の最外径の値。Qsu の段の行と同じ
+    pub stirrup_outer: f64,
 }
 
 /// 側の量（両方の適用式が使う）
@@ -286,6 +290,7 @@ pub(super) fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> 
         .map(|s| Row::Step(s.clone())),
     );
     let pw_value = pw.value();
+    let (dcs_value, stirrup_outer) = (dcs.value(), dw_max.value());
     let side_bars = SideBars {
         dt1,
         dcs,
@@ -313,6 +318,8 @@ pub(super) fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> 
         qsu,
         strength,
         governing,
+        dcs: dcs_value,
+        stirrup_outer,
     }
 }
 
