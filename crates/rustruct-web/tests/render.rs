@@ -194,6 +194,7 @@ fn ssg_paths_are_the_static_routes_and_the_not_found_page() {
             "/",
             "/tools",
             "/tools/beam-shear",
+            "/tools/beam-shear/manual",
             "/tools/beam-shear/list",
             "/tools/bolted-splice",
             "/tools/bolted-splice/manual",
@@ -241,6 +242,10 @@ fn title_is_page_name_then_site_name() {
         (
             "/tools/beam-shear",
             "梁のせん断保証設計 · rustruct.matsumok.com",
+        ),
+        (
+            "/tools/beam-shear/manual",
+            "梁のせん断保証設計の説明書 · rustruct.matsumok.com",
         ),
         (
             "/tools/beam-shear/list",
@@ -447,6 +452,7 @@ fn page_body_does_not_repeat_the_address() {
     for path in [
         "/studies",
         "/tools/beam-shear",
+        "/tools/beam-shear/manual",
         "/tools/beam-shear/list",
         "/tools/bolted-splice",
         "/tools/bolted-splice/manual",
@@ -482,6 +488,7 @@ fn badge_after_heading(html: &str) -> Option<(String, String, String)> {
 #[test]
 fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
     for (tool, heading) in [
+        ("/tools/beam-shear", "梁のせん断保証設計"),
         ("/tools/bolted-splice", "高力ボルト継手"),
         ("/tools/kirchhoff-plate", "Kirchhoff 板の曲げ"),
         ("/tools/slab-thickness", "必要スラブ厚さ"),
@@ -502,6 +509,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
     for path in [
         "/tools",
         "/data/concrete",
+        "/tools/beam-shear/manual",
         "/tools/bolted-splice/manual",
         "/tools/bolted-splice/list",
         "/tools/beam-shear/list",
@@ -519,6 +527,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
 #[test]
 fn the_manual_is_headed_and_reached_through_its_tool_in_the_breadcrumb() {
     for (tool, heading) in [
+        ("beam-shear", "梁のせん断保証設計の説明書"),
         ("bolted-splice", "高力ボルト継手の説明書"),
         ("kirchhoff-plate", "Kirchhoff 板の曲げの説明書"),
         ("slab-thickness", "必要スラブ厚さの説明書"),
@@ -573,6 +582,40 @@ fn the_slab_thickness_manual_has_its_sections_and_typeset_formulas() {
     );
     let shown = text_of(&strip_annotations(article));
     for raw in ["$", "\\frac", "\\lambda"] {
+        assert!(
+            !shown.contains(raw),
+            "本文に組んでいない {raw} が残っている: {shown}"
+        );
+    }
+}
+
+/// 梁のせん断保証設計の説明書は Issue #261 の中身（入力の欄、適用式、Qd_Mu・Qsu・検定値・判定、逆算、計算書、案の
+/// 書き出しと読み込み）の節の並びで、式は MathML に組まれている
+#[test]
+fn the_beam_shear_manual_has_its_sections_and_typeset_formulas() {
+    let path = "/tools/beam-shear/manual";
+    assert_eq!(
+        manual_sections(path),
+        [
+            "1 この Tool で決めるもの",
+            "2 入力",
+            "3 表",
+            "4 曲げ終局時のせん断力",
+            "5 せん断終局強度",
+            "6 検定値と判定",
+            "7 逆算",
+            "8 丸め",
+            "9 計算書",
+            "10 案の一覧と保存",
+        ]
+    );
+    let html = render_path(path);
+    let article = element(element(&html, "main"), "article");
+    let display = count_tags(article, "math", &[("display", "block")]);
+    assert!(display > 0, "別行の式が無い");
+    assert!(count_tags(article, "math", &[]) > display, "文中の式が無い");
+    let shown = text_of(&strip_annotations(article));
+    for raw in ["$", "\\frac", "\\mathrm", "\\min"] {
         assert!(
             !shown.contains(raw),
             "本文に組んでいない {raw} が残っている: {shown}"
