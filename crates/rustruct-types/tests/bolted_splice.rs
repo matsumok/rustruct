@@ -1,13 +1,13 @@
-//! 継手リストと保存形式（version 1）。JSON の往復、読めない入力の理由、id の振り方。
+//! 継手リストと保存形式（version 1、一覧の封筒。ADR site-0029）。JSON の往復、読めない入力の理由、id の振り方。
 //! 継手の諸元の数は形を示すための例で、標準の継手の表の値ではない。
 
 use rustruct_types::bolted_splice::{
-    BoltSpec, FileError, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate,
-    SectionRef, Splice, SpliceError, SpliceList, SpliceListFile, StandardTable, TableGoverns,
-    WebPlate, WebSplice,
+    BoltSpec, FlangeSplice, ForceSet, Forces, InnerPlate, Origin, OuterPlate, SectionRef, Splice,
+    SpliceError, SpliceList, StandardTable, TableGoverns, WebPlate, WebSplice,
 };
 use rustruct_types::h_section::{HSection, HSectionError, HSectionList, ListedHSection, Member};
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
+use rustruct_types::list::{FileError, FileOf, Item, ItemFields, Loaded};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 
@@ -15,25 +15,28 @@ use rustruct_types::steel::SteelClass;
 const EXAMPLE: &str = r#"{
   "version": 1,
   "tool": "bolted-splice",
-  "splices": [
+  "items": [
     {
       "id": 1,
-      "member": "beam",
-      "section": {"list": "rolled", "designation": "H-400×200×8×13"},
-      "grade": "400",
-      "bolt": {"kind": "S10T", "size": "M20"},
-      "clearance_mm": 10,
-      "auto": true,
-      "origin": {"kind": "rules", "outside_table": false},
-      "flange": {"n_f": 3, "m_f": 2, "g1_mm": 120, "g2_mm": null,
-                 "outer": {"t_mm": 9, "length_mm": 410},
-                 "inner": {"t_mm": 9, "width_mm": 80}},
-      "web": {"m_w": 3, "n_w": 1, "p_c_mm": 60, "shifted": false,
-              "plate": {"t_mm": 6, "width_mm": 200, "length_mm": 170}},
-      "forces": {"long":  {"m_knm": null, "q_kn": null, "n_kn": null},
-                 "short": {"m_knm": 120,  "q_kn": 80,   "n_kn": null}},
+      "name": "G1",
       "remark": "2 階 大梁",
-      "detailed": false
+      "detailed": false,
+      "input": {
+        "member": "beam",
+        "section": {"list": "rolled", "designation": "H-400×200×8×13"},
+        "grade": "400",
+        "bolt": {"kind": "S10T", "size": "M20"},
+        "clearance_mm": 10,
+        "auto": true,
+        "origin": {"kind": "rules", "outside_table": false},
+        "flange": {"n_f": 3, "m_f": 2, "g1_mm": 120, "g2_mm": null,
+                   "outer": {"t_mm": 9, "length_mm": 410},
+                   "inner": {"t_mm": 9, "width_mm": 80}},
+        "web": {"m_w": 3, "n_w": 1, "p_c_mm": 60, "shifted": false,
+                "plate": {"t_mm": 6, "width_mm": 200, "length_mm": 170}},
+        "forces": {"long":  {"m_knm": null, "q_kn": null, "n_kn": null},
+                   "short": {"m_knm": 120,  "q_kn": 80,   "n_kn": null}}
+      }
     }
   ]
 }"#;
@@ -42,70 +45,73 @@ const EXAMPLE: &str = r#"{
 const EXAMPLE_WRITTEN: &str = r#"{
   "version": 1,
   "tool": "bolted-splice",
-  "splices": [
+  "items": [
     {
       "id": 1,
-      "member": "beam",
-      "section": {
-        "list": "rolled",
-        "designation": "H-400×200×8×13"
-      },
-      "grade": "400",
-      "bolt": {
-        "kind": "S10T",
-        "size": "M20"
-      },
-      "clearance_mm": 10,
-      "auto": true,
-      "origin": {
-        "kind": "rules",
-        "outside_table": false
-      },
-      "flange": {
-        "n_f": 3,
-        "m_f": 2,
-        "g1_mm": 120,
-        "g2_mm": null,
-        "outer": {
-          "t_mm": 9,
-          "length_mm": 410
-        },
-        "inner": {
-          "t_mm": 9,
-          "width_mm": 80
-        }
-      },
-      "web": {
-        "m_w": 3,
-        "n_w": 1,
-        "p_c_mm": 60,
-        "shifted": false,
-        "plate": {
-          "t_mm": 6,
-          "width_mm": 200,
-          "length_mm": 170
-        }
-      },
-      "forces": {
-        "long": {
-          "m_knm": null,
-          "q_kn": null,
-          "n_kn": null
-        },
-        "short": {
-          "m_knm": 120,
-          "q_kn": 80,
-          "n_kn": null
-        }
-      },
+      "name": "G1",
       "remark": "2 階 大梁",
-      "detailed": false
+      "detailed": false,
+      "input": {
+        "member": "beam",
+        "section": {
+          "list": "rolled",
+          "designation": "H-400×200×8×13"
+        },
+        "grade": "400",
+        "bolt": {
+          "kind": "S10T",
+          "size": "M20"
+        },
+        "clearance_mm": 10,
+        "auto": true,
+        "origin": {
+          "kind": "rules",
+          "outside_table": false
+        },
+        "flange": {
+          "n_f": 3,
+          "m_f": 2,
+          "g1_mm": 120,
+          "g2_mm": null,
+          "outer": {
+            "t_mm": 9,
+            "length_mm": 410
+          },
+          "inner": {
+            "t_mm": 9,
+            "width_mm": 80
+          }
+        },
+        "web": {
+          "m_w": 3,
+          "n_w": 1,
+          "p_c_mm": 60,
+          "shifted": false,
+          "plate": {
+            "t_mm": 6,
+            "width_mm": 200,
+            "length_mm": 170
+          }
+        },
+        "forces": {
+          "long": {
+            "m_knm": null,
+            "q_kn": null,
+            "n_kn": null
+          },
+          "short": {
+            "m_knm": 120,
+            "q_kn": 80,
+            "n_kn": null
+          }
+        }
+      }
     }
   ]
 }"#;
 
-fn read(text: &str) -> Result<rustruct_types::bolted_splice::Loaded, FileError> {
-    SpliceList::read(serde_json::from_str::<SpliceListFile>(text))
+fn read(text: &str) -> Result<Loaded<Splice>, FileError> {
+    SpliceList::read(serde_json::from_str::<FileOf<Splice>>(text))
 }
 
 fn read_all(text: &str) -> SpliceList {
@@ -132,7 +138,6 @@ fn listed(list: HSectionList, designation: &str) -> SectionRef {
 /// Issue の例と同じ継手
 fn example_splice() -> Splice {
     Splice {
-        id: 1,
         member: Member::Beam,
         section: listed(HSectionList::Rolled, "H-400×200×8×13"),
         grade: SteelClass::C400,
@@ -178,13 +183,25 @@ fn example_splice() -> Splice {
                 n: None,
             },
         },
-        remark: "2 階 大梁".to_owned(),
-        detailed: false,
     }
 }
 
+/// Issue の例と同じ行（id 1、名称 G1、備考「2 階 大梁」）の、継手を `splice` にしたもの
+fn example_item(splice: Splice) -> Item<Splice> {
+    Item {
+        id: 1,
+        fields: ItemFields {
+            name: "G1".to_owned(),
+            remark: "2 階 大梁".to_owned(),
+            detailed: false,
+        },
+        input: splice,
+    }
+}
+
+/// 継手を例の行に入れて並べた継手リスト（重なった id は振り直す）
 fn list_of(splices: Vec<Splice>) -> SpliceList {
-    SpliceList::from_splices(splices)
+    SpliceList::from_items(splices.into_iter().map(example_item).collect())
 }
 
 /// 書いて読み戻すと同じ継手で、読み戻したものを書くと同じ JSON
@@ -211,7 +228,7 @@ fn the_example_writes_back_with_its_key_order_indented_by_two() {
 fn an_empty_list_writes_the_version_and_the_tool() {
     assert_eq!(
         write(&SpliceList::default()),
-        "{\n  \"version\": 1,\n  \"tool\": \"bolted-splice\",\n  \"splices\": []\n}"
+        "{\n  \"version\": 1,\n  \"tool\": \"bolted-splice\",\n  \"items\": []\n}"
     );
 }
 
@@ -226,8 +243,8 @@ fn a_built_up_section_round_trips_with_its_five_dimensions() {
     let written = write(&list_of(vec![splice.clone()]));
     assert!(
         written.contains(
-            "\"section\": {\n        \"list\": \"built_up\",\n        \"h_mm\": 650,\n        \
-             \"b_mm\": 250,\n        \"tw_mm\": 12,\n        \"tf_mm\": 25,\n        \"r_mm\": 0\n      }"
+            "\"section\": {\n          \"list\": \"built_up\",\n          \"h_mm\": 650,\n          \
+             \"b_mm\": 250,\n          \"tw_mm\": 12,\n          \"tf_mm\": 25,\n          \"r_mm\": 0\n        }"
         ),
         "{written}"
     );
@@ -296,14 +313,14 @@ fn origins_are_written_with_their_kind_first() {
     });
     assert!(
         standard.contains(
-            "\"origin\": {\n        \"kind\": \"standard\",\n        \"table\": \"sh-beam\",\n        \
-             \"name\": null\n      }"
+            "\"origin\": {\n          \"kind\": \"standard\",\n          \"table\": \"sh-beam\",\n          \
+             \"name\": null\n        }"
         ),
         "{standard}"
     );
     let manual = written(Origin::Manual);
     assert!(
-        manual.contains("\"origin\": {\n        \"kind\": \"manual\"\n      }"),
+        manual.contains("\"origin\": {\n          \"kind\": \"manual\"\n        }"),
         "{manual}"
     );
     for (table, key) in [
@@ -333,8 +350,8 @@ fn a_standard_origin_with_table_governs_writes_the_marks_after_the_name() {
     }]));
     assert!(
         text.contains(
-            "\"origin\": {\n        \"kind\": \"standard\",\n        \"table\": \"standard-column\",\n        \
-             \"name\": \"名の例\",\n        \"table_governs\": [\n          \"web_axial\"\n        ]\n      }"
+            "\"origin\": {\n          \"kind\": \"standard\",\n          \"table\": \"standard-column\",\n          \
+             \"name\": \"名の例\",\n          \"table_governs\": [\n            \"web_axial\"\n          ]\n        }"
         ),
         "{text}"
     );
@@ -347,7 +364,7 @@ fn read_origin(origin: &str) -> Origin {
         &format!(r#""origin": {origin}"#),
     );
     assert_ne!(text, EXAMPLE, "出どころを替えた");
-    read_all(&text).splices()[0].origin.clone()
+    read_all(&text).items()[0].input.origin.clone()
 }
 
 /// 印を書かない今の形の出どころは、印の無い出どころとして読む
@@ -502,15 +519,64 @@ fn quantities_are_written_in_the_units_typed_on_the_screen() {
 #[test]
 fn a_file_of_another_tool_is_not_a_splice_list() {
     let text = EXAMPLE.replace("\"bolted-splice\"", "\"kirchhoff-plate\"");
-    assert_eq!(read(&text).unwrap_err(), FileError::NotSpliceList);
-    assert_eq!(read("{}").unwrap_err(), FileError::NotSpliceList);
+    let not_list = FileError::NotList {
+        list: "継手リスト"
+    };
+    assert_eq!(read(&text).unwrap_err(), not_list);
+    assert_eq!(read("{}").unwrap_err(), not_list);
+    assert_eq!(not_list.to_string(), "継手リストのファイルではない");
+}
+
+/// 一覧の封筒の前の形（継手を `splices` に並べ、継手に id・備考・詳細の印を入れた形）
+const FORMER: &str = r#"{
+  "version": 1,
+  "tool": "bolted-splice",
+  "splices": [
+    {
+      "id": 1,
+      "member": "beam",
+      "section": {"list": "rolled", "designation": "H-400×200×8×13"},
+      "grade": "400",
+      "bolt": {"kind": "S10T", "size": "M20"},
+      "clearance_mm": 10,
+      "auto": true,
+      "origin": {"kind": "rules", "outside_table": false},
+      "flange": {"n_f": 3, "m_f": 2, "g1_mm": 120, "g2_mm": null,
+                 "outer": {"t_mm": 9, "length_mm": 410},
+                 "inner": {"t_mm": 9, "width_mm": 80}},
+      "web": {"m_w": 3, "n_w": 1, "p_c_mm": 60, "shifted": false,
+              "plate": {"t_mm": 6, "width_mm": 200, "length_mm": 170}},
+      "forces": {"long":  {"m_knm": null, "q_kn": null, "n_kn": null},
+                 "short": {"m_knm": 120,  "q_kn": 80,   "n_kn": null}},
+      "remark": "2 階 大梁",
+      "detailed": false
+    }
+  ]
+}"#;
+
+/// 一覧の封筒の前の形は、前の形のファイルとして読まない（Issue #263、本人の決定で互換を取らない）。文にキーの名を
+/// 出さない。`items` も前の形のキーも無いファイルは形が読めない
+#[test]
+fn the_former_shape_is_refused_as_the_former_shape() {
+    let error = read(FORMER).unwrap_err();
+    assert_eq!(
+        error,
+        FileError::FormerShape {
+            list: "継手リスト"
+        }
+    );
+    assert_eq!(error.to_string(), "前の形の継手リストのファイルで読めない");
+    assert!(matches!(
+        read(r#"{"version": 1, "tool": "bolted-splice", "joints": []}"#).unwrap_err(),
+        FileError::Malformed(_)
+    ));
 }
 
 #[test]
 fn a_newer_version_is_refused_without_reading_its_splices() {
     let text = EXAMPLE
         .replace("\"version\": 1", "\"version\": 2")
-        .replace("\"splices\": [", "\"splices\": {\"joints\": [")
+        .replace("\"items\": [", "\"items\": {\"joints\": [")
         .replace("  ]\n}", "  ]}\n}");
     assert_eq!(read(&text).unwrap_err(), FileError::NewerVersion(2));
 }
@@ -529,7 +595,7 @@ fn broken_json_is_malformed() {
 fn three_with_second(edit: impl Fn(&str) -> String) -> String {
     let mut list = SpliceList::default();
     for _ in 0..3 {
-        list.add(example_splice());
+        list.add(example_item(example_splice()));
     }
     let written = write(&list);
     let start = written.find("\"id\": 2").expect("2 番目");
@@ -544,8 +610,7 @@ fn three_with_second(edit: impl Fn(&str) -> String) -> String {
 
 fn assert_second_rejected(text: &str, reason: SpliceError) {
     let loaded = read(text).expect("ファイルは読める");
-    let ids: Vec<u32> = loaded.list.splices().iter().map(|s| s.id).collect();
-    assert_eq!(ids, [1, 3], "ほかの継手は読める");
+    assert_eq!(ids(&loaded.list), [1, 3], "ほかの継手は読める");
     assert_eq!(loaded.rejected.len(), 1);
     let rejected = &loaded.rejected[0];
     assert_eq!(rejected.position, 1);
@@ -609,8 +674,8 @@ fn unknown_words_reject_only_their_splice_with_the_word() {
     }
     let text = three_with_second(|s| {
         s.replace(
-            "\"kind\": \"rules\",\n        \"outside_table\": false",
-            "\"kind\": \"standard\",\n        \"table\": \"other-beam\",\n        \"name\": null",
+            "\"kind\": \"rules\",\n          \"outside_table\": false",
+            "\"kind\": \"standard\",\n          \"table\": \"other-beam\",\n          \"name\": null",
         )
     });
     assert_second_rejected(
@@ -623,7 +688,7 @@ fn unknown_words_reject_only_their_splice_with_the_word() {
 fn a_built_up_section_off_the_dimension_rules_rejects_only_that_splice() {
     let text = three_with_second(|s| {
         s.replace(
-            "\"list\": \"rolled\",\n        \"designation\": \"H-400×200×8×13\"",
+            "\"list\": \"rolled\",\n          \"designation\": \"H-400×200×8×13\"",
             "\"list\": \"built_up\", \"h_mm\": 400, \"b_mm\": 200, \"tw_mm\": 200, \
              \"tf_mm\": 13, \"r_mm\": 0",
         )
@@ -643,44 +708,37 @@ fn a_splice_missing_a_field_rejects_only_that_splice() {
 #[test]
 fn adding_to_an_empty_list_gives_id_1() {
     let mut list = SpliceList::default();
-    assert_eq!(list.add(example_splice()), 1);
-    assert_eq!(list.splices()[0].id, 1);
+    assert_eq!(list.add(example_item(example_splice())), 1);
+    assert_eq!(list.items()[0].id, 1);
 }
 
 #[test]
 fn adding_after_ids_1_and_4_gives_5_at_the_end() {
-    let mut list = list_of(vec![
-        example_splice(),
-        Splice {
+    let mut list = SpliceList::from_items(vec![
+        example_item(example_splice()),
+        Item {
             id: 4,
-            ..example_splice()
+            ..example_item(example_splice())
         },
     ]);
-    assert_eq!(
-        list.add(Splice {
-            id: 1,
-            ..example_splice()
-        }),
-        5
-    );
-    let ids: Vec<u32> = list.splices().iter().map(|s| s.id).collect();
-    assert_eq!(ids, [1, 4, 5]);
+    assert_eq!(list.add(example_item(example_splice())), 5);
+    assert_eq!(ids(&list), [1, 4, 5]);
 }
 
 /// id 1・2・3 の継手が並ぶ継手リスト
 fn three_splices() -> SpliceList {
-    list_of(
+    SpliceList::from_items(
         (1..=3)
-            .map(|id| Splice {
+            .map(|id| Item {
                 id,
-                ..example_splice()
+                ..example_item(example_splice())
             })
             .collect(),
     )
 }
 
 fn ids(list: &SpliceList) -> Vec<u32> {
-    list.splices().iter().map(|s| s.id).collect()
+    list.items().iter().map(|s| s.id).collect()
 }
 
 /// 上へ・下へは隣と入れ替え、端では動かさない
@@ -716,7 +774,7 @@ fn a_removed_splice_restores_to_its_place_with_its_id() {
 fn restoring_past_the_end_appends_and_a_taken_id_is_renumbered() {
     let mut list = three_splices();
     let (_, removed) = list.remove(3).expect("id 3 はある");
-    list.add(example_splice());
+    list.add(example_item(example_splice()));
     assert_eq!(ids(&list), [1, 2, 3]);
     assert_eq!(list.restore(9, removed), 4);
     assert_eq!(ids(&list), [1, 2, 3, 4]);
@@ -731,9 +789,9 @@ fn the_remark_and_the_detail_mark_change_only_their_splice() {
     assert!(!list.set_remark(9, "無い".to_owned()));
     assert!(!list.set_detailed(9, true));
     let marks: Vec<(&str, bool)> = list
-        .splices()
+        .items()
         .iter()
-        .map(|s| (s.remark.as_str(), s.detailed))
+        .map(|s| (s.fields.remark.as_str(), s.fields.detailed))
         .collect();
     assert_eq!(
         marks,
@@ -749,8 +807,7 @@ fn the_remark_and_the_detail_mark_change_only_their_splice() {
 fn repeated_ids_are_renumbered_when_read() {
     let mut text = three_with_second(|s| s.replace("\"id\": 2", "\"id\": 1"));
     text = text.replace("\"id\": 3", "\"id\": 7");
-    let ids: Vec<u32> = read_all(&text).splices().iter().map(|s| s.id).collect();
-    assert_eq!(ids, [1, 8, 7]);
+    assert_eq!(ids(&read_all(&text)), [1, 8, 7]);
 }
 
 #[test]

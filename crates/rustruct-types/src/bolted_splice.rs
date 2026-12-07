@@ -1,21 +1,21 @@
 //! 高力ボルト継手の Model（継手リスト）と保存形式、標準の継手の表の型と引き方。
 //! 言葉は `docs/tools/bolted-splice/GLOSSARY.md`、Model の範囲は ADR bolted-splice-0001、
-//! 保存形式は ADR site-0003、標準の継手の表は ADR bolted-splice-0002、継手の性能の計算方法は ADR bolted-splice-0006。
+//! 継手リストは継手を入力に持つ一覧（[`crate::list`]、ADR site-0029）で、保存形式は ADR site-0003、標準の継手の表は ADR bolted-splice-0002、継手の性能の計算方法は ADR bolted-splice-0006。
 //! 型は値を持つだけで、断面性能・F・継手の性能・検定比は持たない（導出できる値は保存しない）。
 //! 継手の諸元の規則（nF ≥ 2 など）は計算核の入口が見る。
 
 mod file;
 mod standard;
 
-use std::collections::HashSet;
 use std::fmt;
 
 use crate::h_section::{HSection, HSectionError, HSectionList, ListedHSection, Member};
 use crate::high_strength_bolt::{BoltKind, BoltSize};
+use crate::list::List;
 use crate::quantity::{Force, Length, Moment};
 use crate::steel::SteelClass;
 
-pub use file::SpliceListFile;
+pub use file::SpliceRecord;
 pub use standard::{
     FixedOuterMarks, SectionDims, SpliceKey, StandardSpliceRow, StandardSpliceTable,
     TABLE_CLEARANCE, clearance_shift, rules_origin, standard_row, standard_splice,
@@ -370,11 +370,9 @@ pub struct ForceSet {
     pub n: Option<Force>,
 }
 
-/// 継手（継手リストの 1 行）。
+/// 継手（継手リストの 1 行の入力）。id・名称・備考・詳細の印は一覧の行（[`crate::list::Item`]）が持つ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Splice {
-    /// 継手リストの中で一意な番号。リストに足すときと読むときに [`SpliceList`] が振る
-    pub id: u32,
     pub member: Member,
     pub section: SectionRef,
     /// 母材の級。添板の級も同じ
@@ -388,160 +386,10 @@ pub struct Splice {
     pub flange: FlangeSplice,
     pub web: WebSplice,
     pub forces: Forces,
-    /// 備考
-    pub remark: String,
-    /// 詳細の計算書を付けるかの印
-    pub detailed: bool,
 }
 
-/// 継手リスト。並びがリストの順で、id は一意。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SpliceList {
-    splices: Vec<Splice>,
-}
-
-impl SpliceList {
-    /// 並びのまま継手リストにする。前の継手と重なる id は、並びの全体の最大 + 1 に振り直す
-    /// （重ならない id は変えない）
-    pub fn from_splices(splices: Vec<Splice>) -> Self {
-        let mut list = Self { splices };
-        let mut seen = HashSet::new();
-        for i in 0..list.splices.len() {
-            if !seen.insert(list.splices[i].id) {
-                let id = list.next_id();
-                list.splices[i].id = id;
-                seen.insert(id);
-            }
-        }
-        list
-    }
-
-    pub fn splices(&self) -> &[Splice] {
-        &self.splices
-    }
-
-    /// 継手を末尾に足し、振った id を返す。id は今の最大 + 1（空なら 1）で、`splice.id` を上書きする
-    pub fn add(&mut self, mut splice: Splice) -> u32 {
-        let id = self.next_id();
-        splice.id = id;
-        self.splices.push(splice);
-        id
-    }
-
-    /// id の継手を並びから除き、除いた位置（0 から）と継手を返す。無い id なら何もせず `None`
-    pub fn remove(&mut self, id: u32) -> Option<(usize, Splice)> {
-        let position = self.position(id)?;
-        Some((position, self.splices.remove(position)))
-    }
-
-    /// 除いた継手を並びの `position` に戻し、戻した継手の id を返す。`position` が並びの長さを超えれば末尾に。
-    /// id が今の継手と重なれば、[`Self::add`] と同じく今の最大 + 1 に振り直す（重ならなければ変えない）
-    pub fn restore(&mut self, position: usize, mut splice: Splice) -> u32 {
-        if self.position(splice.id).is_some() {
-            splice.id = self.next_id();
-        }
-        let id = splice.id;
-        self.splices
-            .insert(position.min(self.splices.len()), splice);
-        id
-    }
-
-    /// id の継手を 1 つ前の継手と入れ替える。先頭か無い id なら動かさず `false`
-    pub fn move_up(&mut self, id: u32) -> bool {
-        match self.position(id) {
-            Some(position) if position > 0 => {
-                self.splices.swap(position - 1, position);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// id の継手を 1 つ後ろの継手と入れ替える。末尾か無い id なら動かさず `false`
-    pub fn move_down(&mut self, id: u32) -> bool {
-        match self.position(id) {
-            Some(position) if position + 1 < self.splices.len() => {
-                self.splices.swap(position, position + 1);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// id の継手の備考を替える。無い id なら `false`
-    pub fn set_remark(&mut self, id: u32, remark: String) -> bool {
-        self.splice_mut(id).map(|s| s.remark = remark).is_some()
-    }
-
-    /// id の継手の詳細の計算書の印を替える。無い id なら `false`
-    pub fn set_detailed(&mut self, id: u32, detailed: bool) -> bool {
-        self.splice_mut(id).map(|s| s.detailed = detailed).is_some()
-    }
-
-    /// id の継手の並びの位置
-    fn position(&self, id: u32) -> Option<usize> {
-        self.splices.iter().position(|s| s.id == id)
-    }
-
-    /// id の継手。id を書き換えさせないので外には出さない
-    fn splice_mut(&mut self, id: u32) -> Option<&mut Splice> {
-        self.splices.iter_mut().find(|s| s.id == id)
-    }
-
-    /// 次に振る id。今の最大 + 1（空なら 1）。最大が u32 の上限なら、空いている最小の id
-    fn next_id(&self) -> u32 {
-        let max = self.splices.iter().map(|s| s.id).max().unwrap_or(0);
-        max.checked_add(1).unwrap_or_else(|| {
-            (1..=u32::MAX)
-                .find(|id| self.splices.iter().all(|s| s.id != *id))
-                .expect("継手の数は u32 の上限より少ない")
-        })
-    }
-}
-
-/// 継手リストのファイルを読んだ結果。読めない継手は捨てずに理由を添えて返す。
-#[derive(Debug, Clone, PartialEq)]
-pub struct Loaded {
-    /// 読めた継手の並び（重なった id は振り直したもの）
-    pub list: SpliceList,
-    /// 読めなかった継手。ファイルの中の順
-    pub rejected: Vec<Rejected>,
-}
-
-/// 読めなかった継手。
-#[derive(Debug, Clone, PartialEq)]
-pub struct Rejected {
-    /// ファイルの継手の並びの中の位置（0 から）
-    pub position: usize,
-    /// ファイルに書かれた id。読めなければ `None`
-    pub id: Option<u32>,
-    pub reason: SpliceError,
-}
-
-/// 継手リストのファイル全体を読めない理由。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FileError {
-    /// JSON として読めないか、継手の並びの形でない。中身は読み手の言葉
-    Malformed(String),
-    /// `tool` が高力ボルト継手でないか、`version`・`tool` が無い
-    NotSpliceList,
-    /// 知っている版（1）より新しい版
-    NewerVersion(u64),
-}
-
-impl fmt::Display for FileError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Malformed(detail) => write!(f, "ファイルの形が読めない（{detail}）"),
-            Self::NotSpliceList => f.write_str("継手リストのファイルではない"),
-            Self::NewerVersion(version) => {
-                write!(f, "新しい版（{version}）のファイルで読めない")
-            }
-        }
-    }
-}
-
-impl std::error::Error for FileError {}
+/// 継手リスト。継手を入力に持つ一覧
+pub type SpliceList = List<Splice>;
 
 /// 継手 1 つを読めない理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
