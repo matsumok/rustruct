@@ -8,7 +8,6 @@
 
 use dioxus::prelude::*;
 use rustruct_calc::beam_shear::{Evaluation, Formula, Governing, rounding};
-use rustruct_types::report::{Step, Symbol};
 
 use super::BeamOutcome;
 use crate::inputs::{
@@ -94,7 +93,7 @@ fn percent(ratio: f64) -> f64 {
     ratio * 100.0
 }
 
-/// 欄に出す字。画面の途中の値と計算書の同じ量の行は、この 1 か所から書く。評価に無い欄（適用式に無い強度）は None
+/// 欄に出す字。画面の途中の値と計算書の同じ量の行（`report.rs` の対応表）は、この 1 か所から書く。評価に無い欄（適用式に無い強度）は None
 pub(super) fn screen_text(field: Intermediate, evaluation: &Evaluation) -> Option<String> {
     use Intermediate as I;
     Some(match field {
@@ -115,22 +114,6 @@ pub(super) fn screen_text(field: Intermediate, evaluation: &Evaluation) -> Optio
         I::Qsu => report_number(evaluation.qsu().as_kn()),
         I::Governing => evaluation.governing().name().into(),
     })
-}
-
-/// 計算書の計算の行 `step` が画面の途中の値の欄（Mu上・Mu下・Qd_Mu・Qsu）に当たるなら、その欄の字（[`screen_text`]）。
-/// 当たる欄は行の記号で決める
-pub(super) fn screen_text_of_step(step: &Step, evaluation: &Evaluation) -> Option<String> {
-    use Intermediate as I;
-    let symbol = step.symbol()?;
-    let field = [
-        (Symbol::with_sub("M", "u上"), I::MuTop),
-        (Symbol::with_sub("M", "u下"), I::MuBottom),
-        (Symbol::with_sub("Q", "d,Mu"), I::QdMu),
-        (Symbol::with_sub("Q", "su"), I::Qsu),
-    ]
-    .into_iter()
-    .find_map(|(own, field)| (own == symbol).then_some(field))?;
-    screen_text(field, evaluation)
 }
 
 /// 欄に出す字の記録。結果が無ければどの欄も決めず、Sheet が「—」を出す

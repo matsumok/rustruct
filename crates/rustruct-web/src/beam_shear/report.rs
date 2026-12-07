@@ -13,13 +13,13 @@
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::beam_shear::{Clearance, Evaluation};
+use rustruct_calc::beam_shear::{Clearance, Evaluation, MU_BOTTOM, MU_TOP, QD_MU, QSU};
 use rustruct_types::beam_shear::{CheckedBeam, LayerCounts};
 use rustruct_types::quantity::Area;
-use rustruct_types::report::{Expr, Row, Stage, Step};
+use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
 
 use super::figure::SectionFigure;
-use super::intermediate::screen_text_of_step;
+use super::intermediate::{Intermediate, screen_text};
 use super::{BeamField, BeamInputs, BeamOutcome, Group, Groups, ResultFigure, groups, ratio_text};
 use crate::inputs::{Field, Kind, Row as SheetRow};
 use crate::number::report_number;
@@ -139,6 +139,21 @@ fn stage_lines(stage: &Stage, evaluation: &Evaluation) -> (String, Vec<CalcLine>
         }
     }
     (stage.name.clone(), lines, notes)
+}
+
+/// 計算書の行の記号と、同じ量の画面の途中の値の欄。記号は計算核の定数
+const ON_SCREEN: [(Symbol, Intermediate); 4] = [
+    (MU_TOP, Intermediate::MuTop),
+    (MU_BOTTOM, Intermediate::MuBottom),
+    (QD_MU, Intermediate::QdMu),
+    (QSU, Intermediate::Qsu),
+];
+
+/// 計算の行 `step` が画面の途中の値の欄に当たるなら、その欄の字（[`screen_text`]）
+fn screen_text_of_step(step: &Step, evaluation: &Evaluation) -> Option<String> {
+    let symbol = step.symbol()?;
+    let (_, field) = ON_SCREEN.into_iter().find(|(own, _)| *own == symbol)?;
+    screen_text(field, evaluation)
 }
 
 /// 途中の行: 式の欄に記号の式と数値の式（定数だけの行は無し）、値の欄に有効 4 桁
