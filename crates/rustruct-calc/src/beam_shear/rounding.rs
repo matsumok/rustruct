@@ -17,6 +17,6 @@ pub const PW_PERCENT: Rounding = Rounding::significant(4, Mode::HalfEven);
 pub use rustruct_types::rounding_rules::REPORT_VALUE;
 
 /// 主筋のあきと必要なあきの表示（計算書の知らせ）。小数 1 桁に 0 の向きへ切り捨て。足りるかもこの値で比べる
-/// （`Clearance::is_short`）ので、知らせの字と判定が食い違わない。決めたのは ADR beam-shear-0004 で、向きは本人の
-/// 確認待ちのエージェントの判断
+/// （`Clearance::is_short`）ので、知らせの字と判定が食い違わない。決めたのは ADR beam-shear-0004（向きは 2026-12-08 に
+/// 本人が決めた）
 pub const CLEARANCE: Rounding = Rounding::places(1, Mode::Down);
