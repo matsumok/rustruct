@@ -12,9 +12,8 @@ use rustruct_calc::beam_shear::{
     Evaluation, Failure, Formula, Governing, Judgement, RATIO_LIMIT, Side, Strength, evaluate,
     judge, rounding,
 };
-use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, StirrupBar, Ulbon};
 use rustruct_types::quantity::{Force, Length, Stress};
-use rustruct_types::rebar::BarDesignation;
 use rustruct_types::report::Row;
 
 /// 元の計算との相対の許容
@@ -204,6 +203,7 @@ fn case_c() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.stirrups.pitch = Length::mm(75.0)
         }),
         Expected {
@@ -273,6 +273,7 @@ fn sigma_wy_is_the_kind_f() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub785;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.stirrups.pitch = Length::mm(75.0)
         }),
         Expected {
@@ -583,6 +584,7 @@ fn ub_corner_split_takes_two_bars() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.main_bars.bottom.first = 3.0;
             i.main_bars.dt1_bottom = Length::mm(40.0);
             i.main_bars.dcs = Some(Length::mm(40.0))
@@ -635,6 +637,7 @@ fn ub_v_notch_split() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.main_bars.dcs = Some(Length::mm(13.0));
             i.main_bars.dt1_bottom = Length::mm(200.0)
         }),
@@ -684,6 +687,7 @@ fn ub_second_layer_within_quarter_depth() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.main_bars.bottom.first = 5.0;
             i.main_bars.bottom.second = 3.0
         }),
@@ -709,6 +713,7 @@ fn ub_second_layer_beyond_quarter_depth() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.main_bars.bottom.first = 5.0;
             i.main_bars.bottom.second = 3.0;
             i.depth = Length::mm(500.0)
@@ -735,6 +740,7 @@ fn sigma_wy_override() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.stirrups.sigma_wy = Some(Stress::n_per_mm2(500.0))
         }),
         Expected {
@@ -759,7 +765,7 @@ fn pw_lower_bound() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
-            i.stirrups.designation = BarDesignation::D10;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U10);
             i.stirrups.pitch = Length::mm(200.0)
         }),
         Expected {
@@ -784,6 +790,7 @@ fn pw_upper_bound() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.stirrups.legs = 4.0;
             i.stirrups.pitch = Length::mm(50.0)
         }),
@@ -838,6 +845,7 @@ fn ub_k3_not_capped() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             i.main_bars.top.first = 8.0;
             i.main_bars.top.second = 4.0;
             i.main_bars.bottom.first = 4.0;

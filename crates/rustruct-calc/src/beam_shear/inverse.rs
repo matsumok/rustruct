@@ -3,8 +3,7 @@
 //! 候補は全部を計算して表にする。候補ごとの計算は [`evaluate`] で、「満たす」は [`Evaluation::judgement_with`]
 //! （[`judge`](super::judge) の上限 = 目標値）から出す。画面・計算書の判定と同じ関数なので、判断が分かれない。
 
-use rustruct_types::beam_shear::table::ulbon_names;
-use rustruct_types::beam_shear::{BeamBarKind, BeamInput, CheckedBeam};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, CheckedBeam, StirrupBar, Ulbon};
 use rustruct_types::quantity::{Length, Stress};
 use rustruct_types::rebar::BarDesignation;
 
@@ -231,7 +230,7 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
             let legs = plan.legs.count(top);
             let mut input = beam.input().clone();
             input.stirrups.kind = plan.kind;
-            input.stirrups.designation = BarDesignation::D13;
+            input.stirrups.designation = plan_bar(plan.kind);
             input.stirrups.legs = f64::from(legs);
             input.stirrups.pitch = plan.pitch;
             let name = format!(
@@ -245,15 +244,20 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
         .collect())
 }
 
+/// 候補のあばら筋の呼び名。径 13 で、種類が UB で始まればウルボンの U13、ほかは異形棒鋼の D13
+fn plan_bar(kind: BeamBarKind) -> StirrupBar {
+    if kind.is_ulbon() {
+        StirrupBar::Ulbon(Ulbon::U13)
+    } else {
+        StirrupBar::Deformed(BarDesignation::D13)
+    }
+}
+
 /// あばら筋の呼び名の表示。径 13 で、UB は U13、SPR は T13、ほかは D13
 fn stirrup_designation_name(kind: BeamBarKind) -> String {
     match Formula::of(kind) {
-        Formula::PlasticUb => ulbon_names()
-            .find(|name| name.ends_with("13"))
-            .expect("ウルボンの表に U13")
-            .to_string(),
         Formula::PlasticSpr => "T13".to_string(),
-        Formula::TrussArch => BarDesignation::D13.name().to_string(),
+        Formula::PlasticUb | Formula::TrussArch => plan_bar(kind).name().to_string(),
     }
 }
 

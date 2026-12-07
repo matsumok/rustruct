@@ -63,34 +63,84 @@ pub struct StirrupRow {
     pub outer_diameter: Length,
 }
 
-/// ウルボンの呼び名の表。呼び名の数が同じ異形棒鋼の呼び名（U10 は D10、U13 は D13）→ 呼び名・断面積 mm²・最外径 mm
-const ULBON_TABLE: [(BarDesignation, &str, f64, f64); 2] = [
-    (BarDesignation::D10, "U10", 90.0, 11.1),
-    (BarDesignation::D13, "U13", 125.0, 13.1),
+/// ウルボンの呼び名（U10・U13）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ulbon {
+    U10,
+    U13,
+}
+
+/// ウルボンの呼び名の表。呼び名 → 名・断面積 mm²・最外径 mm
+const ULBON_TABLE: [(Ulbon, &str, f64, f64); 2] = [
+    (Ulbon::U10, "U10", 90.0, 11.1),
+    (Ulbon::U13, "U13", 125.0, 13.1),
 ];
+
+impl Ulbon {
+    /// 表の順（U10・U13）
+    pub fn all() -> impl Iterator<Item = Self> {
+        ULBON_TABLE.iter().map(|row| row.0)
+    }
+
+    /// 名（U10・U13）
+    pub fn name(self) -> &'static str {
+        self.row().1
+    }
+
+    fn row(self) -> &'static (Ulbon, &'static str, f64, f64) {
+        ULBON_TABLE
+            .iter()
+            .find(|row| row.0 == self)
+            .expect("ウルボンの呼び名は表に載る")
+    }
+}
 
 /// ウルボンの呼び名の表の呼び名（U10・U13）
 pub fn ulbon_names() -> impl Iterator<Item = &'static str> {
-    ULBON_TABLE.iter().map(|row| row.1)
+    Ulbon::all().map(Ulbon::name)
 }
 
-/// あばら筋の行。種類の頭が UB ならウルボンの呼び名の表（呼び名は数の同じ異形棒鋼の呼び名で引く。U13 は D13）、
-/// ほかは異形棒鋼の呼び名の表。表に無い呼び名は `None`
-pub fn stirrup(kind: BeamBarKind, designation: BarDesignation) -> Option<StirrupRow> {
-    if kind.is_ulbon() {
-        ULBON_TABLE
-            .iter()
-            .find(|row| row.0 == designation)
-            .map(|&(_, _, area, outer)| StirrupRow {
+/// あばら筋の呼び名。異形棒鋼の呼び名か、ウルボンの呼び名
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StirrupBar {
+    /// 異形棒鋼の呼び名（表にあるのは D10〜D51）
+    Deformed(BarDesignation),
+    /// ウルボンの呼び名
+    Ulbon(Ulbon),
+}
+
+impl StirrupBar {
+    /// 名（D13、U13 など）
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Deformed(designation) => designation.name(),
+            Self::Ulbon(ulbon) => ulbon.name(),
+        }
+    }
+}
+
+/// あばら筋の行。種類が UB で始まればウルボンの呼び名の表、ほかは異形棒鋼の呼び名の表から引く。種類と合わない
+/// 表の呼び名（UB と D13、SD295 と U13）と、表に無い呼び名は `None`
+pub fn stirrup(kind: BeamBarKind, bar: StirrupBar) -> Option<StirrupRow> {
+    match (kind.is_ulbon(), bar) {
+        (true, StirrupBar::Ulbon(ulbon)) => {
+            let &(_, _, area, outer) = ulbon.row();
+            Some(StirrupRow {
                 area: Area::mm2(area),
                 outer_diameter: Length::mm(outer),
             })
-    } else {
-        bar(designation).map(|row| StirrupRow {
-            area: row.area,
-            outer_diameter: row.outer_diameter,
-        })
+        }
+        (false, StirrupBar::Deformed(designation)) => bar_row(designation),
+        _ => None,
     }
+}
+
+/// 異形棒鋼の呼び名の表から、あばら筋の行
+fn bar_row(designation: BarDesignation) -> Option<StirrupRow> {
+    bar(designation).map(|row| StirrupRow {
+        area: row.area,
+        outer_diameter: row.outer_diameter,
+    })
 }
 
 /// 鉄筋の種類の表の 1 行

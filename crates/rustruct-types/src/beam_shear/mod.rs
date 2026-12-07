@@ -15,7 +15,7 @@ use crate::concrete::{Concrete, ConcreteKind};
 use crate::quantity::{Force, Length, Stress};
 use crate::rebar::BarDesignation;
 
-pub use table::BeamBarKind;
+pub use table::{BeamBarKind, StirrupBar, Ulbon};
 
 /// 梁 1 本の入力（確かめる前）。案の保存の単位の、名称と 1 段目の上限本数を含む
 #[derive(Debug, Clone, PartialEq)]
@@ -89,8 +89,8 @@ pub struct SlabBars {
 pub struct Stirrups {
     /// 種類。21 種から。頭で適用式が決まる
     pub kind: BeamBarKind,
-    /// 呼び名。種類の頭が UB なら U10・U13（数の同じ D10・D13 で持つ）
-    pub designation: BarDesignation,
+    /// 呼び名。種類が UB で始まればウルボンの U10・U13、ほかは異形棒鋼の D10〜D51
+    pub designation: StirrupBar,
     /// 脚数
     pub legs: f64,
     /// ピッチ
@@ -187,9 +187,9 @@ pub enum Reason {
     NotBelowHalfDepth,
     /// b/2 以上
     NotBelowHalfWidth,
-    /// 異形棒鋼の呼び名の表に無い呼び名
+    /// 異形棒鋼の呼び名の表に無い呼び名（あばら筋ではウルボンの呼び名を含む）
     NotInBarTable,
-    /// あばら筋の種類の頭が UB で、ウルボンの呼び名の表に無い呼び名
+    /// あばら筋の種類が UB で始まり、呼び名がウルボンの呼び名の表に無い（異形棒鋼の呼び名を含む）
     NotInUlbonTable,
     /// 上限強度の倍率の無い種類（主筋・スラブ筋）
     NoUpperFactor,
@@ -445,8 +445,8 @@ fn in_bar_table(designation: BarDesignation) -> Option<Reason> {
         .then_some(Reason::NotInBarTable)
 }
 
-/// あばら筋の呼び名: 種類で選んだ表（[`table::stirrup`]）にある
-fn stirrup_designation(kind: BeamBarKind, designation: BarDesignation) -> Option<Reason> {
+/// あばら筋の呼び名: 種類で選んだ表（[`table::stirrup`]）にある。種類と合わない表の呼び名も、種類の表から選ぶ理由
+fn stirrup_designation(kind: BeamBarKind, designation: StirrupBar) -> Option<Reason> {
     table::stirrup(kind, designation).is_none().then(|| {
         if kind.is_ulbon() {
             Reason::NotInUlbonTable
