@@ -312,55 +312,6 @@ fn case_e() {
     );
 }
 
-/// C のあばら筋を UB785: σwy は種類の F の 785
-#[test]
-fn sigma_wy_is_the_kind_f() {
-    assert_case(
-        evaluated(|i| {
-            i.stirrups.kind = BeamBarKind::Ub785;
-            i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
-            i.stirrups.pitch = Length::mm(75.0)
-        }),
-        Expected {
-            formula: Formula::PlasticUb,
-            mu_top: 1269.54608625,
-            mu_bottom: 649.54305,
-            qd_mu: 319.848189375,
-            side: Side::Bottom,
-            strength: Pair::Plastic(1779.4291021923689, 1122.9013552725023),
-            qsu: 1122.9013552725023,
-            governing: Governing::QBu,
-            ratio: 0.37522467369079826,
-            judgement: Judgement::Pass,
-            fc_note: false,
-        },
-    );
-}
-
-/// B のあばら筋を SPR685: σwy は種類の F の 685
-#[test]
-fn spr685_takes_its_f() {
-    assert_case(
-        evaluated(|i| {
-            i.stirrups.kind = BeamBarKind::Spr685;
-            i.stirrups.legs = 4.0
-        }),
-        Expected {
-            formula: Formula::PlasticSpr,
-            mu_top: 1269.54608625,
-            mu_bottom: 649.54305,
-            qd_mu: 319.848189375,
-            side: Side::Bottom,
-            strength: Pair::Plastic(2090.6339999999996, 1390.565065551604),
-            qsu: 1390.565065551604,
-            governing: Governing::QBu,
-            ratio: 0.2974029264351359,
-            judgement: Judgement::Pass,
-            fc_note: false,
-        },
-    );
-}
-
 /// B の Fc 70: 塑性理論の式の適用範囲の外の注記
 #[test]
 fn fc_70_plastic_has_a_note() {

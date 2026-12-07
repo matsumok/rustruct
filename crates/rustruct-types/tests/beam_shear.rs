@@ -113,6 +113,41 @@ fn main_bars_need_an_upper_factor() {
     );
 }
 
+/// あばら筋の種類は SD295・SPR785・UB1275 の 3 種だけ。外の種類は種類の欄の理由で返す
+#[test]
+fn stirrup_kind_outside_the_three_is_rejected() {
+    for kind in [BeamBarKind::Sd345, BeamBarKind::Ub785, BeamBarKind::Spr685] {
+        assert_eq!(
+            invalid(|i| {
+                i.stirrups.kind = kind;
+                if kind.is_ulbon() {
+                    i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
+                }
+            }),
+            one(Field::StirrupKind, Reason::NotStirrupKind),
+            "{}",
+            kind.symbol()
+        );
+    }
+}
+
+/// 3 種はどれも入口を通る（UB1275 は呼び名がウルボンのとき）
+#[test]
+fn the_three_stirrup_kinds_pass() {
+    assert_eq!(
+        table::STIRRUP_KINDS,
+        [BeamBarKind::Sd295, BeamBarKind::Spr785, BeamBarKind::Ub1275]
+    );
+    for kind in table::STIRRUP_KINDS {
+        let mut input = input_a();
+        input.stirrups.kind = kind;
+        if kind.is_ulbon() {
+            input.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
+        }
+        assert!(input.check().is_ok(), "{}", kind.symbol());
+    }
+}
+
 #[test]
 fn ulbon_stirrups_reject_d16() {
     assert_eq!(
@@ -265,7 +300,7 @@ fn switching_kind_moves_the_reason_to_the_size() {
     let mut input = input_a();
     input.stirrups.designation = StirrupBar::Deformed(BarDesignation::D16);
     assert!(input.check().is_ok());
-    input.stirrups.kind = BeamBarKind::Ub785;
+    input.stirrups.kind = BeamBarKind::Ub1275;
     assert_eq!(
         input.check().unwrap_err(),
         one(Field::StirrupDesignation, Reason::NotInUlbonTable)
@@ -290,6 +325,10 @@ fn reason_text_has_no_field_name() {
 fn reason_text_from_the_tables() {
     assert_eq!(Reason::NotInBarTable.to_string(), "D10〜D51 から選ぶ");
     assert_eq!(Reason::NotInUlbonTable.to_string(), "U10・U13 から選ぶ");
+    assert_eq!(
+        Reason::NotStirrupKind.to_string(),
+        "SD295・SPR785・UB1275 から選ぶ"
+    );
     assert_eq!(
         Reason::NoUpperFactor.to_string(),
         "上限強度の倍率のある種類（SR235〜SD490）から選ぶ"
