@@ -29,6 +29,8 @@ pub(super) struct EndBars {
 pub(super) struct Flexure {
     /// スラブ筋の断面積、Mu（上・下）、Qd_Mu の段
     pub stages: Vec<Stage>,
+    /// スラブ筋の断面積の行
+    pub slab_area: Step,
     /// 主筋の直径 db（呼び名の数）
     pub db: f64,
     /// 主筋の周長
@@ -240,6 +242,7 @@ pub(super) fn flexure(beam: &CheckedBeam) -> Flexure {
 
     Flexure {
         stages: vec![slab_stage, mu_stage, qd_stage],
+        slab_area,
         db,
         phi1,
         db_max,

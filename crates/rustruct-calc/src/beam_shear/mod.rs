@@ -17,8 +17,8 @@ mod sym;
 use std::fmt;
 
 use rustruct_types::beam_shear::{BeamBarKind, CheckedBeam, Ends};
-use rustruct_types::quantity::{Force, Moment};
-use rustruct_types::report::{Expr, Row, Stage, Step};
+use rustruct_types::quantity::{Area, Force, Moment};
+use rustruct_types::report::{Expr, Row, Stage, Step, Verdict};
 
 pub use inverse::{Candidate, DEFAULT_TARGET, Inverse, Stop, Unknown, invert};
 pub use judge::{Failure, Judgement, RATIO_LIMIT, judge};
@@ -140,6 +140,7 @@ impl fmt::Display for FcOutsideRange {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evaluation {
     formula: Formula,
+    slab_area: Area,
     mu_top: Moment,
     mu_bottom: Moment,
     qd_mu: Force,
@@ -157,6 +158,11 @@ impl Evaluation {
     /// 適用式
     pub fn formula(&self) -> Formula {
         self.formula
+    }
+
+    /// スラブ筋の断面積 as
+    pub fn slab_area(&self) -> Area {
+        self.slab_area
     }
 
     /// Mu上（上端引張、スラブ筋を含む）
@@ -214,7 +220,8 @@ impl Evaluation {
         self.fc_outside_range
     }
 
-    /// 計算書の段: スラブ筋の断面積、Mu（上・下）、Qd_Mu、Qsu、検定値
+    /// 計算書の段: スラブ筋の断面積、Mu（上・下）、Qd_Mu、Qsu、検定値。検定値の行は答えの行の印（`Step::is_result`）を
+    /// 持ち、検定値の段の最後は判定の行（`Row::Verdict`、[`judge`] の結果）
     pub fn stages(&self) -> &[Stage] {
         &self.stages
     }
@@ -244,7 +251,8 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
     let ratio_step = Step::new(
         "検定値",
         sym::leaf(&n) * sym::leaf(&flexure.qd_mu) / (sym::leaf(&shear.qsu) - qo_leaf()),
-    );
+    )
+    .as_result();
     let mut check_rows = vec![Row::Step(n), Row::Step(required)];
     // Qsu = Qo ちょうどは ∞。判定と同じく力の型で比べる
     let ratio = if qsu == qo {
@@ -256,7 +264,10 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
         ratio
     };
     let judgement = judge(qsu, qo, ratio, RATIO_LIMIT);
-    check_rows.push(Row::Note(format!("判定: {judgement}")));
+    check_rows.push(Row::Verdict(match judgement {
+        Judgement::Pass => Verdict::pass("判定"),
+        Judgement::Fail(failure) => Verdict::fail("判定", failure.to_string()),
+    }));
 
     let mut shear_rows = shear.rows;
     if let Some(note) = fc_outside_range {
@@ -268,6 +279,7 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
 
     Evaluation {
         formula,
+        slab_area: Area::mm2(flexure.slab_area.value()),
         mu_top: Moment::knm(flexure.mu_top.value()),
         mu_bottom: Moment::knm(flexure.mu_bottom.value()),
         qd_mu: Force::kn(flexure.qd_mu.value()),

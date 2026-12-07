@@ -334,7 +334,8 @@ fn superscript(exponent: i32) -> String {
         .collect()
 }
 
-/// 計算の 1 行: 名前、記号、単位、式。値は式から求める（別に持たないので食い違わない）。
+/// 計算の 1 行: 名前、記号、単位、式と、Tool の答えの行の印（[`Step::as_result`]）。値は式から求める（別に持たない
+/// ので食い違わない）。
 /// 作るのは [`Step::new`] だけで、作った後に式を差し替えられない。
 ///
 /// ```compile_fail
@@ -348,6 +349,7 @@ pub struct Step {
     symbol: Option<Symbol>,
     unit: Option<&'static str>,
     expr: Expr,
+    result: bool,
 }
 
 impl Step {
@@ -357,6 +359,7 @@ impl Step {
             symbol: None,
             unit: None,
             expr,
+            result: false,
         }
     }
 
@@ -372,6 +375,19 @@ impl Step {
             unit: Some(unit),
             ..self
         }
+    }
+
+    /// Tool の答えの行の印を付ける（梁のせん断保証設計の検定値）。計算書はこの行の値を画面の答えと同じ字で書く
+    pub fn as_result(self) -> Self {
+        Self {
+            result: true,
+            ..self
+        }
+    }
+
+    /// Tool の答えの行か
+    pub fn is_result(&self) -> bool {
+        self.result
     }
 
     pub fn name(&self) -> &str {
@@ -481,11 +497,56 @@ impl Check {
     }
 }
 
+/// 判定の結論の 1 行: 名前、可否、否のわけ。可否は Tool の判定の関数の結果をそのまま持ち、両辺から求め直さない
+/// （両辺を比べる行は [`Check`]）。作るのは [`Verdict::pass`] と [`Verdict::fail`] だけ
+#[derive(Clone, Debug, PartialEq)]
+pub struct Verdict {
+    name: String,
+    passes: bool,
+    reason: Option<String>,
+}
+
+impl Verdict {
+    /// 可の判定の行
+    pub fn pass(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            passes: true,
+            reason: None,
+        }
+    }
+
+    /// 否の判定の行と、そのわけ
+    pub fn fail(name: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            passes: false,
+            reason: Some(reason.into()),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// 可か
+    pub fn passes(&self) -> bool {
+        self.passes
+    }
+
+    /// 否のわけ。可なら無し
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
+}
+
 /// 計算書の段の 1 行
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Step(Step),
     Check(Check),
+    /// 判定の結論（Tool の判定の関数の結果）
+    Verdict(Verdict),
     /// 地の文の注記
     Note(String),
 }
