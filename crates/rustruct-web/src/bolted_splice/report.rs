@@ -4,7 +4,7 @@
 //!
 //! 計算の段は計算核の `stages()` をそのまま書き、ページで計算し直さない。計算の行は名前（記号・単位）・式・値の
 //! 3 つの欄で、式は同じ式の木（`Expr`）から記号の式と数値の式を MathML に書く（[`crate::mathml`]）。式の中の値と
-//! 途中の行の値は有効 4 桁（`rounding::REPORT_VALUE`）で、末尾の 0 を落とす（入れた値は入れたとおりに出る）。
+//! 途中の行の値は有効 4 桁（`rounding::REPORT_VALUE`）で、末尾の 0 を落とす（入れた値は入れたとおりに出る。`crate::number`）。
 //! 画面の結果の表に出る量（結果の行）は、値の欄に画面の表と同じ単位と字を書き、計算核の単位の値は式の最後の行に
 //! 書く。単位は名前の欄に括弧で書き、数に付けない（ADR site-0006 の例外）。
 //!
@@ -25,6 +25,7 @@ use super::{
     BoltedSpliceOutcome, Dimension, FigureBlock, MEMBERS, SpliceField, SpliceSolution, designation,
     millimetres,
 };
+use crate::number::report_number;
 use crate::table::{
     Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn, VERDICT_NG, VERDICT_OK,
 };
@@ -462,22 +463,6 @@ fn JointSpecs(splice: Splice) -> Element {
             }
         }
     }
-}
-
-/// 計算の行の値の書き方: 有効 4 桁（規則 A）に丸め、小数の末尾の 0 と小数点を落とす。入れた値（400、13）は
-/// 入れたとおりに出る。E の数は仮数の末尾の 0 を落とす
-pub(super) fn report_number(value: f64) -> String {
-    let text = significant(rounding::REPORT_VALUE.apply(value), 4);
-    let (mantissa, exponent) = match text.find('E') {
-        Some(at) => text.split_at(at),
-        None => (text.as_str(), ""),
-    };
-    let mantissa = if mantissa.contains('.') {
-        mantissa.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        mantissa
-    };
-    format!("{mantissa}{exponent}")
 }
 
 /// 計算の 1 行を描く形

@@ -67,14 +67,14 @@ fn page_text(change: impl FnOnce(&mut BeamInputs)) -> String {
 }
 
 /// 入力を打った後のページの、入力の組ごとの段落（理由・警告と、組の下の結果や逆算）。組は断面と Fc、主筋、
-/// スラブ筋、あばら筋、長さと端の条件と Qo、逆算の順
+/// スラブ筋、あばら筋、長さと端の条件と Qo、途中の値（読むだけの欄の Sheet）、逆算の順
 fn group_paragraphs(change: impl FnOnce(&mut BeamInputs)) -> Vec<Vec<String>> {
     let html = render_path_with("/tools/beam-shear", inputs(change));
     let groups: Vec<Vec<String>> = input_groups(element(&html, "main"))
         .into_iter()
         .map(paragraphs)
         .collect();
-    assert_eq!(groups.len(), 6, "入力の組が 6 つでない: {html}");
+    assert_eq!(groups.len(), 7, "入力の組が 7 つでない: {html}");
     groups
 }
 
@@ -557,7 +557,7 @@ fn the_stirrup_inverse_with_different_first_layers_says_why_it_stops() {
     assert!(!text.contains("あばら筋の候補"), "{text}");
 }
 
-/// 目標値は 0 より大きい数。0 なら計算核が止め、目標値の欄にわけを出す
+/// 目標値は 0 より大きい数。0 なら計算核が止め、目標値の欄にわけを出す。逆算の組は 7 つ目（入力の 5 つ、途中の値の次）
 #[test]
 fn a_zero_target_names_the_reason_on_the_target_field() {
     let mut inverse = InverseInputs::default();
@@ -568,7 +568,7 @@ fn a_zero_target_names_the_reason_on_the_target_field() {
         .map(paragraphs)
         .collect();
     assert!(
-        groups[5]
+        groups[6]
             .iter()
             .any(|p| p == "目標値: 0 より大きい値を入れる"),
         "{groups:?}"
@@ -829,29 +829,13 @@ fn adopting_a_repicked_candidate_writes_its_fields_and_ratio() {
 }
 
 // 途中の値（Issue #268）。期待値は仕様 #253 の受け入れの条件の A〜C の値（元の計算の値）と、pw は Tool の表の断面積
-// から手で求めた値。表示は有効 4 桁（`rounding::REPORT_VALUE`、計算書の途中の行と同じ）
+// から手で求めた値。字は計算書の途中の行と同じ（有効 4 桁に丸めて末尾の 0 を落とす）で、pw は % で書く
 
-use numerus::significant;
-use rustruct_calc::beam_shear::{Evaluation, Governing, Side, Strength, rounding};
+use rustruct_calc::beam_shear::{Evaluation, rounding};
+use rustruct_web::trimmed_number;
 
-/// 途中の値の表の見出し
+/// 途中の値の見出し
 const INTERMEDIATE_HEADING: &str = "途中の値";
-
-/// 途中の値の表の 1 行の見え方: 行の名、値の字（小数点を揃える数字幅の空白は除く）、印の字
-#[derive(Debug, PartialEq)]
-struct Line {
-    name: String,
-    value: String,
-    mark: String,
-}
-
-fn line(name: &str, value: &str, mark: &str) -> Line {
-    Line {
-        name: name.into(),
-        value: value.into(),
-        mark: mark.into(),
-    }
-}
 
 /// 途中の値の一まとまり（見出しが「途中の値」の `section`）
 fn intermediate_block(html: &str) -> &str {
@@ -863,81 +847,91 @@ fn intermediate_block(html: &str) -> &str {
     blocks[0]
 }
 
-/// 途中の値の表の本体の行。列は名・値・印
-fn intermediate_lines(change: impl FnOnce(&mut BeamInputs)) -> Vec<Line> {
-    let html = render_path_with("/tools/beam-shear", inputs(change));
-    rustruct_web::markup::elements(element(intermediate_block(&html), "tbody"), "tr")
+/// 途中の値の読むだけの欄（`output`）の、欄の名前（`aria-label`）と値の字。Sheet の並びの順
+fn intermediate_fields(html: &str) -> Vec<(String, String)> {
+    rustruct_web::markup::elements(intermediate_block(html), "output")
         .into_iter()
-        .map(|row| {
-            let cells = rustruct_web::markup::elements(row, "td");
-            assert_eq!(cells.len(), 3, "列が名・値・印でない: {row}");
-            Line {
-                name: text_of(cells[0]),
-                value: text_of(cells[1]).replace('\u{2007}', ""),
-                mark: text_of(cells[2]),
-            }
+        .map(|output| {
+            let tag = &rustruct_web::markup::tags(output)[0];
+            let label = tag
+                .get("aria-label")
+                .expect("読むだけの欄の名前")
+                .trim_matches('"')
+                .to_string();
+            (label, text_of(output))
         })
         .collect()
 }
 
+fn intermediate_of(change: impl FnOnce(&mut BeamInputs)) -> Vec<(String, String)> {
+    intermediate_fields(&render_path_with("/tools/beam-shear", inputs(change)))
+}
+
+fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
 /// A（トラス・アーチの式）: Mu上 1269.54608625 → 1,270、Mu下 649.54305 → 649.5、Qd_Mu 319.848189375 → 319.8、
-/// 側 下端、pw 2·127/(500·100) = 0.00508 → 0.005080、Vu 834.0428256959989 → 834.0 が Vbu 871.8646501856482 → 871.9
-/// 以下なので Vu に「決定」、Qsu 834.0、Qo 100.0
+/// 側 下端、pw 2·127/(500·100) = 0.508%、Qo 100、Vu 834.0428256959989 → 834、Vbu 871.8646501856482 → 871.9、
+/// Vu ≦ Vbu なので Qsu 834 を決めたのは Vu
 #[test]
 fn a_shows_the_values_on_the_way_with_vu_governing() {
     assert_eq!(
-        intermediate_lines(|_| {}),
-        [
-            line("Mu上（kN·m）", "1,270", ""),
-            line("Mu下（kN·m）", "649.5", ""),
-            line("Qd_Mu（kN）", "319.8", ""),
-            line("側", "下端", ""),
-            line("pw", "0.005080", ""),
-            line("Vu（kN）", "834.0", "決定"),
-            line("Vbu（kN）", "871.9", ""),
-            line("Qsu（kN）", "834.0", ""),
-            line("Qo（kN）", "100.0", ""),
-        ]
+        intermediate_of(|_| {}),
+        fields(&[
+            ("Mu上（kN·m）", "1,270"),
+            ("Mu下（kN·m）", "649.5"),
+            ("Qd_Mu（kN）", "319.8"),
+            ("側", "下端"),
+            ("pw（%）", "0.508"),
+            ("Qo（kN）", "100"),
+            ("Vu（kN）", "834"),
+            ("Vbu（kN）", "871.9"),
+            ("Qsu（kN）", "834"),
+            ("決定", "Vu"),
+        ])
     );
 }
 
-/// B（SPR785 4 本）: Q_SU 2090.6339999999996 → 2,091、Q_BU 1390.565065551604 → 1,391 で小さい Q_BU に「決定」。
-/// pw 4·127/(500·100) = 0.01016
+/// B（SPR785 4 本）: Q_SU 2090.6339999999996 → 2,091、Q_BU 1390.565065551604 → 1,391 で、小さい Q_BU が決定。
+/// pw 4·127/(500·100) = 1.016%
 #[test]
 fn b_shows_q_su_and_q_bu_with_q_bu_governing() {
     assert_eq!(
-        intermediate_lines(b)[4..8],
-        [
-            line("pw", "0.01016", ""),
-            line("Q_SU（kN）", "2,091", ""),
-            line("Q_BU（kN）", "1,391", "決定"),
-            line("Qsu（kN）", "1,391", ""),
-        ]
+        intermediate_of(b)[4..],
+        fields(&[
+            ("pw（%）", "1.016"),
+            ("Qo（kN）", "100"),
+            ("Q_SU（kN）", "2,091"),
+            ("Q_BU（kN）", "1,391"),
+            ("Qsu（kN）", "1,391"),
+            ("決定", "Q_BU"),
+        ])
     );
 }
 
-/// C（UB1275 U13 @75）: Q_SU 2003.705278683286 → 2,004、Q_BU 1122.9013552725023 → 1,123 で小さい Q_BU に「決定」。
-/// pw 2·125/(500·75) = 0.0066666… → 0.006667
+/// C（UB1275 U13 @75）: Q_SU 2003.705278683286 → 2,004、Q_BU 1122.9013552725023 → 1,123 で、小さい Q_BU が決定。
+/// pw 2·125/(500·75) = 0.66666…% → 0.6667
 #[test]
 fn c_shows_q_su_and_q_bu_with_q_bu_governing() {
     assert_eq!(
-        intermediate_lines(c)[4..8],
-        [
-            line("pw", "0.006667", ""),
-            line("Q_SU（kN）", "2,004", ""),
-            line("Q_BU（kN）", "1,123", "決定"),
-            line("Qsu（kN）", "1,123", ""),
-        ]
+        intermediate_of(c)[4..],
+        fields(&[
+            ("pw（%）", "0.6667"),
+            ("Qo（kN）", "100"),
+            ("Q_SU（kN）", "2,004"),
+            ("Q_BU（kN）", "1,123"),
+            ("Qsu（kN）", "1,123"),
+            ("決定", "Q_BU"),
+        ])
     );
 }
 
-/// 計算核の値を有効 4 桁で書いた字
-fn shown_value(value: f64) -> String {
-    significant(rounding::REPORT_VALUE.apply(value), 4)
-}
-
-/// 表の値と印は、同じ入力の計算核の `Evaluation` の値と決定のまま。計算核には作った入力 A を同じように変えて渡す
-/// （名称はページの初期値の「G1」）
+/// 欄の値と決定は、同じ入力の計算核の `Evaluation` のまま。強度の名と値と決定は計算核の並び（`Strength::values`）を
+/// 読む。計算核には作った入力 A を同じように変えて渡す（名称はページの初期値の「G1」）
 #[test]
 fn the_values_on_the_way_are_the_evaluation_values() {
     type Change = fn(&mut BeamInputs);
@@ -965,45 +959,33 @@ fn the_values_on_the_way_are_the_evaluation_values() {
         let core = evaluate(&beam.check().expect("作った入力は範囲の中"));
         let page = BeamOutcome::from_inputs(&inputs(change));
         assert_eq!(page.evaluation.as_ref(), Some(&core), "{name}");
-        assert_eq!(intermediate_lines(change), expected_lines(&core), "{name}");
+        assert_eq!(intermediate_of(change), expected_fields(&core), "{name}");
     }
 }
 
-/// `Evaluation` から組んだ、表に出るはずの行
-fn expected_lines(core: &Evaluation) -> Vec<Line> {
-    let side = match core.side() {
-        Side::Top => "上端",
-        Side::Bottom => "下端",
-    };
-    let strengths = match core.strength() {
-        Strength::TrussArch { vu, vbu } => [(Governing::Vu, vu), (Governing::Vbu, vbu)],
-        Strength::Plastic { q_su, q_bu } => [(Governing::QSu, q_su), (Governing::QBu, q_bu)],
-    };
-    let mut lines = vec![
-        line("Mu上（kN·m）", &shown_value(core.mu_top().as_knm()), ""),
-        line("Mu下（kN·m）", &shown_value(core.mu_bottom().as_knm()), ""),
-        line("Qd_Mu（kN）", &shown_value(core.qd_mu().as_kn()), ""),
-        line("側", side, ""),
-        line("pw", &shown_value(core.pw()), ""),
+/// `Evaluation` から組んだ、欄に出るはずの名前と字
+fn expected_fields(core: &Evaluation) -> Vec<(String, String)> {
+    let report = |value: f64| trimmed_number(rounding::REPORT_VALUE, value);
+    let mut fields = vec![
+        ("Mu上（kN·m）".to_string(), report(core.mu_top().as_knm())),
+        ("Mu下（kN·m）".into(), report(core.mu_bottom().as_knm())),
+        ("Qd_Mu（kN）".into(), report(core.qd_mu().as_kn())),
+        ("側".into(), core.side().name().into()),
+        (
+            "pw（%）".into(),
+            trimmed_number(rounding::PW_PERCENT, core.pw() * 100.0),
+        ),
+        ("Qo（kN）".into(), report(core.qo().as_kn())),
     ];
-    for (governing, force) in strengths {
-        let mark = if core.governing() == governing {
-            "決定"
-        } else {
-            ""
-        };
-        lines.push(line(
-            &format!("{}（kN）", governing.name()),
-            &shown_value(force.as_kn()),
-            mark,
-        ));
+    for (symbol, force) in core.strength().values() {
+        fields.push((format!("{}（kN）", symbol.name()), report(force.as_kn())));
     }
-    lines.push(line("Qsu（kN）", &shown_value(core.qsu().as_kn()), ""));
-    lines.push(line("Qo（kN）", &shown_value(core.qo().as_kn()), ""));
-    lines
+    fields.push(("Qsu（kN）".into(), report(core.qsu().as_kn())));
+    fields.push(("決定".into(), core.governing().name().into()));
+    fields
 }
 
-/// 読めない欄があるときは、どの値も「—」で印は無い。行の名はそのまま（強度の名はあばら筋の種類の適用式のもの）
+/// 読めない欄があるときは、どの欄も「—」。強度の欄の名前はあばら筋の種類の適用式のもの
 #[test]
 fn an_unreadable_field_shows_a_dash_for_every_value_on_the_way() {
     let dashes = |strengths: [&str; 2]| {
@@ -1012,20 +994,22 @@ fn an_unreadable_field_shows_a_dash_for_every_value_on_the_way() {
             "Mu下（kN·m）",
             "Qd_Mu（kN）",
             "側",
-            "pw",
+            "pw（%）",
+            "Qo（kN）",
             strengths[0],
             strengths[1],
             "Qsu（kN）",
-            "Qo（kN）",
+            "決定",
         ]
-        .map(|name| line(name, "—", ""))
+        .map(|name| (name.to_string(), "—".to_string()))
+        .to_vec()
     };
     assert_eq!(
-        intermediate_lines(|i| i.set(BeamField::Width, "0")),
+        intermediate_of(|i| i.set(BeamField::Width, "0")),
         dashes(["Vu（kN）", "Vbu（kN）"])
     );
     assert_eq!(
-        intermediate_lines(|i| {
+        intermediate_of(|i| {
             b(i);
             i.set(BeamField::Qo, "abc");
         }),
@@ -1033,21 +1017,52 @@ fn an_unreadable_field_shows_a_dash_for_every_value_on_the_way() {
     );
 }
 
+/// 注記: Qd_Mu は割増係数を掛ける前の値（係数の値は出さない）。pw の頭打ちの注記は塑性理論の式のときだけ
+#[test]
+fn the_pw_cap_note_is_only_for_the_plastic_formula() {
+    let notes = |change: fn(&mut BeamInputs)| {
+        let html = render_path_with("/tools/beam-shear", inputs(change));
+        rustruct_web::markup::elements(intermediate_block(&html), "li")
+            .into_iter()
+            .map(text_of)
+            .collect::<Vec<String>>()
+    };
+    let truss_arch = notes(|_| {});
+    assert!(
+        truss_arch.contains(&"Qd_Mu は割増係数を掛ける前の値".to_string()),
+        "{truss_arch:?}"
+    );
+    assert!(
+        !truss_arch.iter().any(|n| n.contains("頭打ち")),
+        "{truss_arch:?}"
+    );
+    assert!(
+        !truss_arch.iter().any(|n| n.contains("1.2")),
+        "{truss_arch:?}"
+    );
+    for plastic in [notes(b), notes(c)] {
+        assert!(
+            plastic.iter().any(|n| n.starts_with("pw は")),
+            "{plastic:?}"
+        );
+    }
+}
+
 /// 途中の値は結果の後、逆算の前（スマホは結果の下、iPad・PC は右の列の逆算の上）。計算書の式は出さない
 #[test]
 fn the_values_on_the_way_come_after_the_result_and_before_the_inverse() {
-    let text = text_of(element(&render_path("/tools/beam-shear"), "main"));
+    let html = render_path("/tools/beam-shear");
+    let text = text_of(element(&html, "main"));
     assert_in_order(
         &text,
         &[
             "検定値",
             "0.523",
             INTERMEDIATE_HEADING,
-            "Qo（kN）",
+            "決定",
             INVERSE_HEADING,
         ],
     );
-    let html = render_path("/tools/beam-shear");
     assert!(
         !intermediate_block(&html).contains("<math"),
         "途中の値に式がある"
