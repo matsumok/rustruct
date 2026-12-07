@@ -15,3 +15,7 @@ pub const PW_PERCENT: Rounding = Rounding::significant(4, Mode::HalfEven);
 /// 計算書の式の中の値と途中の行の値（Mu・Qd_Mu・Qsu を含む）の表示（有効 4 桁、規則 A。ADR site-0027）は Tool を
 /// またぐ規則で、`rustruct-types` の `rounding_rules` に置く。ここから同じ名前で呼べるようにする
 pub use rustruct_types::rounding_rules::REPORT_VALUE;
+
+/// 主筋のあきと必要なあきの表示（計算書の知らせ）。小数 1 桁に 0 の向きへ切り捨て。必要なあきは小数 1 桁で割り
+/// 切れる（1.5·db か 25）ので、足りないあきは表示でも必要なあきより小さく、知らせの字と食い違わない
+pub const CLEARANCE: Rounding = Rounding::places(1, Mode::Down);

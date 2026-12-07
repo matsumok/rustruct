@@ -4,7 +4,7 @@
 //!
 //! 入口は [`evaluate`] の 1 つ。確かめた入力（`rustruct_types::beam_shear` の [`CheckedBeam`]）から、計算書の段
 //! （[`Evaluation::stages`]）と、画面と逆算が使う値（Mu・Qd_Mu・側・pw・適用式の 2 つの強度と決定・Qsu・Qo・
-//! 検定値・適用式・判定）を返す。
+//! 検定値・適用式・判定）と、計算書の断面図が描く断面の配置と主筋のあき（[`Section`]）を返す。
 //! 段の値は式の木（`rustruct_types::report`）から求め、返す値は段の値と同じもの。判定は [`judge`] の 1 つから出す。
 //! 内部の計算は長さ mm、応力 N/mm²、力 kN、モーメント kN·m の f64 で、途中で丸めない。丸めは [`rounding`] の規則だけ。
 
@@ -12,6 +12,7 @@ mod flexure;
 mod inverse;
 mod judge;
 pub mod rounding;
+mod section;
 mod strength;
 mod sym;
 
@@ -23,6 +24,7 @@ use rustruct_types::report::{Expr, Row, Stage, Step, Verdict};
 
 pub use inverse::{Candidate, DEFAULT_TARGET, Inverse, Stop, Unknown, invert};
 pub use judge::{Failure, Judgement, RATIO_LIMIT, judge};
+pub use section::{BarCenter, Clearance, Layer, Section, StirrupOutline};
 
 /// 割増係数 n。Qd_Mu に掛けて、せん断終局強度に求める余裕を見る
 pub const AMPLIFICATION: f64 = 1.2;
@@ -181,6 +183,7 @@ pub struct Evaluation {
     qo: Force,
     ratio: f64,
     fc_outside_range: Option<FcOutsideRange>,
+    section: Section,
     stages: Vec<Stage>,
 }
 
@@ -261,6 +264,11 @@ impl Evaluation {
         self.fc_outside_range
     }
 
+    /// 断面の配置と主筋のあき（計算書の断面図と、あきの足りない段の知らせ。判定には使わない）
+    pub fn section(&self) -> &Section {
+        &self.section
+    }
+
     /// 計算書の段: スラブ筋の断面積、Mu（上・下）、Qd_Mu、Qsu、検定値。検定値の行は答えの行の印（`Step::is_result`）を
     /// 持ち、検定値の段の最後は判定の行（`Row::Verdict`、[`judge`] の結果）
     pub fn stages(&self) -> &[Stage] {
@@ -332,6 +340,7 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
         qo,
         ratio,
         fc_outside_range,
+        section: section::section(beam, shear.side),
         stages,
     }
 }
