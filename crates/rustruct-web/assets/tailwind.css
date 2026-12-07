@@ -609,9 +609,6 @@
   .pr-0 {
     padding-right: var(--spacing-0);
   }
-  .pr-2 {
-    padding-right: var(--spacing-2);
-  }
   .pr-3 {
     padding-right: var(--spacing-3);
   }
