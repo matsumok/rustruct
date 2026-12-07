@@ -10,7 +10,7 @@ use super::sym::{self, leaf, step};
 const MOMENT_ARM: f64 = 0.9;
 
 /// 段の間隔 Δ の、主筋の直径 db に掛ける係数。2 段目の中心は 1 段目の中心から Δ = 最外径 + 1.5·db 内側
-pub(super) const LAYER_GAP_FACTOR: f64 = 1.5;
+const LAYER_GAP_FACTOR: f64 = 1.5;
 
 /// 1 つの端（上端か下端）の主筋の量
 pub(super) struct EndBars {

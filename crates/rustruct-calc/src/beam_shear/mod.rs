@@ -282,6 +282,7 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
     let formula = Formula::of(input.stirrups.kind);
     let flexure = flexure::flexure(beam);
     let shear = strength::shear(beam, formula, &flexure);
+    let section = section::section(beam, &flexure, &shear);
     let fc = beam.concrete().fc().as_n_per_mm2();
     let fc_outside_range = (formula.is_plastic()
         && !(PLASTIC_FC_MIN..=PLASTIC_FC_MAX).contains(&fc))
@@ -340,7 +341,7 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
         qo,
         ratio,
         fc_outside_range,
-        section: section::section(beam, shear.side),
+        section,
         stages,
     }
 }

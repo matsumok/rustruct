@@ -121,7 +121,10 @@ fn the_stirrup_wraps_the_corner_bars_at_half_their_outer_diameters() {
 /// 中子は脚数 − 2 本を外周の中に等間隔の縦の線で。A（2 本）は 0 本、脚数 4 で 2 本（49 + 402 / 3 の倍数）
 #[test]
 fn the_ties_are_the_legs_beyond_two() {
-    assert!(section(|_| {}).stirrup.ties.is_empty());
+    let a = section(|_| {}).stirrup;
+    assert_eq!(a.legs, 2);
+    assert!(a.ties.is_empty());
+    assert_eq!(section(|i| i.stirrups.legs = 4.0).stirrup.legs, 4);
     let ties: Vec<f64> = section(|i| i.stirrups.legs = 4.0)
         .stirrup
         .ties
@@ -180,13 +183,13 @@ fn the_required_clearance_is_at_least_25() {
     );
 }
 
-/// 段の名
+/// 段の名と並び
 #[test]
 fn layers_are_named_by_end_and_order() {
-    assert_eq!(Layer::TopFirst.name(), "上端 1 段目");
-    assert_eq!(Layer::TopSecond.name(), "上端 2 段目");
-    assert_eq!(Layer::BottomFirst.name(), "下端 1 段目");
-    assert_eq!(Layer::BottomSecond.name(), "下端 2 段目");
+    assert_eq!(
+        Layer::ALL.map(Layer::name),
+        ["上端 1 段目", "上端 2 段目", "下端 1 段目", "下端 2 段目"]
+    );
 }
 
 /// あきの表示は小数 1 桁に切り捨て: 必要 37.5 に 0.04 足りない 37.46 は 37.4 と書き、37.5 と書かない
@@ -194,4 +197,23 @@ fn layers_are_named_by_end_and_order() {
 fn a_short_clearance_never_shows_as_the_required_one() {
     assert_eq!(rounding::CLEARANCE.apply(37.46), 37.4);
     assert_eq!(rounding::CLEARANCE.apply(17.0), 17.0);
+}
+
+/// 足りるかは表示と同じ値で決める: 必要 37.5 に 2 進の誤差だけ足りない 37.5 − 1E-14 は、表示が 37.5 なので足りる。
+/// 37.46 は表示 37.4 で足りない。知らせの字（「あき 37.5 mm < 必要 37.5 mm」）が判定と食い違わない
+#[test]
+fn whether_a_layer_is_short_follows_the_shown_clearance() {
+    let clearance = |clear: f64| Clearance {
+        layer: Layer::TopFirst,
+        count: 4,
+        clear: Length::mm(clear),
+        required: Length::mm(37.5),
+    };
+    let within_error = clearance(37.5 - 1e-14);
+    assert_eq!(within_error.shown_clear(), 37.5);
+    assert!(!within_error.is_short());
+    let short = clearance(37.46);
+    assert_eq!(short.shown_clear(), 37.4);
+    assert_eq!(short.shown_required(), 37.5);
+    assert!(short.is_short());
 }

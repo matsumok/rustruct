@@ -3,13 +3,14 @@
 //!
 //! 座標は断面の左上の隅を原点に、x を右、y を下へ mm で取る。上端 1 段目の中心は上の縁から dt1上、2 段目はさらに
 //! 段の間隔 Δ（最外径 + 1.5·db）内側。下端も下の縁から同じ。横は dcs（空欄なら側の dt1）から反対側の dcs まで
-//! 等間隔で、1 本の段は中央。
+//! 等間隔で、1 本の段は中央。Δ・最外径は曲げの段、dcs・あばら筋の最外径は Qsu の段の行の値を使い、計算し直さない。
 
-use rustruct_types::beam_shear::{CheckedBeam, table};
+use rustruct_types::beam_shear::CheckedBeam;
 use rustruct_types::quantity::Length;
 
-use super::Side;
-use super::flexure::LAYER_GAP_FACTOR;
+use super::flexure::Flexure;
+use super::rounding;
+use super::strength::Shear;
 
 /// 必要なあきの、主筋の直径 db（呼び名の数値）に掛ける係数
 const CLEARANCE_PER_DIAMETER: f64 = 1.5;
@@ -33,6 +34,14 @@ pub enum Layer {
 }
 
 impl Layer {
+    /// 段の並び: 上端 1 段目・2 段目、下端 1 段目・2 段目。主筋の中心とあきはこの順
+    pub const ALL: [Self; 4] = [
+        Self::TopFirst,
+        Self::TopSecond,
+        Self::BottomFirst,
+        Self::BottomSecond,
+    ];
+
     /// 「上端 1 段目」の形の名
     pub fn name(self) -> &'static str {
         match self {
@@ -68,6 +77,8 @@ pub struct StirrupOutline {
     pub bottom: Length,
     /// 角の円弧の半径（主筋とあばら筋の最外径の半分の和）
     pub corner_radius: Length,
+    /// 脚数
+    pub legs: u32,
     /// 中子（脚数 − 2 本）の縦の線の x。外周の左右の辺の間を等間隔に、左から
     pub ties: Vec<Length>,
 }
@@ -85,9 +96,20 @@ pub struct Clearance {
 }
 
 impl Clearance {
-    /// あきが必要なあきより小さいか
+    /// あきが必要なあきより小さいか。書く値（[`Self::shown_clear`]・[`Self::shown_required`]）で比べるので、知らせの
+    /// 字と食い違わない（2 進の誤差だけ足りないあきは、書けば必要なあきと同じ字になるので足りるとする）
     pub fn is_short(&self) -> bool {
-        self.clear < self.required
+        self.shown_clear() < self.shown_required()
+    }
+
+    /// 書くあき [mm]。[`rounding::CLEARANCE`] で丸めた値
+    pub fn shown_clear(&self) -> f64 {
+        rounding::CLEARANCE.apply(self.clear.as_mm())
+    }
+
+    /// 書く必要なあき [mm]。[`rounding::CLEARANCE`] で丸めた値
+    pub fn shown_required(&self) -> f64 {
+        rounding::CLEARANCE.apply(self.required.as_mm())
     }
 }
 
@@ -100,10 +122,10 @@ pub struct Section {
     pub depth: Length,
     /// 主筋の円の径（最外径）
     pub bar_diameter: Length,
-    /// 主筋の中心。段は上端 1 段目・2 段目・下端 1 段目・2 段目の順、段の中は左から
+    /// 主筋の中心。段は [`Layer::ALL`] の順、段の中は左から
     pub bars: Vec<BarCenter>,
     pub stirrup: StirrupOutline,
-    /// 2 本以上の段のあき。段の順は `bars` と同じ
+    /// 2 本以上の段のあき。段は [`Layer::ALL`] の順
     pub clearances: Vec<Clearance>,
 }
 
@@ -116,33 +138,28 @@ impl Section {
     }
 }
 
-/// 確かめた入力と側から、断面の配置と主筋のあき。dcs の空欄は側の dt1
-pub(super) fn section(beam: &CheckedBeam, side: Side) -> Section {
+/// 確かめた入力と、曲げの段（Δ・主筋の最外径・db）と Qsu の段（dcs・あばら筋の最外径）の値から、断面の配置と
+/// 主筋のあき
+pub(super) fn section(beam: &CheckedBeam, flexure: &Flexure, shear: &Shear) -> Section {
     let input = beam.input();
     let main = &input.main_bars;
-    let bar = table::bar(main.designation).expect("主筋の呼び名は確かめてある");
-    let stirrup = table::stirrup(input.stirrups.kind, input.stirrups.designation)
-        .expect("あばら筋の呼び名は確かめてある");
     let b = input.b.as_mm();
     let depth = input.depth.as_mm();
-    let db = bar.db.as_mm();
-    let outer = bar.outer_diameter.as_mm();
-    let gap = outer + LAYER_GAP_FACTOR * db;
+    let db = flexure.db;
+    let outer = flexure.db_max.value();
+    let gap = flexure.gap.value();
+    let dcs = shear.dcs;
     let (dt1_top, dt1_bottom) = (main.dt1_top.as_mm(), main.dt1_bottom.as_mm());
-    let dcs = main.dcs.map_or(
-        match side {
-            Side::Top => dt1_top,
-            Side::Bottom => dt1_bottom,
-        },
-        Length::as_mm,
-    );
     let (top, bottom) = (beam.top(), beam.bottom());
-    let layers = [
-        (Layer::TopFirst, top.first, dt1_top),
-        (Layer::TopSecond, top.second, dt1_top + gap),
-        (Layer::BottomFirst, bottom.first, depth - dt1_bottom),
-        (Layer::BottomSecond, bottom.second, depth - dt1_bottom - gap),
-    ];
+    let layers = Layer::ALL.map(|layer| {
+        let (count, y) = match layer {
+            Layer::TopFirst => (top.first, dt1_top),
+            Layer::TopSecond => (top.second, dt1_top + gap),
+            Layer::BottomFirst => (bottom.first, depth - dt1_bottom),
+            Layer::BottomSecond => (bottom.second, depth - dt1_bottom - gap),
+        };
+        (layer, count, y)
+    });
     let run = b - 2.0 * dcs;
     let bars = layers
         .iter()
@@ -171,7 +188,7 @@ pub(super) fn section(beam: &CheckedBeam, side: Side) -> Section {
             required: Length::mm(required),
         })
         .collect();
-    let corner_radius = outer / 2.0 + stirrup.outer_diameter.as_mm() / 2.0;
+    let corner_radius = outer / 2.0 + shear.stirrup_outer / 2.0;
     let (left, right) = (dcs - corner_radius, b - dcs + corner_radius);
     let legs = beam.legs();
     let ties = (1..legs - 1)
@@ -180,7 +197,7 @@ pub(super) fn section(beam: &CheckedBeam, side: Side) -> Section {
     Section {
         width: input.b,
         depth: input.depth,
-        bar_diameter: bar.outer_diameter,
+        bar_diameter: Length::mm(outer),
         bars,
         stirrup: StirrupOutline {
             left: Length::mm(left),
@@ -188,6 +205,7 @@ pub(super) fn section(beam: &CheckedBeam, side: Side) -> Section {
             top: Length::mm(dt1_top - corner_radius),
             bottom: Length::mm(depth - dt1_bottom + corner_radius),
             corner_radius: Length::mm(corner_radius),
+            legs,
             ties,
         },
         clearances,
