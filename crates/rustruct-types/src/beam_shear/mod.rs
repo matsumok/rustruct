@@ -7,6 +7,7 @@
 //! 本数・段数・脚数・上限本数は、欄の読み取りが数として読んだまま `f64` で持ち、整数かどうかも入口が見る。
 //! Fc も数のまま持ち、入口が材料の [`Concrete`] にする（18〜100 の外の知らせは [`Concrete::warning`] が言う）。
 
+mod file;
 pub mod table;
 
 use std::fmt;
@@ -15,6 +16,7 @@ use crate::concrete::{Concrete, ConcreteKind};
 use crate::quantity::{Force, Length, Stress};
 use crate::rebar::BarDesignation;
 
+pub use file::{BeamError, BeamRecord, SavedInput};
 pub use table::{BeamBarKind, StirrupBar, Ulbon};
 
 /// 梁 1 本の入力（確かめる前）。案の保存の単位の、名称と 1 段目の上限本数を含む
