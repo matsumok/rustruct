@@ -34,35 +34,23 @@ const TITLE: &str = "梁のせん断保証設計の計算書";
 /// 入力の節の断面図の高さの上限。頭と入力の節を A4 縦の 1 頁目に収める高さ
 const SECTION_FIGURE_HEIGHT: f64 = 220.0;
 
-/// 梁の画面の計算書の層の開閉（共通の [`ReportLayerState`]）
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct BeamReportLayer {
-    state: ReportLayerState,
-}
-
-/// 梁の計算書の層の開閉の状態。開いた後に文書の名前を「梁のせん断保証設計の計算書 G1」にする
-pub(super) fn use_report_layer(outcome: Memo<BeamOutcome>) -> BeamReportLayer {
-    BeamReportLayer {
-        state: crate::report::use_report_layer(move || document_title(&outcome.read())),
-    }
-}
-
-impl BeamReportLayer {
-    /// 開いていれば計算書の層（ページの本文の代わりに描く）。`inputs` は入れたとおりの欄の字
-    pub(super) fn shown(self, outcome: BeamOutcome, inputs: BeamInputs) -> Option<Element> {
-        let state = self.state;
-        let open = state.opened()?;
-        Some(rsx! {
-            Layer {
-                onclose: move |_| state.close(),
-                ReportBody { outcome, inputs, created: open.opened_on.clone() }
-            }
-        })
-    }
+/// 開いていれば梁の計算書の層（ページの本文の代わりに描く）。`inputs` は入れたとおりの欄の字
+pub(super) fn shown(
+    layer: ReportLayerState,
+    outcome: BeamOutcome,
+    inputs: BeamInputs,
+) -> Option<Element> {
+    let open = layer.opened()?;
+    Some(rsx! {
+        Layer {
+            onclose: move |_| layer.close(),
+            ReportBody { outcome, inputs, created: open.opened_on.clone() }
+        }
+    })
 }
 
 /// 計算書を開いている間の文書の名前（PDF の既定のファイル名）。名称があれば表題に続ける
-fn document_title(outcome: &BeamOutcome) -> String {
+pub(super) fn document_title(outcome: &BeamOutcome) -> String {
     match outcome.checked().map(|beam| beam.input().name.as_str()) {
         Some(name) if !name.is_empty() => format!("{TITLE} {name}"),
         _ => TITLE.into(),
@@ -71,8 +59,8 @@ fn document_title(outcome: &BeamOutcome) -> String {
 
 /// 結果の下の枠のボタン「計算書」。読めない欄があれば使えない状態で、わけを添える
 #[component]
-pub(super) fn ReportOpener(layer: BeamReportLayer, can_open: bool) -> Element {
-    let state = layer.state;
+pub(super) fn ReportOpener(layer: ReportLayerState, can_open: bool) -> Element {
+    let state = layer;
     rsx! {
         ReportButton {
             can_open,

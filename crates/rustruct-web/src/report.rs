@@ -12,7 +12,7 @@ use crate::table::{Notes, VERDICT_NG, VERDICT_OK};
 
 /// 開いた計算書（継手・継手リスト・梁のせん断保証設計の計算書）: 開いた日と、閉じたときに戻す文書の名前と縦の位置
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Opened {
+pub(crate) struct OpenedReport {
     /// 層を開いた日（`2026-12-01`）。継手の計算書は印刷日、梁のせん断保証設計の計算書は作成日として頭に書く
     pub(crate) opened_on: String,
     /// 開く前の `document.title`
@@ -21,9 +21,9 @@ pub(crate) struct Opened {
     scroll: f64,
 }
 
-impl Opened {
+impl OpenedReport {
     /// 今の日付と、今の文書の名前と縦の位置。ブラウザの外では空
-    pub(crate) fn now() -> Self {
+    fn now() -> Self {
         #[cfg(target_arch = "wasm32")]
         {
             let date = web_sys::js_sys::Date::new_0();
@@ -53,7 +53,7 @@ impl Opened {
 }
 
 /// 層を開いた後: 文書の名前を `title`（「継手の計算書 H-400×200×8×13」など。PDF の既定のファイル名）にし、頭に戻す
-pub(crate) fn entered(title: &str) {
+fn entered(title: &str) {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
         if let Some(document) = window.document() {
@@ -66,7 +66,7 @@ pub(crate) fn entered(title: &str) {
 }
 
 /// 層を閉じた後: 文書の名前と縦の位置を開く前に戻す
-pub(crate) fn left(opened: &Opened) {
+fn left(opened: &OpenedReport) {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
         if let Some(document) = window.document() {
@@ -82,15 +82,15 @@ pub(crate) fn left(opened: &Opened) {
 /// 閉じた直後に戻すもの（`closed`）
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ReportLayerState {
-    opened: Signal<Option<Opened>>,
-    closed: Signal<Option<Opened>>,
+    opened: Signal<Option<OpenedReport>>,
+    closed: Signal<Option<OpenedReport>>,
 }
 
 /// 計算書の層の開閉の効果。開いた後に文書の名前を `title()` にして頭に戻り、閉じた後に名前と縦の位置を開く前に戻す。
 /// `title` は効果の中で読むので、読んだ状態が変わると名前も替わる
 pub(crate) fn use_report_layer(title: impl Fn() -> String + 'static) -> ReportLayerState {
-    let opened = use_signal(|| None::<Opened>);
-    let mut closed = use_signal(|| None::<Opened>);
+    let opened = use_signal(|| None::<OpenedReport>);
+    let mut closed = use_signal(|| None::<OpenedReport>);
     use_effect(move || {
         if opened.read().is_some() {
             entered(&title());
@@ -104,14 +104,14 @@ pub(crate) fn use_report_layer(title: impl Fn() -> String + 'static) -> ReportLa
 
 impl ReportLayerState {
     /// 開いていれば、開いたときの記録（開いた日を含む）
-    pub(crate) fn opened(self) -> Option<Opened> {
+    pub(crate) fn opened(self) -> Option<OpenedReport> {
         (self.opened)()
     }
 
     /// 層を開く
     pub(crate) fn open(self) {
         let mut opened = self.opened;
-        opened.set(Some(Opened::now()));
+        opened.set(Some(OpenedReport::now()));
     }
 
     /// 層を閉じ、閉じた後の効果が文書の名前と縦の位置を戻す
@@ -233,6 +233,7 @@ impl CalcLine {
     }
 }
 
+/// 計算の段の描き方（継手と梁のせん断保証設計の計算書）: 見出し `name`、計算の行の表、段の注記の箇条。表は名前・
 /// 式・値の 3 つの欄で、値は小数点を揃える。
 /// 表は紙の幅（`min-w-page`）で組み、名前の欄に 4 分の 1 を取る。式の欄と値の欄は折り返さない中身の幅で、長い式
 /// （内添板のあるフランジ添板の断面二次モーメント）の段だけ名前の欄が狭まる。

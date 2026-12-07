@@ -598,8 +598,8 @@ pub(crate) fn BeamShearPage() -> Element {
     let inverse_inputs = use_inputs::<InverseField>();
     let inverse =
         use_memo(move || InverseOutcome::from_inputs(&outcome.read(), &inverse_inputs.read()));
-    let report = report::use_report_layer(outcome);
-    if let Some(layer) = report.shown(outcome(), inputs()) {
+    let report = crate::report::use_report_layer(move || report::document_title(&outcome.read()));
+    if let Some(layer) = report::shown(report, outcome(), inputs()) {
         return layer;
     }
     let record = outcome.read().record.clone();

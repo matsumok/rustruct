@@ -420,7 +420,6 @@ fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> E
     }
 }
 
-/// 計算の段の描き方（継手と梁のせん断保証設計の計算書）: 見出し `name`、計算の行の表、段の注記の箇条。表は名前・
 /// 「判定のまとめ」: 伝達の比（いちばん小さい比）、保有耐力接合（αJ と α）、存在応力の検定（最大の検定比）
 #[component]
 fn Summary(outcome: BoltedSpliceOutcome, entered: bool) -> Element {
