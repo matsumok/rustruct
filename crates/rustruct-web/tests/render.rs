@@ -194,6 +194,7 @@ fn ssg_paths_are_the_static_routes_and_the_not_found_page() {
             "/",
             "/tools",
             "/tools/beam-shear",
+            "/tools/beam-shear/list",
             "/tools/bolted-splice",
             "/tools/bolted-splice/manual",
             "/tools/bolted-splice/list",
@@ -241,6 +242,7 @@ fn title_is_page_name_then_site_name() {
             "/tools/beam-shear",
             "梁のせん断保証設計 · rustruct.matsumok.com",
         ),
+        ("/tools/beam-shear/list", "案の一覧 · rustruct.matsumok.com"),
         (
             "/tools/bolted-splice",
             "高力ボルト継手 · rustruct.matsumok.com",
@@ -296,6 +298,10 @@ fn every_page_has_a_description_meta_derived_from_the_route() {
         ),
         ("/tools", "構造計算の入力・計算・判定。"),
         ("/tools/bolted-splice/list", "1 つの建物で使う継手の一覧。"),
+        (
+            "/tools/beam-shear/list",
+            "梁のせん断保証設計の案を並べた一覧。",
+        ),
         ("/studies", "数学やかたちを眺めて考えるための可視化。"),
         ("/notes", "構造や数学についての書きもの。"),
         ("/root", "root のための場所。"),
@@ -438,6 +444,7 @@ fn page_body_does_not_repeat_the_address() {
     for path in [
         "/studies",
         "/tools/beam-shear",
+        "/tools/beam-shear/list",
         "/tools/bolted-splice",
         "/tools/bolted-splice/manual",
         "/tools/bolted-splice/list",
@@ -494,6 +501,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
         "/data/concrete",
         "/tools/bolted-splice/manual",
         "/tools/bolted-splice/list",
+        "/tools/beam-shear/list",
         "/tools/kirchhoff-plate/manual",
         "/tools/slab-thickness/manual",
     ] {

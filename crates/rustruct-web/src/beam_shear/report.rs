@@ -73,9 +73,10 @@ pub(super) fn ReportOpener(layer: ReportLayerState, can_open: bool) -> Element {
 }
 
 /// 計算書の本文。頭は表題の下に名称・作成日（`created`、層を開いた日）、その下に画面の結果と同じ部品
-/// （[`ResultFigure`]）。続けて入力の節と計算核の段。読めない欄があるときは頭と「読めない欄がある」だけ
+/// （[`ResultFigure`]）。続けて入力の節と計算核の段。読めない欄があるときは頭と「読めない欄がある」だけ。案の一覧の
+/// 計算書も詳細の印の案ごとにこれを綴じる（`created` は印刷日）
 #[component]
-fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: String) -> Element {
+pub(super) fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: String) -> Element {
     let name = outcome
         .checked()
         .map(|beam| beam.input().name.clone())

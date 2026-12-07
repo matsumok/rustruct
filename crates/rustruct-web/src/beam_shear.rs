@@ -8,16 +8,29 @@
 //! 入力の組は「断面と Fc」「主筋」「スラブ筋」「あばら筋」「長さと端の条件と Qo」の 5 つで、主筋・スラブ筋・
 //! あばら筋は同じ形の欄（種類・径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
 //! 判定、NG ならわけ、適用式の名だけを置き、その下の「計算書」で計算書の層（[`report`]）を開く。区切りの右の列に、
-//! 検定値に至る途中の値（[`intermediate`]）と逆算の節（[`inverse`]）を置く。案の保存はまだ無い。
+//! 検定値に至る途中の値（[`intermediate`]）と逆算の節（[`inverse`]）を置く。
+//!
+//! 結果の下の「一覧に足す」は、その時の入力を案の一覧（[`list`]、`/tools/beam-shear/list`、ADR beam-shear-0005）
+//! の末尾に足す。一覧の「開く」で開いた案は欄に入れ（[`inputs_of`]）、「一覧の N 番を書き換える」で一覧に戻す。
+//! 今の入力はブラウザに自動で保存し、開き直すと戻す（[`saved`]）。
 
 mod figure;
 mod intermediate;
 mod inverse;
+mod list;
 mod report;
+mod saved;
 
 pub use inverse::{InverseField, InverseInputs, InverseOutcome, InverseState, unknown_symbol};
+pub(crate) use list::BeamShearListPage;
+#[cfg(not(target_arch = "wasm32"))]
+pub use list::render_list_report as render_case_list_report;
+pub use list::{
+    CASE_LIST_KEY, CaseListState, CaseOpened, CaseUnopenable, add_case, open_case, rewrite_case,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use report::render_report as render_beam_report;
+pub use saved::{CASE_INPUT_KEY, restored_inputs, saved_input_json};
 
 use dioxus::prelude::*;
 use numerus::fixed;
@@ -30,12 +43,14 @@ use rustruct_types::beam_shear::{
 };
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
+use rustruct_types::rounding_rules::BINARY_ERROR;
 
 use crate::Route;
 use crate::inputs::{
     Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, from_symbol,
     use_inputs,
 };
+use crate::list::OpenSlot;
 use crate::page::Page;
 use crate::table::{Block, Caption, Column, Columns, Divider, FigureVerdict, NO_VALUE, Notes};
 
@@ -169,6 +184,22 @@ impl Field for BeamField {
     }
 }
 
+impl BeamField {
+    /// 部位を添えた欄の名（「主筋の種類」「あばら筋の径」）。部位の組の欄は名だけでは紛れるので部位を前に置き、
+    /// ほかの欄は欄の名
+    pub fn part_name(self) -> String {
+        match self {
+            Self::MainKind => "主筋の種類".into(),
+            Self::MainBar => "主筋の径".into(),
+            Self::SlabKind => "スラブ筋の種類".into(),
+            Self::SlabBar => "スラブ筋の径".into(),
+            Self::StirrupKind => "あばら筋の種類".into(),
+            Self::StirrupBar => "あばら筋の径".into(),
+            other => other.definition().name,
+        }
+    }
+}
+
 /// 入力の中身。読めるかは [`BeamOutcome`] が決める
 pub type BeamInputs = Inputs<BeamField>;
 
@@ -242,11 +273,12 @@ fn bar_choice(options: impl Iterator<Item = StirrupBar>, initial: StirrupBar) ->
 
 /// 径の欄の記号
 fn bar_symbol(bar: StirrupBar) -> char {
-    let index = bars()
-        .iter()
-        .position(|b| *b == bar)
-        .expect("径は選択肢の並びに載る");
-    symbol_at(index)
+    offered_bar_symbol(bar).expect("径は選択肢の並びに載る")
+}
+
+/// 径の欄の記号。選択肢の並びに無い径（D4〜D8）は `None`
+fn offered_bar_symbol(bar: StirrupBar) -> Option<char> {
+    bars().iter().position(|b| *b == bar).map(symbol_at)
 }
 
 /// 名（D13、U13 など）の径の欄の記号。並びに無い名は panic
@@ -335,6 +367,8 @@ pub struct BeamOutcome {
     pub evaluation: Option<Evaluation>,
     /// 確かめた入力。理由が 1 つも無いときだけ。逆算はこれを候補に替えて計算する
     beam: Option<CheckedBeam>,
+    /// 欄の字をどれも値に読めた入力（範囲の外の値を含みうる）。一覧に足す・書き換える・ブラウザに保存するのはこれ
+    input: Option<BeamInput>,
 }
 
 impl BeamOutcome {
@@ -343,7 +377,9 @@ impl BeamOutcome {
     /// 警告は出さない
     pub fn from_inputs(inputs: &BeamInputs) -> Self {
         let mut reading = inputs.reading();
-        let checked = read_input(&mut reading).check();
+        let input = read_input(&mut reading);
+        let read = reading.is_complete().then(|| input.clone());
+        let checked = input.check();
         if let Err(invalid) = &checked {
             reading.invalid(invalid, field_of, &[]);
         }
@@ -354,12 +390,19 @@ impl BeamOutcome {
             record,
             evaluation,
             beam,
+            input: read,
         }
     }
 
     /// 確かめた入力。読めない欄があれば無し
     pub fn checked(&self) -> Option<&CheckedBeam> {
         self.beam.as_ref()
+    }
+
+    /// 欄の字をどれも値に読めた入力（名称を含む）。範囲の外の値があっても読めれば有り（一覧の行では検定値が「—」）。
+    /// 値に読めない字の欄があれば無し
+    pub fn input(&self) -> Option<&BeamInput> {
+        self.input.as_ref()
     }
 
     /// 判定。計算核の判定（上限 1）をそのまま。結果が無ければ無し
@@ -423,6 +466,96 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
         ends: ends_of(reading.choice(BeamField::Ends)),
         qo: Force::kn(reading.number(BeamField::Qo)),
         first_layer_limit: reading.optional_number(BeamField::FirstLayerLimit),
+    }
+}
+
+/// 入力を画面の欄の字にする（[`read_input`] の逆向き。案の一覧の「開く」とブラウザの保存から戻すとき）。数は
+/// 単位の換算の 2 進の誤差を落として（[`BINARY_ERROR`]）f64 の最短の書き方、空欄を受ける欄の `None` は空欄。
+/// 選択の欄の選択肢に無い種類・呼び名の入力は欄に入れられないので、その欄と値（[`CaseUnopenable`]）
+pub fn inputs_of(input: &BeamInput) -> Result<BeamInputs, CaseUnopenable> {
+    use BeamField as F;
+    let number = |value: f64| BINARY_ERROR.apply(value).to_string();
+    let optional = |value: Option<f64>| value.map_or_else(String::new, number);
+    let main = &input.main_bars;
+    let slab = &input.slab_bars;
+    let stirrups = &input.stirrups;
+    let choices = [
+        (
+            F::MainKind,
+            Some(beam_kind_symbol(main.kind)),
+            main.kind.symbol(),
+        ),
+        (
+            F::MainBar,
+            offered_bar_symbol(StirrupBar::Deformed(main.designation)),
+            main.designation.name(),
+        ),
+        (
+            F::SlabKind,
+            Some(beam_kind_symbol(slab.kind)),
+            slab.kind.symbol(),
+        ),
+        (
+            F::SlabBar,
+            offered_bar_symbol(StirrupBar::Deformed(slab.designation)),
+            slab.designation.name(),
+        ),
+        (
+            F::StirrupKind,
+            Some(beam_kind_symbol(stirrups.kind)),
+            stirrups.kind.symbol(),
+        ),
+        (
+            F::StirrupBar,
+            offered_bar_symbol(stirrups.designation),
+            stirrups.designation.name(),
+        ),
+        (F::Ends, Some(beam_ends_symbol(input.ends)), ""),
+    ];
+    let mut inputs = BeamInputs::new();
+    for (field, symbol, value) in choices {
+        let symbol = symbol
+            .filter(|symbol| offers(field, *symbol))
+            .ok_or(CaseUnopenable { field, value })?;
+        inputs.set(field, symbol.to_string());
+    }
+    let texts = [
+        (F::Name, input.name.clone()),
+        (F::Width, number(input.b.as_mm())),
+        (F::Depth, number(input.depth.as_mm())),
+        (F::Fc, number(input.fc.as_n_per_mm2())),
+        (F::TopFirst, number(main.top.first)),
+        (F::TopSecond, number(main.top.second)),
+        (F::BottomFirst, number(main.bottom.first)),
+        (F::BottomSecond, number(main.bottom.second)),
+        (F::Dt1Top, number(main.dt1_top.as_mm())),
+        (F::Dt1Bottom, number(main.dt1_bottom.as_mm())),
+        (F::Dcs, optional(main.dcs.map(Length::as_mm))),
+        (F::FirstLayerLimit, optional(input.first_layer_limit)),
+        (F::SlabLayers, number(slab.layers)),
+        (F::SlabSpacing, number(slab.spacing.as_mm())),
+        (F::SlabWidth, number(slab.effective_width.as_mm())),
+        (F::SlabSd, number(slab.sd.as_mm())),
+        (F::Legs, number(stirrups.legs)),
+        (F::Pitch, number(stirrups.pitch.as_mm())),
+        (
+            F::SigmaWy,
+            optional(stirrups.sigma_wy.map(Stress::as_n_per_mm2)),
+        ),
+        (F::Span, number(input.span.as_mm())),
+        (F::Qo, number(input.qo.as_kn())),
+    ];
+    for (field, text) in texts {
+        inputs.set(field, text);
+    }
+    Ok(inputs)
+}
+
+/// 選択の欄 `field` の選択肢に記号 `symbol` があるか
+fn offers(field: BeamField, symbol: char) -> bool {
+    match field.definition().kind {
+        Kind::Choice { options, .. } => options.iter().any(|(s, _)| *s == symbol),
+        _ => false,
     }
 }
 
@@ -590,11 +723,31 @@ fn groups() -> Groups {
 /// `/tools/beam-shear`。左の列に入力の組を並べて最後の組の下に結果（検定値と判定）を置き、区切りの右の列に途中の
 /// 値と逆算の節をこの順に置く（iPad・PC は 2 列、スマホは縦に積んで区切りは横の線なので、途中の値は結果の下、
 /// 逆算の上。`docs/design/README.md`「ツール画面の約束」）。右の列は結果から導く節の列で、逆算はその最後に置く。
-/// 入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か逆算の欄が変わったときに計算し直す
+/// 入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か逆算の欄が変わったときに計算し直す。
+///
+/// 結果の下は「計算書」、その下に「一覧に足す」（[`list::CaseButtons`]）。一覧の「開く」で来たときは（アプリの
+/// context の [`OpenSlot`] に案がある）、その案を [`open_case`] で欄に入れて始め、開いた案を覚えて、一覧にまだ
+/// あるあいだ「一覧の N 番を書き換える」を出す。開けない案（[`CaseUnopenable`]）は開かない。開いた案が無ければ、
+/// ブラウザに保存した今の入力で始める（[`saved`]）
 #[component]
 pub(crate) fn BeamShearPage() -> Element {
-    let inputs = use_inputs::<BeamField>();
+    let opening = use_hook(|| {
+        consume_context::<OpenSlot<BeamInput>>()
+            .take()
+            .and_then(|item| open_case(&item).ok())
+    });
+    let inputs = use_signal(|| match &opening {
+        Some((inputs, _)) => inputs.clone(),
+        None => try_consume_context::<BeamInputs>().unwrap_or_default(),
+    });
     let outcome = use_memo(move || BeamOutcome::from_inputs(&inputs.read()));
+    saved::use_saved_input(inputs, outcome, opening.is_some());
+    let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
+    let mut done = use_signal(|| None::<list::Done>);
+    use_effect(move || {
+        inputs.read();
+        done.set(None);
+    });
     let inverse_inputs = use_inputs::<InverseField>();
     let inverse =
         use_memo(move || InverseOutcome::from_inputs(&outcome.read(), &inverse_inputs.read()));
@@ -624,6 +777,7 @@ pub(crate) fn BeamShearPage() -> Element {
                         record,
                         ResultBlock { outcome: outcome() }
                         report::ReportOpener { layer: report, can_open: outcome.read().evaluation.is_some() }
+                        list::CaseButtons { outcome, opened, done }
                     }
                 }
                 Divider {}

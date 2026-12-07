@@ -3,7 +3,7 @@
 
 use dioxus::prelude::*;
 
-use crate::beam_shear::BeamShearPage;
+use crate::beam_shear::{BeamShearListPage, BeamShearPage};
 use crate::bolted_splice::{BoltedSpliceListPage, BoltedSplicePage};
 use crate::data::{ConcretePage, DataIndex, HSectionsPage, RebarPage};
 use crate::kirchhoff_plate::KirchhoffPlatePage;
@@ -45,6 +45,8 @@ mod routes {
             Tools {},
             #[route("/tools/beam-shear", BeamShearPage)]
             ToolsBeamShear {},
+            #[route("/tools/beam-shear/list", BeamShearListPage)]
+            ToolsBeamShearList {},
             #[route("/tools/bolted-splice", BoltedSplicePage)]
             ToolsBoltedSplice {},
             #[route("/tools/bolted-splice/manual", ProsePage)]
@@ -112,6 +114,7 @@ impl Route {
                 "梁のせん断保証設計",
                 "RC 造の梁の、曲げ終局時のせん断力に対するせん断終局強度の検定値と判定。",
             ),
+            Route::ToolsBeamShearList {} => ("案の一覧", "梁のせん断保証設計の案を並べた一覧。"),
             Route::ToolsBoltedSplice {} => (
                 "高力ボルト継手",
                 "H 形鋼の梁継手と柱継手の、ボルト配列・添板と継手の耐力。",
@@ -170,8 +173,9 @@ impl Route {
             Route::ToolsBeamShear {} | Route::ToolsSlabThickness {} => Listing::Tools(Domain::Rc),
             Route::DataConcrete {} | Route::DataRebar {} | Route::DataHSections {} => Listing::Data,
             // 説明書は一覧に載せず、Tool のページの見出しの下とメニューの木から行く。継手リストは継手の画面の
-            // 「継手」の組のリンクとメニューの木から行く
+            // 「継手」の組のリンク、案の一覧は梁のせん断保証設計の画面の結果の下のリンクと、どちらもメニューの木から行く
             Route::Home {}
+            | Route::ToolsBeamShearList {}
             | Route::ToolsBoltedSpliceManual {}
             | Route::ToolsBoltedSpliceList {}
             | Route::ToolsKirchhoffPlateManual {}
@@ -312,6 +316,18 @@ mod tests {
             [Route::ToolsBoltedSpliceManual {}, list.clone()]
         );
         assert_eq!(list.to_string(), "/tools/bolted-splice/list");
+        assert!(list.listing() == Listing::Nowhere);
+        assert_eq!(list.manual(), None);
+    }
+
+    /// 案の一覧は梁のせん断保証設計の一段下で、メニューの木ではその枝に出て、どの一覧にも載らず、説明書のバッジも
+    /// 持たない
+    #[test]
+    fn the_case_list_is_a_child_of_the_beam_shear_tool_listed_nowhere() {
+        let tool = Route::ToolsBeamShear {};
+        let list = Route::ToolsBeamShearList {};
+        assert_eq!(tool.children(), std::slice::from_ref(&list));
+        assert_eq!(list.to_string(), "/tools/beam-shear/list");
         assert!(list.listing() == Listing::Nowhere);
         assert_eq!(list.manual(), None);
     }

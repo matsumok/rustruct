@@ -1,0 +1,506 @@
+//! 案の一覧（Issue #260、ADR beam-shear-0005）: `/tools/beam-shear/list` の行の Sheet と表「案の諸元と検定値」、
+//! 梁のせん断保証設計の画面の「一覧に足す」と「一覧の N 番を書き換える」、書き出しと読み込みの往復、案の一覧の
+//! 計算書、画面の今の入力の保存。一覧は `render_path_with` で渡して描く。
+//!
+//! 案は仕様 #253 の作った入力 A と、その B（あばら筋 SPR785 4 本）・E（Qo 2000）。判定と検定値は計算核が出し、
+//! ここでは表示の文字を見る。
+
+mod common;
+use common::markup::{self, elements};
+use common::{assert_in_order, element, text_of};
+use rustruct_calc::beam_shear::evaluate;
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput};
+use rustruct_types::list::Item;
+use rustruct_types::quantity::Force;
+use rustruct_web::{
+    BeamField, BeamInputs, BeamOutcome, CaseListState, ImportStep, ListChange, Opening, Picked,
+    add_case, beam_kind_symbol, export_file_name, import, list_json, open_case, render_beam_report,
+    render_case_list_report, render_path, render_path_with, restored_inputs, rewrite_case,
+    saved_input_json,
+};
+
+const PATH: &str = "/tools/beam-shear/list";
+const TOOL_PATH: &str = "/tools/beam-shear";
+
+/// 入力 A の欄に `change` を打ったもの
+fn inputs(change: impl FnOnce(&mut BeamInputs)) -> BeamInputs {
+    let mut inputs = BeamInputs::default();
+    change(&mut inputs);
+    inputs
+}
+
+fn outcome(change: impl FnOnce(&mut BeamInputs)) -> BeamOutcome {
+    BeamOutcome::from_inputs(&inputs(change))
+}
+
+/// 名称 A の入力 A
+fn a(i: &mut BeamInputs) {
+    i.set(BeamField::Name, "A");
+}
+
+/// 名称 B の B: A のあばら筋を SPR785 4 本
+fn b(i: &mut BeamInputs) {
+    i.set(BeamField::Name, "B");
+    i.set(
+        BeamField::StirrupKind,
+        beam_kind_symbol(BeamBarKind::Spr785).to_string(),
+    );
+    i.set(BeamField::Legs, "4");
+}
+
+/// 名称 E の E: A の Qo 2000
+fn e(i: &mut BeamInputs) {
+    i.set(BeamField::Name, "E");
+    i.set(BeamField::Qo, "2000");
+}
+
+/// 画面から A・B・E をこの順に足した一覧
+fn three() -> CaseListState {
+    let mut list = CaseListState::default();
+    for change in [a, b, e] {
+        add_case(&mut list, &outcome(change)).expect("読める入力は足せる");
+    }
+    list
+}
+
+/// 本文の、見出しが `caption` の表の本体の行ごとのセルの文字
+fn table_rows(html: &str, caption: &str) -> Vec<Vec<String>> {
+    let main = element(html, "main");
+    let at = main
+        .find(&format!("{caption}</h2>"))
+        .unwrap_or_else(|| panic!("表「{caption}」が無い: {main}"));
+    let body = element(&main[at..], "tbody");
+    elements(body, "tr")
+        .into_iter()
+        .map(|row| {
+            elements(row, "td")
+                .into_iter()
+                .map(|cell| text_of(cell).replace('\u{2007}', ""))
+                .collect()
+        })
+        .collect()
+}
+
+const TABLE: &str = "案の諸元と検定値";
+
+/// 表の行ごとの名称・判定・検定値・適用式
+fn verdicts(html: &str) -> Vec<[String; 4]> {
+    table_rows(html, TABLE)
+        .into_iter()
+        .map(|row| {
+            [
+                row[1].clone(),
+                row[2].clone(),
+                row[3].clone(),
+                row[4].clone(),
+            ]
+        })
+        .collect()
+}
+
+fn strings(rows: &[[&str; 4]]) -> Vec<[String; 4]> {
+    rows.iter().map(|row| row.map(str::to_string)).collect()
+}
+
+/// A・B・E を足すと表に 3 行。A は 0.5228820632993377 で OK、E は −0.3291868995781202 で NG（Qsu ≦ Qo）。B は
+/// 0.2974029264351359 で OK。検定値の字は画面の検定値と同じ規則（`rounding::RATIO`、小数 3 桁に +∞ の向きへ
+/// 切り上げ）で、B は 0.298（Issue の受け入れの条件は 0.297。question.md で本人に確かめる）
+#[test]
+fn adding_a_b_and_e_lists_three_rows_with_their_judgement_ratio_and_formula() {
+    let html = render_path_with(PATH, three());
+    assert_eq!(
+        verdicts(&html),
+        strings(&[
+            ["A", "OK", "0.523", "トラス・アーチの式"],
+            ["B", "OK", "0.298", "塑性理論の式（SPR）"],
+            ["E", "NG", "-0.329", "トラス・アーチの式"],
+        ])
+    );
+    let rows = table_rows(&html, TABLE);
+    assert_eq!(rows[0][0], "1");
+    assert_eq!(
+        rows[0][5..],
+        [
+            "500×800",
+            "36",
+            "上端 4+2-D25下端 4-D25SD390",
+            "2-D13@100SD295",
+            ""
+        ]
+    );
+    assert_eq!(rows[1][8], "4-D13@100SPR785");
+}
+
+/// 表の判定と検定値は、同じ入力の画面の判定と検定値（計算核の `judge`）と同じ
+#[test]
+fn the_table_judgement_and_ratio_are_the_screen_ones_for_the_same_input() {
+    let list = three();
+    let rows = verdicts(&render_path_with(PATH, list.clone()));
+    for ((change, row), item) in [a, b, e].into_iter().zip(rows).zip(list.list().items()) {
+        let screen = outcome(change);
+        let passes = screen.judgement().expect("判定がある").passes();
+        assert_eq!(row[1], if passes { "OK" } else { "NG" });
+        assert_eq!(row[2], screen.ratio_text());
+        let core = evaluate(&BeamInput::from_item(item).check().expect("範囲の中"));
+        assert_eq!(core.judgement().passes(), passes);
+    }
+}
+
+/// 範囲の外の欄のある案（b が 0）も足せ、表の判定・検定値・適用式は「—」、行の検定値のセルは「—」と理由
+#[test]
+fn a_case_out_of_range_is_listed_with_dashes() {
+    let mut list = three();
+    let zero = outcome(|i| {
+        i.set(BeamField::Name, "Z");
+        i.set(BeamField::Width, "0");
+    });
+    assert!(zero.evaluation.is_none());
+    assert_eq!(add_case(&mut list, &zero), Some(4));
+    let html = render_path_with(PATH, list);
+    assert_eq!(verdicts(&html)[3], ["Z", "—", "—", "—"].map(str::to_string));
+    assert_eq!(sheet_ratios(&html)[3], "—読めない欄があるので計算できない");
+}
+
+/// 行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、検定値のセル（名称のセルの次）の文字
+fn sheet_ratios(html: &str) -> Vec<String> {
+    let main = element(html, "main");
+    elements(main, "tr")
+        .into_iter()
+        .filter(|row| markup::tags(row)[0].get("aria-selected").is_some())
+        .map(|row| text_of(elements(row, "td")[2]))
+        .collect()
+}
+
+/// 行の Sheet は番号・名称・検定値・備考・詳細で、検定値のセルに検定値と判定、NG のわけ、適用式の名
+#[test]
+fn the_row_sheet_has_the_ratio_and_judgement_of_each_case() {
+    let html = render_path_with(PATH, three());
+    let main = element(&html, "main");
+    let heads: Vec<String> = elements(element(main, "thead"), "th")
+        .into_iter()
+        .map(text_of)
+        .collect();
+    assert_eq!(heads, ["番号", "名称", "検定値", "備考", "詳細"]);
+    assert_eq!(
+        sheet_ratios(&html),
+        [
+            "0.523OKトラス・アーチの式",
+            "0.298OK塑性理論の式（SPR）",
+            "-0.329NGQsu ≦ Qoトラス・アーチの式",
+        ]
+    );
+    assert_eq!(
+        markup::count_tags(
+            &html,
+            "input",
+            &[("aria-label", "2 番の名称"), ("value", "B")]
+        ),
+        1,
+        "{html}"
+    );
+}
+
+/// SSG の HTML は見出しと操作だけで、行・表・「まだ無い」は無い
+#[test]
+fn the_ssg_html_has_the_heading_and_the_actions_only() {
+    let html = render_path(PATH);
+    let main = element(&html, "main");
+    let text = text_of(main);
+    assert!(text.starts_with("案の一覧"), "{text}");
+    assert_in_order(&text, &["印刷", "書き出す", "読み込む", "上へ", "下へ"]);
+    assert!(!text.contains(TABLE), "{text}");
+    assert!(!text.contains("まだ無い"), "{text}");
+}
+
+/// 案が無ければ Sheet と表の代わりに足し方の 1 文で、画面へのリンクを含む
+#[test]
+fn an_empty_list_says_so_and_links_to_the_screen() {
+    let html = render_path_with(PATH, CaseListState::default());
+    let text = text_of(element(&html, "main"));
+    assert!(
+        text.contains("案はまだ無い。梁のせん断保証設計の画面の「一覧に足す」で足す"),
+        "{text}"
+    );
+    assert!(html.contains("href=\"/tools/beam-shear\""), "{html}");
+    assert!(!text.contains(TABLE), "{text}");
+}
+
+/// 画面の結果の下のボタン（「計算書」の後）の文字と、主ボタン（`bg-ink`）か
+fn case_buttons(html: &str) -> Vec<(String, bool)> {
+    elements(element(html, "main"), "button")
+        .into_iter()
+        .filter(|b| {
+            let text = text_of(b);
+            text == "一覧に足す" || text.starts_with("一覧の")
+        })
+        .map(|b| {
+            let primary = markup::tags(b)[0]
+                .get("class")
+                .is_some_and(|c| c.split(' ').any(|c| c == "bg-ink"));
+            (text_of(b), primary)
+        })
+        .collect()
+}
+
+fn button(text: &str, primary: bool) -> (String, bool) {
+    (text.to_string(), primary)
+}
+
+/// 画面の結果の下に「一覧に足す」が主ボタンで、案の一覧へのリンクに今の件数。値に読めない欄があれば使えず、わけを
+/// 添える
+#[test]
+fn the_screen_offers_adding_to_the_list_with_its_count() {
+    let html = render_path_with(TOOL_PATH, three());
+    assert_eq!(case_buttons(&html), [button("一覧に足す", true)]);
+    let text = text_of(element(&html, "main"));
+    assert_in_order(&text, &["検定値", "計算書", "一覧に足す", "案の一覧（3）"]);
+    assert!(html.contains("href=\"/tools/beam-shear/list\""), "{html}");
+    let unreadable = render_path_with(TOOL_PATH, inputs(|i| i.set(BeamField::Width, "abc")));
+    assert!(
+        text_of(element(&unreadable, "main")).contains("読めない欄があるので足せない"),
+        "{unreadable}"
+    );
+    let add = elements(element(&unreadable, "main"), "button")
+        .into_iter()
+        .find(|b| text_of(b) == "一覧に足す")
+        .expect("一覧に足す");
+    assert!(add.contains("disabled"), "{add}");
+    assert!(
+        outcome(|i| i.set(BeamField::Width, "abc"))
+            .input()
+            .is_none()
+    );
+}
+
+/// 開いた案は、入力を変えなくても「一覧の N 番を書き換える」（N は今の並び）を主ボタンで出し、「一覧に足す」は枠の
+/// ボタン。名称の欄は行の名称。並びが変われば番号も変わり、開いていなければ「一覧に足す」だけ
+#[test]
+fn an_opened_case_offers_rewriting_its_row_first() {
+    let list = three();
+    let second = list.list().items()[1].clone();
+    let html = render_path_with(TOOL_PATH, (list.clone(), Opening(second.clone())));
+    assert_eq!(
+        case_buttons(&html),
+        [
+            button("一覧の 2 番を書き換える", true),
+            button("一覧に足す", false)
+        ]
+    );
+    assert_eq!(
+        markup::count_tags(&html, "input", &[("aria-label", "名称"), ("value", "B")]),
+        1,
+        "{html}"
+    );
+    let mut moved = list.clone();
+    moved.change(ListChange::MoveUp(second.id));
+    let html = render_path_with(TOOL_PATH, (moved, Opening(second)));
+    assert_eq!(case_buttons(&html)[0].0, "一覧の 1 番を書き換える");
+}
+
+/// 開くと案のとおりの欄になり、読めば同じ入力（名称は行の名称）。入力と名称を変えて書き換えると、その行だけが
+/// 変わり（表の検定値も変わる）、id・備考・詳細の印は残る
+#[test]
+fn rewriting_an_opened_case_changes_only_its_row() {
+    let mut list = three();
+    list.change(ListChange::Remark(2, "2 階 大梁".into()));
+    list.change(ListChange::Detailed(2, true));
+    for item in list.list().items() {
+        let (inputs, opened) = open_case(item).expect("開ける");
+        assert_eq!(opened.id, item.id);
+        assert_eq!(
+            BeamOutcome::from_inputs(&inputs).input(),
+            Some(&BeamInput::from_item(item))
+        );
+    }
+    let second = list.list().items()[1].clone();
+    let (mut inputs, opened) = open_case(&second).expect("開ける");
+    inputs.set(BeamField::Name, "B2");
+    inputs.set(BeamField::Qo, "1000");
+    let edited = BeamOutcome::from_inputs(&inputs);
+    let before = list.list().items().to_vec();
+    let ratios_before = verdicts(&render_path_with(PATH, list.clone()));
+    assert_eq!(rewrite_case(&mut list, &opened, &edited), Some(2));
+    let after = list.list().items();
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[2], before[2]);
+    assert_eq!(after[1].id, 2);
+    assert_eq!(after[1].fields.name, "B2");
+    assert_eq!(after[1].fields.remark, "2 階 大梁");
+    assert!(after[1].fields.detailed);
+    assert_eq!(after[1].input.qo, Force::kn(1000.0));
+    let ratios_after = verdicts(&render_path_with(PATH, list.clone()));
+    assert_eq!(ratios_after[0], ratios_before[0]);
+    assert_eq!(ratios_after[2], ratios_before[2]);
+    assert_eq!(ratios_after[1][0], "B2");
+    assert_eq!(ratios_after[1][2], edited.ratio_text());
+    assert_ne!(ratios_after[1][2], ratios_before[1][2]);
+}
+
+/// 開いた案（いちばん大きい id の E）が消され、同じ id が別の案に付くと（別のタブで消して足したとき）、開いた案を
+/// 直しても書き換えずに `None` で、一覧は変わらない。画面は「一覧の N 番を書き換える」を出さず、「一覧に足す」が
+/// 主ボタン
+#[test]
+fn another_case_given_the_opened_id_is_not_rewritten() {
+    let mut list = three();
+    let third = list.list().items()[2].clone();
+    let (mut inputs, opened) = open_case(&third).expect("開ける");
+    list.change(ListChange::Remove(third.id));
+    assert_eq!(
+        add_case(
+            &mut list,
+            &outcome(|i| {
+                i.set(BeamField::Name, "F");
+                i.set(BeamField::Qo, "150");
+            })
+        ),
+        Some(3)
+    );
+    assert_eq!(list.list().items()[2].id, opened.id);
+    let html = render_path_with(TOOL_PATH, (list.clone(), Opening(third)));
+    assert_eq!(case_buttons(&html), [button("一覧に足す", true)]);
+    inputs.set(BeamField::Qo, "1500");
+    let before = list.clone();
+    assert_eq!(
+        rewrite_case(&mut list, &opened, &BeamOutcome::from_inputs(&inputs)),
+        None
+    );
+    assert_eq!(list, before);
+}
+
+/// 書き出して読み込むと同じ一覧（名称・備考・詳細の印・1 段目の上限本数・空欄の dcs と σwy の上書きを含む）で、
+/// ファイルの名は `beam-shear-list-YYYYMMDD.json`
+#[test]
+fn an_exported_list_reads_back_as_the_same_list() {
+    let mut list = three();
+    add_case(
+        &mut list,
+        &outcome(|i| {
+            i.set(BeamField::Name, "G");
+            i.set(BeamField::FirstLayerLimit, "6");
+            i.set(BeamField::Dcs, "60");
+            i.set(BeamField::SigmaWy, "700");
+        }),
+    );
+    list.change(ListChange::Remark(1, "2 階 大梁".into()));
+    list.change(ListChange::Detailed(3, true));
+    let items = list.list().items();
+    assert_eq!(items[0].input.main_bars.dcs, None);
+    assert_eq!(items[0].input.stirrups.sigma_wy, None);
+    assert_eq!(items[0].input.first_layer_limit, None);
+    assert_eq!(items[3].input.first_layer_limit, Some(6.0));
+    let text = list_json(list.list());
+    assert!(
+        text.starts_with(
+            "{\n  \"version\": 1,\n  \"tool\": \"beam-shear\",\n  \"items\": [\n    {"
+        ),
+        "{text}"
+    );
+    let mut read = CaseListState::default();
+    assert_eq!(import(&mut read, &text), Ok(ImportStep::Replaced));
+    assert_eq!(read.list(), list.list());
+    assert_eq!(list_json(read.list()), text);
+    assert_eq!(
+        export_file_name::<BeamInput>(2026, 12, 8),
+        "beam-shear-list-20261208.json"
+    );
+}
+
+/// 画面で選べない種類（あばら筋 SPR685）の案は、行を選んでも「開く」を使えず、わけを添える
+#[test]
+fn a_case_with_a_kind_the_screen_does_not_offer_does_not_open() {
+    let mut list = three();
+    let mut other = BeamInput::from_item(&list.list().items()[0]);
+    other.name = "X".into();
+    other.stirrups.kind = BeamBarKind::Spr685;
+    let id = list
+        .change(ListChange::Add(Box::new(other.into_item())))
+        .expect("足した");
+    let item = list.list().item(id).expect("ある").clone();
+    let why = open_case(&item).expect_err("開けない");
+    assert_eq!(
+        why.to_string(),
+        "開けない（あばら筋の種類「SPR685」は選べない）"
+    );
+    let html = render_path_with(PATH, (list, Picked(id)));
+    let text = text_of(element(&html, "main"));
+    assert!(text.contains(&why.to_string()), "{text}");
+    let open = elements(element(&html, "main"), "button")
+        .into_iter()
+        .find(|b| text_of(b) == "開く")
+        .expect("開く");
+    assert!(open.contains("disabled"), "{open}");
+}
+
+/// 印刷: 表題と件数・印刷日、表「案の諸元と検定値」、続けて詳細の印を付けた案（A と E）の計算書だけを番号の順に、
+/// 案ごとに頁を改めて綴じる（抜粋は無い）。案の計算書は画面の計算書と同じ本文
+#[test]
+fn the_print_puts_the_table_then_only_the_detailed_cases_reports() {
+    let mut list = three();
+    list.change(ListChange::Detailed(1, true));
+    list.change(ListChange::Detailed(3, true));
+    let html = render_case_list_report(list.list().clone(), "2026-12-08");
+    let main = element(&html, "main");
+    let text = text_of(main);
+    assert_in_order(
+        &text,
+        &[
+            "案の一覧の計算書",
+            "3 件",
+            "印刷日 2026-12-08",
+            TABLE,
+            "梁のせん断保証設計の計算書",
+            "A",
+            "梁のせん断保証設計の計算書",
+            "E",
+        ],
+    );
+    let titles: Vec<String> = elements(main, "h1").into_iter().map(text_of).collect();
+    assert_eq!(
+        titles,
+        [
+            "案の一覧の計算書",
+            "梁のせん断保証設計の計算書",
+            "梁のせん断保証設計の計算書"
+        ]
+    );
+    assert_eq!(main.matches("break-before-page").count(), 2, "{main}");
+    for (at, change) in [(0, a as fn(&mut BeamInputs)), (2, e)] {
+        let screen = text_of(element(
+            &render_beam_report(inputs(change), "2026-12-08"),
+            "main",
+        ));
+        let body = &screen[screen.find("梁のせん断保証設計の計算書").expect("表題")..];
+        assert!(text.contains(body), "{at} 番の計算書が画面と違う");
+    }
+}
+
+/// 画面の今の入力は保存の値から同じ欄の字に戻る（名称、1 段目の上限本数、空欄の dcs を含む）。範囲の外の値も
+/// 保存し、値に読めない字の欄があれば書かない。読めない保存の値は戻さない
+#[test]
+fn the_current_input_is_saved_and_restored() {
+    let typed = inputs(|i| {
+        b(i);
+        i.set(BeamField::FirstLayerLimit, "6");
+        i.set(BeamField::SigmaWy, "700");
+    });
+    let json = saved_input_json(&BeamOutcome::from_inputs(&typed)).expect("書く");
+    assert_eq!(restored_inputs(&json), Some(typed));
+    let zero = inputs(|i| i.set(BeamField::Width, "0"));
+    let json = saved_input_json(&BeamOutcome::from_inputs(&zero)).expect("範囲の外も書く");
+    assert_eq!(restored_inputs(&json), Some(zero));
+    assert_eq!(
+        saved_input_json(&outcome(|i| i.set(BeamField::Width, "abc"))),
+        None
+    );
+    assert_eq!(restored_inputs("{}"), None);
+    assert_eq!(restored_inputs("読めない"), None);
+}
+
+/// 一覧の行の入力の名称は空で、名称は行に持つ
+#[test]
+fn the_name_is_kept_on_the_row() {
+    let list = three();
+    let item: &Item<BeamInput> = &list.list().items()[0];
+    assert_eq!(item.fields.name, "A");
+    assert_eq!(item.input.name, "");
+}
