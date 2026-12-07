@@ -49,6 +49,9 @@ mod tools;
 /// 図の色と書体（charta の Theme）と、図の SVG。
 mod chart;
 
+/// 継手の姿図と梁の断面図が共有する図の部品（線の太さ、寸法の見た目、囲む矩形、縮尺の探し方）。
+mod figure;
+
 /// 計算書の式の木 → MathML の文字（記号の式と数値の式、計算と判定の 1 行）。
 pub mod mathml;
 

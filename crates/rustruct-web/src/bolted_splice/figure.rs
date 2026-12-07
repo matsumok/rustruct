@@ -14,7 +14,7 @@
 //! 面の座標は mm で、u が材軸（継ぎ目の中央が 0）、v が材軸に直交（見下げはウェブ心、側面はせいの中央が
 //! 0）。梁の図では u が右、v が下。
 
-use charta::{Anchor, Dimension, DimensionStyle, Font, HALO_WIDTH, Item, Paint, Pt, Scene, Stroke};
+use charta::{Anchor, Dimension, Font, Item, Paint, Pt, Scene, Stroke};
 use numerus::fixed;
 use rustruct_calc::bolted_splice::{BoltLayout, GaugeLine, SectionInput, flange_row_gauges};
 use rustruct_types::bolted_splice::Splice;
@@ -23,27 +23,17 @@ use rustruct_types::quantity::Length;
 
 use super::millimetres;
 use crate::COLUMN_WIDTH;
+use crate::figure::{
+    DIMENSION_OFFSET, MIN_CIRCLE_RADIUS, TEXT_SIZE, THICK, THIN, bounds, dimension_style,
+    largest_scale,
+};
 
-/// 母材の外形、隠れ線、ボルトの円とフランジのボルトの中心線、寸法の線の太さ
-const THIN: f64 = 0.5;
-/// 添板の外形の太さ
-const PLATE: f64 = 1.0;
 /// 隠れ線の破線の模様（線と隙間）
 const HIDDEN_DASH: [f64; 2] = [3.0, 2.0];
 /// 母材を添板の端から外へ描く長さの、添板の長さに対する比
 const BASE_BEYOND_PLATE: f64 = 0.25;
-/// ボルトの円の半径の下限
-const MIN_BOLT_RADIUS: f64 = 1.5;
 /// 側面のフランジのボルトの中心線を、板の外へ伸ばす長さ
 const CENTER_LINE_BEYOND: f64 = 3.0;
-/// 外形から寸法線まで
-const DIMENSION_OFFSET: f64 = 8.0;
-/// 寸法の端末の斜線の長さ
-const TICK: f64 = 4.0;
-/// 測る点から寸法補助線の始まりまで、寸法補助線を寸法線の先へ伸ばす長さ、寸法線から数値の文字まで
-const DIMENSION_GAP: f64 = 2.0;
-/// 寸法の数値と面の名の文字の大きさ
-const TEXT_SIZE: f64 = 11.0;
 /// 面の名と面の間
 const NAME_GAP: f64 = 4.0;
 /// 2 つの面の間（梁は見下げの下と側面の名の間、柱はフランジ面とウェブ面の間）
@@ -272,15 +262,15 @@ impl Pen {
             subpaths: vec![corners.to_vec()],
             closed: true,
             fill: Some(Paint::role("paper")),
-            stroke: Some(Stroke::new("ink", PLATE)),
+            stroke: Some(Stroke::new("ink", THICK)),
         });
     }
 
-    /// ボルトの円。径は呼び径の実寸で、半径は `MIN_BOLT_RADIUS` を下限にする
+    /// ボルトの円。径は呼び径の実寸で、半径は `MIN_CIRCLE_RADIUS` を下限にする
     fn bolt(&mut self, center: Pt, d: f64) {
         self.items.push(Item::Circle {
             center: self.at(center),
-            radius: (d / 2.0 * self.scale).max(MIN_BOLT_RADIUS),
+            radius: (d / 2.0 * self.scale).max(MIN_CIRCLE_RADIUS),
             fill: Some(Paint::role("paper")),
             stroke: Some(Stroke::new("ink", THIN)),
         });
@@ -305,23 +295,6 @@ impl Pen {
         let mut scene = Scene::new(hi[0] - lo[0], hi[1] - lo[1]);
         scene.items = self.items;
         scene
-    }
-}
-
-/// 寸法の見た目。寸法補助線と寸法線は `muted`、端末は `ink`、数値は等幅の `ink` で `paper` の白抜き。梁の断面図も
-/// 同じ見た目
-pub(crate) fn dimension_style() -> DimensionStyle {
-    DimensionStyle {
-        stroke: Stroke::new("muted", THIN),
-        tick_stroke: Stroke::new("ink", THIN),
-        tick: TICK,
-        gap: DIMENSION_GAP,
-        overshoot: DIMENSION_GAP,
-        text_gap: DIMENSION_GAP,
-        size: TEXT_SIZE,
-        font: Font::Mono,
-        fill: Paint::role("ink"),
-        halo: Some(Stroke::new("paper", HALO_WIDTH)),
     }
 }
 
@@ -491,83 +464,7 @@ fn fitted(shape: &Shape, member: Member, height: f64) -> Scene {
         let scene = drawn(shape, member, scale);
         scene.width <= COLUMN_WIDTH && scene.height <= height
     };
-    let mut high = 1.0;
-    while fits(high) {
-        high *= 2.0;
-    }
-    let mut low = 0.0;
-    for _ in 0..50 {
-        let middle = (low + high) / 2.0;
-        if fits(middle) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    let mut scene = drawn(shape, member, low);
+    let mut scene = drawn(shape, member, largest_scale(fits));
     scene.width = COLUMN_WIDTH;
     scene
-}
-
-/// 物の全部を囲む矩形（左上、右下）。線は太さを見ず、文字は `Font::width` の見込みと白抜きの縁で、
-/// 回した文字（±90°）は幅と高さを入れ替える
-pub(crate) fn bounds(items: &[Item]) -> [Pt; 2] {
-    let mut lo = [f64::INFINITY; 2];
-    let mut hi = [f64::NEG_INFINITY; 2];
-    let mut cover = |a: Pt, b: Pt| {
-        lo = [lo[0].min(a[0]), lo[1].min(a[1])];
-        hi = [hi[0].max(b[0]), hi[1].max(b[1])];
-    };
-    for item in items {
-        match item {
-            Item::Path { subpaths, .. } => {
-                for p in subpaths.iter().flatten() {
-                    cover(*p, *p);
-                }
-            }
-            Item::Rect {
-                x,
-                y,
-                width,
-                height,
-                ..
-            } => cover([*x, *y], [x + width, y + height]),
-            Item::Circle { center, radius, .. } => cover(
-                [center[0] - radius, center[1] - radius],
-                [center[0] + radius, center[1] + radius],
-            ),
-            Item::Text {
-                x,
-                y,
-                text,
-                size,
-                font,
-                anchor,
-                rotate,
-                halo,
-                ..
-            } => {
-                let edge = halo.as_ref().map_or(0.0, |halo| halo.width);
-                let along = font.width(text, *size) + edge;
-                let across = size + edge;
-                let start = match anchor {
-                    Anchor::Start => 0.0,
-                    Anchor::Middle => along / 2.0,
-                    Anchor::End => along,
-                };
-                let [w, h, left] = if rotate.abs() == 90.0 {
-                    [across, along, across / 2.0]
-                } else {
-                    [along, across, start]
-                };
-                let top = if rotate.abs() == 90.0 {
-                    along - start
-                } else {
-                    across / 2.0
-                };
-                cover([x - left, y - top], [x - left + w, y - top + h]);
-            }
-        }
-    }
-    [lo, hi]
 }

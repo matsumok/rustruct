@@ -2,8 +2,8 @@
 //! 寸法 b・D を描く。位置は計算核の断面の配置（[`Section`]）から取り、図で決め直さない。ここは `Scene` までで、
 //! SVG にするのはページ（`chart::svg`）。
 //!
-//! 線と寸法は継手の姿図にならう（ADR site-0025）: 外形は `ink` の細線（[`EDGE`]）、寸法は同じ見た目。
-//! あばら筋の外周と中子は `ink` の太線（[`STIRRUP`]）、主筋は最外径の実寸の円を `ink` で塗る（半径の下限 1.5）。
+//! 線と寸法は継手の姿図と同じ部品（`crate::figure`、ADR site-0025）: 外形は `ink` の細線、寸法は同じ見た目。
+//! あばら筋の外周と中子は `ink` の太線、主筋は最外径の実寸の円を `ink` で塗る（半径の下限は姿図のボルトと同じ）。
 //! 色は `ink`・`muted`・`paper` だけ。
 //! 縮尺は 1 単位の幅と渡した高さの両方に入る最大の値で、大きさは中身なり。
 
@@ -14,16 +14,10 @@ use numerus::fixed;
 use rustruct_calc::beam_shear::{Layer, Section};
 
 use crate::COLUMN_WIDTH;
-use crate::bolted_splice::figure::{bounds, dimension_style};
+use crate::figure::{
+    DIMENSION_OFFSET, MIN_CIRCLE_RADIUS, THICK, THIN, bounds, dimension_style, largest_scale,
+};
 
-/// 外形の線の太さ
-const EDGE: f64 = 0.5;
-/// あばら筋の外周と中子の線の太さ
-const STIRRUP: f64 = 1.0;
-/// 主筋の円の半径の下限
-const MIN_BAR_RADIUS: f64 = 1.5;
-/// 外形から寸法線まで
-const DIMENSION_OFFSET: f64 = 8.0;
 /// あばら筋の外周の角の円弧を折れ線にする分け数（4 分の 1 周あたり）
 const ARC_SEGMENTS: u32 = 6;
 
@@ -48,24 +42,19 @@ impl SectionFigure {
 
 /// 読み上げの文言。「断面図。500×800（b×D）。上端 1 段目 4 本、上端 2 段目 2 本、下端 1 段目 4 本。あばら筋 2 本」
 fn label(section: &Section) -> String {
-    let layers: Vec<String> = [
-        Layer::TopFirst,
-        Layer::TopSecond,
-        Layer::BottomFirst,
-        Layer::BottomSecond,
-    ]
-    .into_iter()
-    .filter_map(|layer| {
-        let count = section.bars.iter().filter(|bar| bar.layer == layer).count();
-        (count > 0).then(|| format!("{} {count} 本", layer.name()))
-    })
-    .collect();
+    let layers: Vec<String> = Layer::ALL
+        .into_iter()
+        .filter_map(|layer| {
+            let count = section.bars.iter().filter(|bar| bar.layer == layer).count();
+            (count > 0).then(|| format!("{} {count} 本", layer.name()))
+        })
+        .collect();
     format!(
         "断面図。{}×{}（b×D）。{}。あばら筋 {} 本",
         fixed(section.width.as_mm(), 0),
         fixed(section.depth.as_mm(), 0),
         layers.join("、"),
-        section.stirrup.ties.len() + 2
+        section.stirrup.legs
     )
 }
 
@@ -81,7 +70,7 @@ fn drawn(section: &Section, scale: f64) -> Vec<Item> {
         ],
         closed: true,
         fill: None,
-        stroke: Some(Stroke::new("ink", EDGE)),
+        stroke: Some(Stroke::new("ink", THIN)),
     }];
     let stirrup = &section.stirrup;
     let (left, right) = (stirrup.left.as_mm(), stirrup.right.as_mm());
@@ -107,17 +96,17 @@ fn drawn(section: &Section, scale: f64) -> Vec<Item> {
         subpaths: vec![hoop],
         closed: true,
         fill: None,
-        stroke: Some(Stroke::new("ink", STIRRUP)),
+        stroke: Some(Stroke::new("ink", THICK)),
     });
     for x in &stirrup.ties {
         items.push(Item::Path {
             subpaths: vec![vec![at([x.as_mm(), top]), at([x.as_mm(), bottom])]],
             closed: false,
             fill: None,
-            stroke: Some(Stroke::new("ink", STIRRUP)),
+            stroke: Some(Stroke::new("ink", THICK)),
         });
     }
-    let radius = (section.bar_diameter.as_mm() / 2.0 * scale).max(MIN_BAR_RADIUS);
+    let radius = (section.bar_diameter.as_mm() / 2.0 * scale).max(MIN_CIRCLE_RADIUS);
     for bar in &section.bars {
         items.push(Item::Circle {
             center: at([bar.x.as_mm(), bar.y.as_mm()]),
@@ -151,23 +140,11 @@ fn fitted(section: &Section, height: f64) -> Scene {
         let ([width, tall], _) = size(scale);
         width <= COLUMN_WIDTH && tall <= height
     };
-    let mut high = 1.0;
-    while fits(high) {
-        high *= 2.0;
-    }
-    let mut low = 0.0;
-    for _ in 0..50 {
-        let middle = (low + high) / 2.0;
-        if fits(middle) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    let ([width, tall], lo) = size(low);
+    let scale = largest_scale(fits);
+    let ([width, tall], lo) = size(scale);
     let mut scene = Scene::new(width, tall);
     let mut inner = Scene::new(width, tall);
-    inner.items = drawn(section, low);
+    inner.items = drawn(section, scale);
     scene.place(inner, [-lo[0], -lo[1]]);
     scene
 }

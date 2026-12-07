@@ -566,7 +566,7 @@ fn the_input_section_draws_the_section_before_the_bar_arrangement() {
 }
 
 /// A の上端 1 段目を 9 本: その段だけあきが足りない知らせを、配筋の文字の後・値の表の前に「!」と文言で出す。
-/// 計算は止めない（計算の段も書く）
+/// 計算は止めない（計算の段も書く）。あきと必要なあきは数と単位を折り返さない
 #[test]
 fn nine_bars_in_the_top_first_layer_bring_the_clearance_notice() {
     let html = report(|i| i.set(BeamField::TopFirst, "9"));
@@ -587,4 +587,15 @@ fn nine_bars_in_the_top_first_layer_bring_the_clearance_notice() {
     );
     assert_eq!(count_tags(element(input, "figure"), "circle", &[]), 15);
     assert!(captions(&html).contains(&"検定値".to_string()));
+    let unbroken: Vec<String> = elements(input, "span")
+        .into_iter()
+        .filter(|span| {
+            markup::tags(span)
+                .first()
+                .and_then(|tag| tag.get("class"))
+                .is_some_and(|class| class.split(' ').any(|c| c == "whitespace-nowrap"))
+        })
+        .map(text_of)
+        .collect();
+    assert_eq!(unbroken, ["17.0 mm", "37.5 mm"], "数と単位を同じ行に置く");
 }

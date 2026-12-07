@@ -12,9 +12,9 @@
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::beam_shear::{Clearance, rounding};
+use rustruct_calc::beam_shear::Clearance;
 use rustruct_types::beam_shear::{CheckedBeam, LayerCounts};
-use rustruct_types::quantity::{Area, Length};
+use rustruct_types::quantity::Area;
 use rustruct_types::report::{Expr, Row, Stage, Step};
 
 use super::figure::SectionFigure;
@@ -121,7 +121,7 @@ fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: String) -> Elem
     let lines = arrangement(beam, &inputs, evaluation.slab_area());
     let section = evaluation.section();
     let figure = SectionFigure::within(section, SECTION_FIGURE_HEIGHT);
-    let notices = section.short_clearances().map(clearance_notice).collect();
+    let notices = section.short_clearances().copied().collect();
     let stages: Vec<(String, Vec<CalcLine>, Vec<String>)> =
         evaluation.stages().iter().map(stage_lines).collect();
     rsx! {
@@ -190,7 +190,7 @@ fn answer_line(step: &Step) -> CalcLine {
 fn InputSection(
     figure: SectionFigure,
     lines: Vec<String>,
-    notices: Vec<String>,
+    notices: Vec<Clearance>,
     inputs: BeamInputs,
 ) -> Element {
     let Groups {
@@ -230,8 +230,8 @@ fn InputSection(
                     }
                     if !notices.is_empty() {
                         div { class: "flex flex-col gap-1",
-                            for notice in notices {
-                                p { class: "text-label", "! {notice}" }
+                            for clearance in notices {
+                                ClearanceNotice { clearance }
                             }
                         }
                     }
@@ -245,17 +245,24 @@ fn InputSection(
     }
 }
 
-/// あきの足りない段の知らせ。「上端 1 段目: あきが足りない（9 本、あき 17.0 mm < 必要 37.5 mm）」で、あきと必要な
-/// あきは `rounding::CLEARANCE` の小数 1 桁
-fn clearance_notice(clearance: &Clearance) -> String {
-    let mm = |length: Length| fixed(rounding::CLEARANCE.apply(length.as_mm()), 1);
-    format!(
-        "{}: あきが足りない（{} 本、あき {} mm < 必要 {} mm）",
-        clearance.layer.name(),
-        clearance.count,
-        mm(clearance.clear),
-        mm(clearance.required)
-    )
+/// あきの足りない段の知らせ。「! 上端 1 段目: あきが足りない（9 本、あき 17.0 mm < 必要 37.5 mm）」を `label` で。
+/// あきと必要なあきは計算核の書く値（`Clearance::shown_clear`・`shown_required`、`rounding::CLEARANCE` の小数 1 桁）
+/// で、足りるかの判定と同じ値。数と単位は折り返さない
+#[component]
+fn ClearanceNotice(clearance: Clearance) -> Element {
+    let layer = clearance.layer.name();
+    let count = clearance.count;
+    let clear = fixed(clearance.shown_clear(), 1);
+    let required = fixed(clearance.shown_required(), 1);
+    rsx! {
+        p { class: "text-label",
+            "! {layer}: あきが足りない（{count} 本、あき "
+            span { class: "whitespace-nowrap", "{clear} mm" }
+            " < 必要 "
+            span { class: "whitespace-nowrap", "{required} mm" }
+            "）"
+        }
+    }
 }
 
 /// 入力の組 1 つの値の表: 見出し（組の名）、欄の名前と値の行、計算書に出す組の注記

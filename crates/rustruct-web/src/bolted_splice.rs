@@ -21,7 +21,7 @@
 
 use std::sync::LazyLock;
 
-pub(crate) mod figure;
+mod figure;
 /// 詳細の計算書の層（Issue #185）
 pub(crate) mod report;
 mod tables;
