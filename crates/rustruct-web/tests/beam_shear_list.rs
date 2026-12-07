@@ -123,12 +123,12 @@ fn adding_a_b_and_e_lists_three_rows_with_their_judgement_ratio_and_formula() {
         [
             "500×800",
             "36",
-            "上端 4+2-D25下端 4-D25SD390",
-            "2-D13@100SD295",
+            "上端 4+2-D25 SD390下端 4-D25 SD390",
+            "2-D13@100 SD295",
             ""
         ]
     );
-    assert_eq!(rows[1][8], "4-D13@100SPR785");
+    assert_eq!(rows[1][8], "4-D13@100 SPR785");
 }
 
 /// 表の判定と検定値は、同じ入力の画面の判定と検定値（計算核の `judge`）と同じ
@@ -502,6 +502,27 @@ fn the_print_puts_the_table_then_only_the_detailed_cases_reports() {
         ]
     );
     assert_eq!(main.matches("break-before-page").count(), 2, "{main}");
+    let block = &main[main.find(&format!("{TABLE}</h2>")).expect("表")..];
+    let heads: Vec<Vec<String>> = elements(block, "thead")
+        .into_iter()
+        .take(2)
+        .map(|head| elements(head, "th").into_iter().map(text_of).collect())
+        .collect();
+    assert_eq!(
+        heads,
+        [
+            vec!["番号", "名称", "判定", "検定値", "適用式", "備考"],
+            vec![
+                "番号",
+                "名称",
+                "b×D（mm）",
+                "Fc（N/mm²）",
+                "主筋",
+                "あばら筋"
+            ],
+        ],
+        "紙の幅に収めるため表を 2 つに分ける"
+    );
     for (at, change) in [(0, a as fn(&mut BeamInputs)), (2, e)] {
         let screen = text_of(element(
             &render_beam_report(inputs(change), "2026-12-08"),

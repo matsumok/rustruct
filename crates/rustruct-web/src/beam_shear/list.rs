@@ -122,30 +122,32 @@ fn evaluation_of(input: &BeamInput) -> Option<Evaluation> {
     input.check().ok().map(|beam| evaluate(&beam))
 }
 
-/// 主筋の字: 上端と下端の本数と呼び名（「上端 4+2-D25」。2 段目が 0 なら「上端 4-D25」）、改行して種類
+/// 主筋の字: 上端と下端の 2 行で、それぞれ本数と呼び名と種類（「上端 4+2-D25 SD390」。2 段目が 0 なら
+/// 「下端 4-D25 SD390」）。計算書の配筋の文字（「上端 6-D25（1 段目 4・2 段目 2）SD390」）と同じく部位・本数-呼び名・
+/// 種類の順で、段の内訳を「1 段目+2 段目」に詰める。表は中身の幅で組むので、行の中では折れない
 fn main_bars_text(input: &BeamInput) -> String {
     let main = &input.main_bars;
     let bar = main.designation.name();
+    let kind = main.kind.symbol();
     let end = |name: &str, first: f64, second: f64| {
         if second == 0.0 {
-            format!("{name} {}-{bar}", number(first))
+            format!("{name} {}-{bar} {kind}", number(first))
         } else {
-            format!("{name} {}+{}-{bar}", number(first), number(second))
+            format!("{name} {}+{}-{bar} {kind}", number(first), number(second))
         }
     };
     format!(
-        "{}\n{}\n{}",
+        "{}\n{}",
         end("上端", main.top.first, main.top.second),
         end("下端", main.bottom.first, main.bottom.second),
-        main.kind.symbol()
     )
 }
 
-/// あばら筋の字: 脚数と呼び名とピッチ（「2-D13@100」）、改行して種類
+/// あばら筋の字: 1 行で脚数と呼び名とピッチと種類（「2-D13@100 SD295」。計算書の配筋の文字と同じ）
 fn stirrups_text(input: &BeamInput) -> String {
     let stirrups = &input.stirrups;
     format!(
-        "{}-{}@{}\n{}",
+        "{}-{}@{} {}",
         number(stirrups.legs),
         stirrups.designation.name(),
         number(stirrups.pitch.as_mm()),
@@ -196,8 +198,31 @@ fn case_row(number_in_list: usize, item: &Item<BeamInput>) -> Vec<Cell> {
     ]
 }
 
-/// 表「案の諸元と検定値」。案の一覧の計算書（`report`）では印刷で字を `label` にし、詳細の印を付けたのに範囲の外の
-/// 欄があって計算書を付けない案の番号を注記に足す
+/// 表「案の諸元と検定値」の全部の列（画面）
+const ALL_COLUMNS: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/// 表「案の諸元と検定値」の、案の一覧の計算書で 2 つに分ける列。番号・名称と判定・検定値・適用式・備考、番号・名称と
+/// b×D・Fc・主筋・あばら筋
+const REPORT_HALVES: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 9], &[0, 1, 5, 6, 7, 8]];
+
+/// 表の列とセルの行から、番号 `at` の列だけを抜いた列とセルの行
+fn pick(
+    columns: &[TableColumn],
+    rows: &[Vec<Cell>],
+    at: &[usize],
+) -> (Vec<TableColumn>, Vec<Vec<Cell>>) {
+    (
+        at.iter().map(|&i| columns[i].clone()).collect(),
+        rows.iter()
+            .map(|row| at.iter().map(|&i| row[i].clone()).collect())
+            .collect(),
+    )
+}
+
+/// 表「案の諸元と検定値」。画面では 1 つの表で、1 単位を超えるので横に動く。案の一覧の計算書（`report`）では A4 縦の
+/// 本文の幅に収めるため、列を 2 つの表（[`REPORT_HALVES`]）に分けて上下に `space-4` で積み、印刷で字を
+/// `label` にする（継手リストの計算書の表と同じ。紙では横に動かせず、1 つの表では備考の列が切れた）。詳細の印を
+/// 付けたのに範囲の外の欄があって計算書を付けない案の番号を注記に足す
 #[component]
 fn CaseTable(items: Vec<Item<BeamInput>>, report: bool) -> Element {
     let unread: Vec<String> = if report {
@@ -215,11 +240,24 @@ fn CaseTable(items: Vec<Item<BeamInput>>, report: bool) -> Element {
         .enumerate()
         .map(|(at, item)| case_row(at + 1, item))
         .collect();
+    let parts: Vec<&[usize]> = if report {
+        REPORT_HALVES.to_vec()
+    } else {
+        vec![ALL_COLUMNS]
+    };
+    let columns = case_columns();
     rsx! {
         Block {
             Caption { "案の諸元と検定値" }
-            div { class: if report { "print:**:text-label" } else { "" },
-                Table { columns: case_columns(), rows }
+            div { class: if report { "flex flex-col gap-4 print:**:text-label" } else { "" },
+                for part in parts {
+                    {
+                        let (columns, rows) = pick(&columns, &rows, part);
+                        rsx! {
+                            Table { columns, rows }
+                        }
+                    }
+                }
             }
             Notes {
                 li { "判定・検定値・適用式は開くたびに計算する。範囲の外の欄のある案は「—」" }
