@@ -18,7 +18,7 @@ use rustruct_types::bolted_splice::{Forces, Origin, Splice};
 use rustruct_types::h_section::Member;
 use rustruct_types::list::ItemFields;
 use rustruct_types::quantity::Length;
-use rustruct_types::report::{Check, Expr, Row, Stage, Step};
+use rustruct_types::report::{Check, Expr, Row, Stage, Step, Verdict};
 
 use super::tables::{self, BoltTables, DemandShown, DemandTables, Readout};
 use super::{
@@ -33,11 +33,11 @@ use crate::{NOTE_LINE_HEIGHT, mathml};
 /// 計算書の表題
 const TITLE: &str = "高力ボルト継手の計算書";
 
-/// 開いた計算書: 開いた日と、閉じたときに戻す文書の名前と縦の位置
+/// 開いた計算書（継手・継手リスト・梁のせん断保証設計の計算書）: 開いた日と、閉じたときに戻す文書の名前と縦の位置
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Opened {
-    /// 印刷日（開いた日の `2026-12-01`）
-    pub(crate) printed: String,
+    /// 層を開いた日（`2026-12-01`）。継手の計算書は印刷日、梁のせん断保証設計の計算書は作成日として頭に書く
+    pub(crate) opened_on: String,
     /// 開く前の `document.title`
     title: String,
     /// 開く前の縦のスクロールの位置
@@ -52,7 +52,7 @@ impl Opened {
             let date = web_sys::js_sys::Date::new_0();
             let window = web_sys::window();
             Self {
-                printed: format!(
+                opened_on: format!(
                     "{}-{:02}-{:02}",
                     date.get_full_year(),
                     date.get_month() + 1,
@@ -68,14 +68,14 @@ impl Opened {
         }
         #[cfg(not(target_arch = "wasm32"))]
         Self {
-            printed: String::new(),
+            opened_on: String::new(),
             title: String::new(),
             scroll: 0.0,
         }
     }
 }
 
-/// 層を開いた後: 文書の名前を「継手の計算書 H-400×200×8×13」にし（PDF の既定のファイル名）、頭に戻す
+/// 層を開いた後: 文書の名前を `title`（「継手の計算書 H-400×200×8×13」など。PDF の既定のファイル名）にし、頭に戻す
 pub(crate) fn entered(title: &str) {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
@@ -117,7 +117,8 @@ fn print() {
     }
 }
 
-/// 継手の画面の結果の「継手」に置く、枠のボタン「計算書」。読めない欄があるか断面が空なら使えない状態で、理由 `why_not` を添える
+/// 計算書の層を開く枠のボタン「計算書」（継手の画面の結果の「継手」と、梁のせん断保証設計の画面の結果の下に置く）。
+/// 開けないときは使えない状態で、理由 `why_not` を添える
 #[component]
 pub(crate) fn ReportButton(can_open: bool, why_not: String, onopen: EventHandler<()>) -> Element {
     rsx! {
@@ -150,7 +151,7 @@ pub(super) fn ReportLayer(
     }
 }
 
-/// 計算書の層の枠（継手の計算書と継手リストの計算書）。本文の箱（`max-w-page`、紙の幅と同じ）に、上に「印刷」
+/// 計算書の層の枠（継手の計算書、継手リストの計算書、梁のせん断保証設計の計算書）。本文の箱（`max-w-page`、紙の幅と同じ）に、上に「印刷」
 /// 「閉じる」（印刷では隠す）、その下に中身を `space-7` の間で並べる。開くと層にフォーカスを移し、`Esc` で閉じる
 #[component]
 pub(crate) fn Layer(onclose: EventHandler<()>, children: Element) -> Element {
@@ -540,6 +541,20 @@ impl CalcLine {
         }
     }
 
+    /// 判定の結論の行（`Row::Verdict`）: 名前の欄に名と否のわけ（「判定（検定値 > 1）」）、値の欄に可否
+    pub(crate) fn verdict(verdict: &Verdict) -> Self {
+        Self {
+            name: match verdict.reason() {
+                Some(reason) => format!("{}（{reason}）", verdict.name()),
+                None => verdict.name().to_string(),
+            },
+            symbol: None,
+            unit: None,
+            formula: None,
+            value: Value::Verdict(verdict.passes()),
+        }
+    }
+
     /// 判定の行: 式の欄に「左辺 ≧ 右辺」の記号と数値の 2 行、値の欄に可否
     pub(crate) fn check(check: &Check) -> Self {
         Self {
@@ -582,6 +597,7 @@ fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> E
             Row::Step(step) => Some(CalcLine::step(step, &results, &forces)),
             Row::Check(check) if blank_check(check, &forces) => None,
             Row::Check(check) => Some(CalcLine::check(check)),
+            Row::Verdict(verdict) => Some(CalcLine::verdict(verdict)),
             Row::Note(_) => None,
         })
         .collect();

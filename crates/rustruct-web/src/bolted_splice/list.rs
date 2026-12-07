@@ -364,7 +364,7 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
         return rsx! {
             report::Layer {
                 onclose: move |_| report_closed.set(report_opened.take()),
-                ListReport { items: items.clone(), parts, printed: open.printed }
+                ListReport { items: items.clone(), parts, printed: open.opened_on }
             }
         };
     }

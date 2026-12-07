@@ -186,8 +186,8 @@ fn the_sections_follow_the_input_and_the_stages_of_the_core() {
     }
 }
 
-/// 入力の節は配筋の文字と入力の値の表。配筋の文字の数は桁を区切らず、2 段目が 0 の端は段の内訳を書かない。表の数は
-/// 計算の行と同じ字で、空欄（dcs・σwy）は「—」
+/// 入力の節は配筋の文字と入力の値の表。配筋の文字の数は桁を区切らず、2 段目が 0 の端は段の内訳を書かない。表の値は
+/// 画面の欄と同じ入れたとおりの字で、空欄（dcs・σwy）は「—」
 #[test]
 fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
     let html = report(|_| {});
@@ -214,11 +214,11 @@ fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
         ["下端 2 段目", "0"],
         ["dcs（mm）", "—"],
         ["間隔（mm）", "200"],
-        ["有効幅（mm）", "1,000"],
+        ["有効幅（mm）", "1000"],
         ["sd（mm）", "60"],
         ["ピッチ（mm）", "100"],
         ["σwy（N/mm²）", "—"],
-        ["L（mm）", "6,000"],
+        ["L（mm）", "6000"],
         ["端の条件", "両端"],
         ["Qo（kN）", "100"],
     ] {
@@ -467,4 +467,64 @@ fn entered_values(input: &str) -> Vec<[String; 2]> {
         .into_iter()
         .map(|row| [row[0].clone(), row[1].clone()])
         .collect()
+}
+
+/// 入力の値の表と配筋の文字は、入れたとおりの字で書く（有効 4 桁に丸めない。画面の欄と同じ字）
+#[test]
+fn the_input_section_writes_the_values_as_entered() {
+    let html = report(|i| {
+        i.set(BeamField::Span, "12345");
+        i.set(BeamField::Width, "500.0");
+        i.set(BeamField::Pitch, "102.5");
+    });
+    let input = section(&html, "入力");
+    let values = entered_values(input);
+    for expected in [
+        ["L（mm）", "12345"],
+        ["b（mm）", "500.0"],
+        ["ピッチ（mm）", "102.5"],
+    ] {
+        assert!(
+            values.iter().any(|row| *row == expected),
+            "{expected:?} が無い: {values:?}"
+        );
+    }
+    let lines = paragraphs(input);
+    assert!(
+        lines.contains(&"断面 500.0×800（b×D）Fc36".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"あばら筋 2-D13@102.5 SD295".to_string()),
+        "{lines:?}"
+    );
+}
+
+/// 入力の値の表の注記は画面の組の注記から、計算書に要るものだけ（逆算だけが使う欄と入れ方の注記は出さない）
+#[test]
+fn the_input_section_notes_come_from_the_screen_groups() {
+    let html = report(|_| {});
+    let notes: Vec<String> = elements(section(&html, "入力"), "li")
+        .into_iter()
+        .map(text_of)
+        .collect();
+    let screen = text_of(element(
+        &render_path_with("/tools/beam-shear", inputs(|_| {})),
+        "main",
+    ));
+    for note in &notes {
+        assert!(screen.contains(note.as_str()), "画面に無い注記: {note}");
+    }
+    for expected in [
+        "dcs は側面の縁から主筋の中心まで。空欄は dt1",
+        "L は内法長さ",
+    ] {
+        assert!(notes.iter().any(|n| n == expected), "{expected}: {notes:?}");
+    }
+    assert!(
+        !notes
+            .iter()
+            .any(|n| n.contains("1 段目上限") || n.contains("径は U10")),
+        "{notes:?}"
+    );
 }

@@ -454,28 +454,73 @@ fn ratio_text(ratio: f64) -> String {
     }
 }
 
-/// 入力の組。見出し（部位の名）と Sheet の行と注記
+/// 入力の組: 組の名、画面で名を見出しに置くか、Sheet の行、注記
 #[derive(Clone, PartialEq)]
 struct Group {
-    heading: Option<&'static str>,
+    /// 組の名。画面では部位の組の見出し、計算書では入力の値の表の見出し
+    name: &'static str,
+    /// 画面で組の上に名を見出しで置くか（主筋・スラブ筋・あばら筋。同じ形の欄が部位ごとに並ぶので）
+    headed: bool,
     rows: Vec<Row<BeamField>>,
-    notes: Vec<String>,
+    notes: Vec<GroupNote>,
 }
 
-/// 入力の組の並び
-fn groups() -> [Group; 5] {
+impl Group {
+    /// 画面の組の注記（どれも出す）
+    fn screen_notes(&self) -> Vec<String> {
+        self.notes
+            .iter()
+            .map(|note| note.text.to_string())
+            .collect()
+    }
+}
+
+/// 入力の組の注記と、計算書の入力の値の表の下にも出すか（逆算だけが使う欄の注記と、選べる値の注記は出さない）
+#[derive(Clone, Copy, PartialEq)]
+struct GroupNote {
+    text: &'static str,
+    in_report: bool,
+}
+
+/// 画面と計算書の両方に出す注記
+const fn both(text: &'static str) -> GroupNote {
+    GroupNote {
+        text,
+        in_report: true,
+    }
+}
+
+/// 画面だけに出す注記
+const fn screen_only(text: &'static str) -> GroupNote {
+    GroupNote {
+        text,
+        in_report: false,
+    }
+}
+
+/// 入力の組。画面の並びは断面と Fc、主筋、スラブ筋、あばら筋、長さと端の条件と Qo
+struct Groups {
+    section: Group,
+    main: Group,
+    slab: Group,
+    stirrups: Group,
+    span: Group,
+}
+
+fn groups() -> Groups {
     use BeamField as F;
     let pair = |a, b| Row::Fields(vec![a, b]);
     let one = |a| Row::Fields(vec![a]);
-    let notes = |lines: &[&str]| lines.iter().map(|&line| line.into()).collect();
-    [
-        Group {
-            heading: None,
+    Groups {
+        section: Group {
+            name: "断面と Fc",
+            headed: false,
             rows: vec![Row::Wide(F::Name), pair(F::Width, F::Depth), one(F::Fc)],
             notes: Vec::new(),
         },
-        Group {
-            heading: Some("主筋"),
+        main: Group {
+            name: "主筋",
+            headed: true,
             rows: vec![
                 pair(F::MainKind, F::MainBar),
                 pair(F::TopFirst, F::TopSecond),
@@ -483,44 +528,53 @@ fn groups() -> [Group; 5] {
                 pair(F::Dt1Top, F::Dt1Bottom),
                 pair(F::Dcs, F::FirstLayerLimit),
             ],
-            notes: notes(&[
-                "種類と径は上端と下端で同じ",
-                "dt1 は縁から 1 段目の主筋の中心まで",
-                "dcs は側面の縁から主筋の中心まで。空欄は dt1",
-                "1 段目上限は主筋の逆算で使う 1 段目の上限本数。空欄可",
-            ]),
+            notes: vec![
+                both("種類と径は上端と下端で同じ"),
+                both("dt1 は縁から 1 段目の主筋の中心まで"),
+                both("dcs は側面の縁から主筋の中心まで。空欄は dt1"),
+                screen_only("1 段目上限は主筋の逆算で使う 1 段目の上限本数。空欄可"),
+            ],
         },
-        Group {
-            heading: Some("スラブ筋"),
+        slab: Group {
+            name: "スラブ筋",
+            headed: true,
             rows: vec![
                 pair(F::SlabKind, F::SlabBar),
                 pair(F::SlabLayers, F::SlabSpacing),
                 pair(F::SlabWidth, F::SlabSd),
             ],
-            notes: notes(&[
-                "有効幅は梁の両側の合計",
-                "sd は上端の縁からスラブ筋の重心まで",
-            ]),
+            notes: vec![
+                both("有効幅は梁の両側の合計"),
+                both("sd は上端の縁からスラブ筋の重心まで"),
+            ],
         },
-        Group {
-            heading: Some("あばら筋"),
+        stirrups: Group {
+            name: "あばら筋",
+            headed: true,
             rows: vec![
                 pair(F::StirrupKind, F::StirrupBar),
                 pair(F::Legs, F::Pitch),
                 one(F::SigmaWy),
             ],
-            notes: notes(&[
-                "種類が UB で始まれば塑性理論の式（UB）、SPR で始まれば塑性理論の式（SPR）、ほかはトラス・アーチの式",
-                "種類が UB で始まれば径は U10・U13",
-                "σwy は空欄なら種類の F。塑性理論の式のときだけ使う",
-            ]),
+            notes: vec![
+                both(
+                    "種類が UB で始まれば塑性理論の式（UB）、SPR で始まれば塑性理論の式（SPR）、ほかはトラス・アーチの式",
+                ),
+                screen_only("種類が UB で始まれば径は U10・U13"),
+                both("σwy は空欄なら種類の F。塑性理論の式のときだけ使う"),
+            ],
         },
-        Group {
-            heading: None,
+        span: Group {
+            name: "長さと端の条件と Qo",
+            headed: false,
             rows: vec![pair(F::Span, F::Ends), one(F::Qo)],
-            notes: notes(&["L は内法長さ", "ピンは片端がピン", "Qo は常時のせん断力"]),
+            notes: vec![
+                both("L は内法長さ"),
+                both("ピンは片端がピン"),
+                both("Qo は常時のせん断力"),
+            ],
         },
-    ]
+    }
 }
 
 /// `/tools/beam-shear`。左の列に入力の組を並べて最後の組の下に結果（検定値と判定）を置き、区切りの右の列に逆算の
@@ -535,11 +589,17 @@ pub(crate) fn BeamShearPage() -> Element {
     let inverse =
         use_memo(move || InverseOutcome::from_inputs(&outcome.read(), &inverse_inputs.read()));
     let report = report::use_report_layer(outcome);
-    if let Some(layer) = report.shown(outcome()) {
+    if let Some(layer) = report.shown(outcome(), inputs()) {
         return layer;
     }
     let record = outcome.read().record.clone();
-    let [section, main, slab, stirrups, span] = groups();
+    let Groups {
+        section,
+        main,
+        slab,
+        stirrups,
+        span,
+    } = groups();
     rsx! {
         Page { route: Route::ToolsBeamShear {},
             Columns {
@@ -549,8 +609,8 @@ pub(crate) fn BeamShearPage() -> Element {
                     }
                     InputGroup {
                         inputs,
+                        notes: span.screen_notes(),
                         layout: Layout::RowHeads(span.rows),
-                        notes: span.notes,
                         record,
                         ResultBlock { outcome: outcome() }
                         report::ReportOpener { layer: report, can_open: outcome.read().evaluation.is_some() }
@@ -565,25 +625,26 @@ pub(crate) fn BeamShearPage() -> Element {
     }
 }
 
-/// 入力の組 1 つ。部位の名があれば組の上に見出しで置く（`docs/design/README.md`「ツール画面の約束」）
+/// 入力の組 1 つ。部位の組（`headed`）は組の上に名を見出しで置く（`docs/design/README.md`「ツール画面の約束」）
 #[component]
 fn PartGroup(inputs: Signal<BeamInputs>, group: Group, record: InputRecord<BeamField>) -> Element {
     let sheet = rsx! {
         InputGroup {
             inputs,
+            notes: group.screen_notes(),
             layout: Layout::RowHeads(group.rows),
-            notes: group.notes,
             record,
         }
     };
-    match group.heading {
-        Some(heading) => rsx! {
+    if group.headed {
+        rsx! {
             Block {
-                Caption { {heading} }
+                Caption { {group.name} }
                 {sheet}
             }
-        },
-        None => sheet,
+        }
+    } else {
+        sheet
     }
 }
 
