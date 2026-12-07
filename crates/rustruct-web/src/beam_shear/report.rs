@@ -17,10 +17,11 @@ use rustruct_types::report::{Expr, Row, Stage, Step};
 use super::{BeamField, BeamInputs, BeamOutcome, Group, Groups, ResultFigure, groups, ratio_text};
 use crate::bolted_splice::report::{
     CalcLine, ExcerptPart, ExcerptRow, ExcerptRows, Layer, Opened, ReportButton, StageTable, Value,
-    entered, left, report_number,
+    entered, left,
 };
 use crate::inputs::{Field, Kind, Row as SheetRow};
 use crate::mathml;
+use crate::number::report_number;
 use crate::table::{Block, Caption, NO_VALUE, Notes};
 
 /// 計算書の表題

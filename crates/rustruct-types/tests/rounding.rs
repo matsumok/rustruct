@@ -135,3 +135,16 @@ fn places_ceiling() {
     assert_eq!(dp(-1e-30, 2, Mode::Ceiling), 0.0);
     assert_eq!(sig(260.2726, 3, Mode::Ceiling), 261.0);
 }
+
+/// 有効数字の規則は桁の数を返し、小数の桁の規則は返さない（数を書く側が規則から桁を取る）
+#[test]
+fn significant_figures_of_a_rule() {
+    assert_eq!(
+        Rounding::significant(4, Mode::HalfEven).significant_figures(),
+        Some(4)
+    );
+    assert_eq!(
+        Rounding::places(3, Mode::Ceiling).significant_figures(),
+        None
+    );
+}

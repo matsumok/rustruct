@@ -33,6 +33,10 @@ mod table;
 /// Tool の入力の Sheet の部品。
 mod sheet;
 
+/// 計算書の途中の行と同じ数の字（末尾の 0 を落とす）。
+mod number;
+pub use number::trimmed_number;
+
 /// 入力の組: 欄の定義、値の置き場、Sheet と注記・理由・警告の部品。
 mod inputs;
 

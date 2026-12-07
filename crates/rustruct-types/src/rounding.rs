@@ -78,6 +78,14 @@ impl Rounding {
         }
     }
 
+    /// 有効数字の規則なら桁の数。小数の桁の規則は無し。数を書く側が、丸めた値を書く桁をここから取る
+    pub const fn significant_figures(self) -> Option<u32> {
+        match self.digits {
+            Digits::Significant(figures) => Some(figures),
+            Digits::Places(_) => None,
+        }
+    }
+
     /// `x` を丸めた値。NaN と無限大はそのまま返す
     pub fn apply(self, x: f64) -> f64 {
         if !x.is_finite() {
