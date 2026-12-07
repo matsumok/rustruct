@@ -322,6 +322,19 @@ impl<F: Field> Inputs<F> {
     }
 }
 
+/// 選択の欄の記号から選択肢。欄は選択肢の記号しか持たないので、必ず選択肢に戻る
+pub(crate) fn from_symbol<T: Copy>(
+    options: &[T],
+    symbol_of: impl Fn(T) -> char,
+    symbol: char,
+) -> T {
+    options
+        .iter()
+        .copied()
+        .find(|option| symbol_of(*option) == symbol)
+        .expect("選択の欄は選択肢の記号")
+}
+
 /// ページの値の置き場の signal。初めは初期値で、描く前に根の context に `Inputs<F>` があればそれで始める
 /// （打った後の状態の HTML をテストで描くため。`render_path_with`）
 pub(crate) fn use_inputs<F: Field>() -> Signal<Inputs<F>> {

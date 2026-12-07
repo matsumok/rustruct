@@ -13,19 +13,19 @@ use dioxus::prelude::*;
 use numerus::fixed;
 use rustruct_calc::beam_shear::{Evaluation, Judgement, evaluate, rounding};
 use rustruct_types::beam_shear::{
-    BeamBarKind, BeamInput, Ends, Field as InputField, InvalidInput, Layers, MainBars,
-    Reason as InputReason, SlabBars, Stirrups, table,
+    BeamBarKind, BeamInput, Ends, Field as InputField, InvalidInput, Layers, MainBars, SlabBars,
+    StirrupBar, Stirrups, Ulbon, table,
 };
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
 
 use crate::Route;
-use crate::data::concrete;
 use crate::inputs::{
-    Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, use_inputs,
+    Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, from_symbol,
+    use_inputs,
 };
 use crate::page::Page;
-use crate::table::{Block, Caption, Column, Columns, NO_VALUE, Notes, VERDICT_NG, VERDICT_OK};
+use crate::table::{Block, Caption, Column, Columns, FigureVerdict, NO_VALUE, Notes};
 
 /// 欄。並びは入力の組の順、組の中は Sheet の行の順
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,8 +113,8 @@ impl Field for BeamField {
             Self::Width => ("b（mm）", number(false, "500")),
             Self::Depth => ("D（mm）", number(false, "800")),
             Self::Fc => ("Fc（N/mm²）", number(false, "36")),
-            Self::MainKind => ("種類", kind_choice(true, BeamBarKind::Sd390)),
-            Self::MainBar => ("径", bar_choice(false, "D25")),
+            Self::MainKind => ("種類", main_kind_choice(BeamBarKind::Sd390)),
+            Self::MainBar => ("径", deformed_bar_choice(BarDesignation::D25)),
             Self::TopFirst => ("上端 1 段目", number(false, "4")),
             Self::TopSecond => ("上端 2 段目", number(false, "2")),
             Self::BottomFirst => ("下端 1 段目", number(false, "4")),
@@ -123,14 +123,17 @@ impl Field for BeamField {
             Self::Dt1Bottom => ("dt1下（mm）", number(false, "70")),
             Self::Dcs => ("dcs（mm）", number(true, "")),
             Self::FirstLayerLimit => ("1 段目上限", number(true, "")),
-            Self::SlabKind => ("種類", kind_choice(true, BeamBarKind::Sd295)),
-            Self::SlabBar => ("径", bar_choice(false, "D13")),
+            Self::SlabKind => ("種類", main_kind_choice(BeamBarKind::Sd295)),
+            Self::SlabBar => ("径", deformed_bar_choice(BarDesignation::D13)),
             Self::SlabLayers => ("段数", number(false, "2")),
             Self::SlabSpacing => ("間隔（mm）", number(false, "200")),
             Self::SlabWidth => ("有効幅（mm）", number(false, "1000")),
             Self::SlabSd => ("sd（mm）", number(false, "60")),
-            Self::StirrupKind => ("種類", kind_choice(false, BeamBarKind::Sd295)),
-            Self::StirrupBar => ("径", bar_choice(true, "D13")),
+            Self::StirrupKind => ("種類", stirrup_kind_choice(BeamBarKind::Sd295)),
+            Self::StirrupBar => (
+                "径",
+                stirrup_bar_choice(StirrupBar::Deformed(BarDesignation::D13)),
+            ),
             Self::Legs => ("脚数", number(false, "2")),
             Self::Pitch => ("ピッチ（mm）", number(false, "100")),
             Self::SigmaWy => ("σwy（N/mm²）", number(true, "")),
@@ -157,13 +160,24 @@ impl Field for BeamField {
 /// 入力の中身。読めるかは [`BeamOutcome`] が決める
 pub type BeamInputs = Inputs<BeamField>;
 
-/// 種類の選択の欄。選択肢は鉄筋の種類の表の順で、`upper_factor_only` なら上限強度の倍率のある 8 種だけ
-/// （主筋とスラブ筋。ADR beam-shear-0001）
-fn kind_choice(upper_factor_only: bool, initial: BeamBarKind) -> Kind {
-    Kind::Choice {
-        options: BeamBarKind::ALL
+/// 主筋とスラブ筋の種類の選択の欄。選択肢は上限強度の倍率のある 8 種（ADR beam-shear-0001）で、表の順
+fn main_kind_choice(initial: BeamBarKind) -> Kind {
+    kind_choice(
+        BeamBarKind::ALL
             .iter()
-            .filter(|kind| !upper_factor_only || kind.has_upper_factor())
+            .filter(|kind| kind.has_upper_factor()),
+        initial,
+    )
+}
+
+/// あばら筋の種類の選択の欄。選択肢は鉄筋の種類の表の 21 種
+fn stirrup_kind_choice(initial: BeamBarKind) -> Kind {
+    kind_choice(BeamBarKind::ALL.iter(), initial)
+}
+
+fn kind_choice<'a>(kinds: impl Iterator<Item = &'a BeamBarKind>, initial: BeamBarKind) -> Kind {
+    Kind::Choice {
+        options: kinds
             .map(|&kind| (beam_kind_symbol(kind), kind.symbol()))
             .collect(),
         initial: beam_kind_symbol(initial),
@@ -181,60 +195,70 @@ pub fn beam_kind_symbol(kind: BeamBarKind) -> char {
 
 /// 記号の種類
 fn kind_of(symbol: char) -> BeamBarKind {
-    BeamBarKind::ALL[index_of(symbol)]
+    from_symbol(BeamBarKind::ALL, beam_kind_symbol, symbol)
 }
 
-/// 径の選択肢の 1 つ。異形棒鋼の呼び名（D10〜D51）か、ウルボンの呼び名（U10・U13）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Bar {
-    name: &'static str,
-    /// 確かめる前の入力に入れる呼び名。ウルボンは数の同じ異形棒鋼の呼び名（U13 は D13。`table::stirrup`）
-    designation: BarDesignation,
-    /// ウルボンの呼び名か
-    ulbon: bool,
+/// 径の選択肢の並び。異形棒鋼の呼び名の表の順（D10〜D51）に、ウルボンの呼び名の表の順（U10・U13）を続ける。
+/// 記号はこの並びの位置から作る
+fn bars() -> Vec<StirrupBar> {
+    table::bar_designations()
+        .map(StirrupBar::Deformed)
+        .chain(Ulbon::all().map(StirrupBar::Ulbon))
+        .collect()
 }
 
-/// 径の選択肢の並び。異形棒鋼の呼び名の表の順に、ウルボンの呼び名の表の順を続ける
-fn bars() -> impl Iterator<Item = Bar> {
-    let deformed = table::bar_designations().map(|designation| Bar {
-        name: designation.name(),
-        designation,
-        ulbon: false,
-    });
-    let ulbon = table::ulbon_names().map(|name| Bar {
-        name,
-        designation: table::bar_designations()
-            .find(|d| d.name()[1..] == name[1..])
-            .expect("ウルボンの呼び名は数の同じ異形棒鋼の呼び名を持つ"),
-        ulbon: true,
-    });
-    deformed.chain(ulbon)
+/// 主筋とスラブ筋の径の選択の欄。選択肢は異形棒鋼の呼び名（D10〜D51）
+fn deformed_bar_choice(initial: BarDesignation) -> Kind {
+    bar_choice(
+        table::bar_designations().map(StirrupBar::Deformed),
+        StirrupBar::Deformed(initial),
+    )
 }
 
-/// 径の選択の欄。`with_ulbon` ならウルボンの呼び名も選べる（あばら筋）
-fn bar_choice(with_ulbon: bool, initial: &str) -> Kind {
+/// あばら筋の径の選択の欄。選択肢は異形棒鋼の呼び名とウルボンの呼び名（U10・U13）。種類と合わない表の呼び名は
+/// 入口が理由を返す
+fn stirrup_bar_choice(initial: StirrupBar) -> Kind {
+    bar_choice(bars().into_iter(), initial)
+}
+
+fn bar_choice(options: impl Iterator<Item = StirrupBar>, initial: StirrupBar) -> Kind {
     Kind::Choice {
-        options: bars()
-            .filter(|bar| with_ulbon || !bar.ulbon)
-            .map(|bar| (beam_bar_symbol(bar.name), bar.name))
-            .collect(),
-        initial: beam_bar_symbol(initial),
+        options: options.map(|bar| (bar_symbol(bar), bar.name())).collect(),
+        initial: bar_symbol(initial),
     }
 }
 
-/// 径の欄の記号。径の選択肢の並び（D10〜D51、U10・U13）の位置を `a` からの字にしたもの。並びに無い名は panic
-pub fn beam_bar_symbol(name: &str) -> char {
+/// 径の欄の記号
+fn bar_symbol(bar: StirrupBar) -> char {
     let index = bars()
-        .position(|bar| bar.name == name)
-        .unwrap_or_else(|| panic!("{name} は径の選択肢に無い"));
+        .iter()
+        .position(|b| *b == bar)
+        .expect("径は選択肢の並びに載る");
     symbol_at(index)
 }
 
-/// 記号の径
-fn bar_of(symbol: char) -> Bar {
-    bars()
-        .nth(index_of(symbol))
-        .expect("記号は選択肢の並びの中")
+/// 名（D13、U13 など）の径の欄の記号。並びに無い名は panic
+pub fn beam_bar_symbol(name: &str) -> char {
+    let bar = bars()
+        .into_iter()
+        .find(|bar| bar.name() == name)
+        .unwrap_or_else(|| panic!("{name} は径の選択肢に無い"));
+    bar_symbol(bar)
+}
+
+/// 記号のあばら筋の径
+fn stirrup_bar_of(symbol: char) -> StirrupBar {
+    from_symbol(&bars(), bar_symbol, symbol)
+}
+
+/// 記号の主筋とスラブ筋の径
+fn deformed_bar_of(symbol: char) -> BarDesignation {
+    let designations: Vec<BarDesignation> = table::bar_designations().collect();
+    from_symbol(
+        &designations,
+        |designation| bar_symbol(StirrupBar::Deformed(designation)),
+        symbol,
+    )
 }
 
 /// 端の条件の選択肢と記号と名前
@@ -249,19 +273,12 @@ pub fn beam_ends_symbol(ends: Ends) -> char {
 }
 
 fn ends_of(symbol: char) -> Ends {
-    ENDS.iter()
-        .find(|(_, s, _)| *s == symbol)
-        .map(|(ends, _, _)| *ends)
-        .expect("選択の欄は選択肢の記号だけを受ける")
+    from_symbol(&ENDS.map(|(ends, _, _)| ends), beam_ends_symbol, symbol)
 }
 
 /// 並びの位置の記号（`a` から）
 fn symbol_at(index: usize) -> char {
     char::from(b'a' + u8::try_from(index).expect("選択肢は 26 より少ない"))
-}
-
-fn index_of(symbol: char) -> usize {
-    usize::from(u8::try_from(symbol).expect("記号は英小文字") - b'a')
 }
 
 /// 入口の欄を画面の欄へ。どの欄も画面に 1 つずつある
@@ -300,39 +317,22 @@ fn field_of(invalid: InvalidInput) -> Option<BeamField> {
 /// 計算の結果。入力を 1 回読んで入口と計算核を呼んだもの。この Tool の画面の入口はここだけ
 #[derive(Debug, Clone, PartialEq)]
 pub struct BeamOutcome {
-    /// 入力の組の記録。Fc が想定の範囲（18〜100）を外れていれば警告
+    /// 入力の組の記録
     pub record: InputRecord<BeamField>,
     /// 計算核の結果。理由が 1 つも無いときだけ
     pub evaluation: Option<Evaluation>,
 }
 
 impl BeamOutcome {
-    /// 読めない欄と `Concrete` が受けない Fc は理由を集めて初期値で埋め（`Reading`）、確かめる前の入力を作って
-    /// 入口 `BeamInput::check` の理由を足す。あばら筋の径の呼び名の表（異形棒鋼かウルボンか）が種類と合わなければ、
-    /// 入口と同じ理由（`NotInBarTable`・`NotInUlbonTable`）を径の欄に足す（ウルボンの呼び名は数の同じ異形棒鋼の
-    /// 呼び名で入口に渡すので、入口は D13 と U13 を分けない）
+    /// 読めない欄は理由を集めて初期値で埋め（`Reading`）、確かめる前の入力を作って入口 `BeamInput::check` の理由を
+    /// 欄に写す。Fc も入口が見る（0 より大きい）。この Tool は γ を使わないので、コンクリートのページの想定の範囲の
+    /// 警告は出さない
     pub fn from_inputs(inputs: &BeamInputs) -> Self {
         let mut reading = inputs.reading();
-        let input = read_input(&mut reading);
-        let checked = input.check();
-        let mut invalid = checked.as_ref().err().cloned().unwrap_or_default();
-        let stirrup_bar = bar_of(reading.choice(BeamField::StirrupBar));
-        let stirrup_kind = input.stirrups.kind;
-        if stirrup_bar.ulbon != stirrup_kind.is_ulbon()
-            && !invalid
-                .iter()
-                .any(|i| i.field == InputField::StirrupDesignation)
-        {
-            invalid.push(InvalidInput {
-                field: InputField::StirrupDesignation,
-                reason: if stirrup_kind.is_ulbon() {
-                    InputReason::NotInUlbonTable
-                } else {
-                    InputReason::NotInBarTable
-                },
-            });
+        let checked = read_input(&mut reading).check();
+        if let Err(invalid) = &checked {
+            reading.invalid(invalid, field_of, &[]);
         }
-        reading.invalid(&invalid, field_of, &[]);
         let record = reading.finish();
         let evaluation = checked
             .ok()
@@ -357,7 +357,6 @@ impl BeamOutcome {
 /// 欄をすべて読み、確かめる前の入力にする
 fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
     let mm = |reading: &mut Reading<'_, BeamField>, field| Length::mm(reading.number(field));
-    let concrete = concrete(reading, BeamField::Fc);
     let layers = |reading: &mut Reading<'_, BeamField>, first, second| Layers {
         first: reading.number(first),
         second: reading.number(second),
@@ -366,10 +365,10 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
         name: reading.text(BeamField::Name).trim().to_string(),
         b: mm(reading, BeamField::Width),
         depth: mm(reading, BeamField::Depth),
-        fc: concrete.fc(),
+        fc: Stress::n_per_mm2(reading.number(BeamField::Fc)),
         main_bars: MainBars {
             kind: kind_of(reading.choice(BeamField::MainKind)),
-            designation: bar_of(reading.choice(BeamField::MainBar)).designation,
+            designation: deformed_bar_of(reading.choice(BeamField::MainBar)),
             top: layers(reading, BeamField::TopFirst, BeamField::TopSecond),
             bottom: layers(reading, BeamField::BottomFirst, BeamField::BottomSecond),
             dt1_top: mm(reading, BeamField::Dt1Top),
@@ -378,7 +377,7 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
         },
         slab_bars: SlabBars {
             layers: reading.number(BeamField::SlabLayers),
-            designation: bar_of(reading.choice(BeamField::SlabBar)).designation,
+            designation: deformed_bar_of(reading.choice(BeamField::SlabBar)),
             spacing: mm(reading, BeamField::SlabSpacing),
             effective_width: mm(reading, BeamField::SlabWidth),
             kind: kind_of(reading.choice(BeamField::SlabKind)),
@@ -386,7 +385,7 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
         },
         stirrups: Stirrups {
             kind: kind_of(reading.choice(BeamField::StirrupKind)),
-            designation: bar_of(reading.choice(BeamField::StirrupBar)).designation,
+            designation: stirrup_bar_of(reading.choice(BeamField::StirrupBar)),
             legs: reading.number(BeamField::Legs),
             pitch: mm(reading, BeamField::Pitch),
             sigma_wy: reading
@@ -404,8 +403,6 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
 fn ratio_text(ratio: f64) -> String {
     if ratio == f64::INFINITY {
         "∞".into()
-    } else if ratio.is_nan() {
-        NO_VALUE.into()
     } else {
         fixed(rounding::RATIO.apply(ratio), 3)
     }
@@ -444,7 +441,7 @@ fn groups() -> [Group; 5] {
                 "種類と径は上端と下端で同じ",
                 "dt1 は縁から 1 段目の主筋の中心まで",
                 "dcs は側面の縁から主筋の中心まで。空欄は dt1",
-                "1 段目上限は 1 段目の上限本数。主筋の逆算だけが使い、空欄でよい",
+                "1 段目上限は主筋の逆算で使う 1 段目の上限本数。空欄可",
             ]),
         },
         Group {
@@ -467,8 +464,8 @@ fn groups() -> [Group; 5] {
                 one(F::SigmaWy),
             ],
             notes: notes(&[
-                "種類の頭が UB なら塑性理論の式（UB）、SPR なら塑性理論の式（SPR）、ほかはトラス・アーチの式",
-                "種類の頭が UB なら径は U10・U13",
+                "種類が UB で始まれば塑性理論の式（UB）、SPR で始まれば塑性理論の式（SPR）、ほかはトラス・アーチの式",
+                "種類が UB で始まれば径は U10・U13",
                 "σwy は空欄なら種類の F。塑性理論の式のときだけ使う",
             ]),
         },
@@ -550,17 +547,7 @@ fn ResultBlock(outcome: BeamOutcome) -> Element {
     rsx! {
         Block {
             Caption { "検定値" }
-            div { class: "flex flex-col gap-1",
-                div { class: "flex items-baseline gap-3",
-                    p { class: "font-mono text-figure", {value} }
-                    if let Some(judgement) = judgement {
-                        p {
-                            class: "text-heading error:text-ng",
-                            "data-state": (!judgement.passes()).then_some("error"),
-                            {if judgement.passes() { VERDICT_OK } else { VERDICT_NG }}
-                        }
-                    }
-                }
+            FigureVerdict { value, passes: judgement.map(Judgement::passes),
                 if let Some(failure) = failure {
                     p { class: "text-label text-ng", {failure} }
                 }
@@ -594,12 +581,13 @@ mod tests {
             assert_eq!(kind_of(beam_kind_symbol(kind)), kind);
         }
         for bar in bars() {
-            assert_eq!(bar_of(beam_bar_symbol(bar.name)), bar);
+            assert_eq!(stirrup_bar_of(bar_symbol(bar)), bar);
         }
         assert_eq!(
-            bar_of(beam_bar_symbol("U13")).designation,
-            BarDesignation::D13
+            stirrup_bar_of(beam_bar_symbol("U13")),
+            StirrupBar::Ulbon(Ulbon::U13)
         );
+        assert_eq!(deformed_bar_of(beam_bar_symbol("D25")), BarDesignation::D25);
         for (ends, _, _) in ENDS {
             assert_eq!(ends_of(beam_ends_symbol(ends)), ends);
         }

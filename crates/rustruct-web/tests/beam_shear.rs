@@ -45,9 +45,8 @@ mod input;
 
 use common::{input_groups, paragraphs};
 use rustruct_calc::beam_shear::{RATIO_LIMIT, evaluate, judge};
-use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, StirrupBar, Ulbon};
 use rustruct_types::quantity::{Force, Length, Stress};
-use rustruct_types::rebar::BarDesignation;
 use rustruct_web::{
     BeamField, BeamInputs, BeamOutcome, beam_bar_symbol, beam_ends_symbol, beam_kind_symbol,
     render_path_with,
@@ -258,7 +257,7 @@ fn the_page_judgement_is_the_calculation_core_judgement_for_the_same_input() {
         }),
         ("C", c, |a| {
             a.stirrups.kind = BeamBarKind::Ub1275;
-            a.stirrups.designation = BarDesignation::D13;
+            a.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
             a.stirrups.pitch = Length::mm(75.0);
         }),
         ("D", d, |a| {
@@ -295,4 +294,31 @@ fn the_page_judgement_is_the_calculation_core_judgement_for_the_same_input() {
             "{name}"
         );
     }
+}
+
+/// Fc は入口が 0 より大きいかだけを見る。コンクリートのページの想定の範囲（18〜100）の警告や γ の文は出さない
+/// （この Tool は γ を使わない）。Fc 110 でも計算して結果を出す
+#[test]
+fn an_fc_of_110_is_used_without_the_concrete_page_warning() {
+    let outcome = BeamOutcome::from_inputs(&inputs(|i| i.set(BeamField::Fc, "110")));
+    assert!(
+        outcome.record.warnings().is_empty(),
+        "{:?}",
+        outcome.record.warnings()
+    );
+    assert!(outcome.evaluation.is_some());
+    let text = page_text(|i| i.set(BeamField::Fc, "110"));
+    assert!(!text.contains('γ'), "{text}");
+    assert!(!text.contains("! "), "{text}");
+}
+
+/// Fc が 0 以下なら、入口の理由を Fc の欄に出す
+#[test]
+fn a_zero_fc_names_the_entry_reason() {
+    let outcome = BeamOutcome::from_inputs(&inputs(|i| i.set(BeamField::Fc, "0")));
+    assert_eq!(
+        reasons(&outcome),
+        [(BeamField::Fc, "0 より大きい値を入れる")]
+    );
+    assert_eq!(outcome.evaluation, None);
 }

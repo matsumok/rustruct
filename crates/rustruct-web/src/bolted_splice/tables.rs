@@ -22,9 +22,7 @@ use rustruct_types::quantity::{Area, Force, Length, Moment, SectionModulus};
 use rustruct_types::steel::SteelClass;
 
 use super::{BoltedSpliceOutcome, SpliceField, SpliceInputs, SpliceSolution, millimetres};
-use crate::table::{
-    Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn, VERDICT_NG, VERDICT_OK,
-};
+use crate::table::{Block, Caption, Cell, FigureVerdict, NO_VALUE, Notes, Table, TableColumn};
 
 /// 部材の解の表示値
 #[derive(Clone, Copy)]
@@ -891,17 +889,7 @@ pub(super) fn DemandSummary(outcome: BoltedSpliceOutcome, entered: bool) -> Elem
     rsx! {
         Block {
             Caption { "最大の検定比" }
-            div { class: "flex flex-col gap-1",
-                div { class: "flex items-baseline gap-3",
-                    p { class: "font-mono text-figure", {value} }
-                    if let Some(ok) = ok {
-                        p {
-                            class: "text-heading error:text-ng",
-                            "data-state": (!ok).then_some("error"),
-                            {if ok { VERDICT_OK } else { VERDICT_NG }}
-                        }
-                    }
-                }
+            FigureVerdict { value, passes: ok,
                 if let Some((name, _)) = largest {
                     p { class: "text-label text-muted", {name} }
                 }

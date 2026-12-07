@@ -88,6 +88,28 @@ pub(crate) const NO_VALUE: &str = "—";
 pub(crate) const VERDICT_OK: &str = "OK";
 pub(crate) const VERDICT_NG: &str = "NG";
 
+/// ページの答えを 1 つだけ大きく置く数（`figure`）と、右に文字の並びを揃えて判定（OK・NG。`heading`、NG は
+/// `ng`。間は `space-3`）、下に何が決めたかなどの行（`children`。間は `space-1`）。判定が無ければ数だけ
+/// （`docs/design/README.md`「ツール画面の約束」。高力ボルト継手の最大の検定比、梁のせん断保証設計の検定値）
+#[component]
+pub(crate) fn FigureVerdict(value: String, passes: Option<bool>, children: Element) -> Element {
+    rsx! {
+        div { class: "flex flex-col gap-1",
+            div { class: "flex items-baseline gap-3",
+                p { class: "font-mono text-figure", {value} }
+                if let Some(passes) = passes {
+                    p {
+                        class: "text-heading error:text-ng",
+                        "data-state": (!passes).then_some("error"),
+                        {if passes { VERDICT_OK } else { VERDICT_NG }}
+                    }
+                }
+            }
+            {children}
+        }
+    }
+}
+
 /// 表の列の定義。種類（名前・数値・括弧書き・式）、見出し、単位、まとまり
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TableColumn {
