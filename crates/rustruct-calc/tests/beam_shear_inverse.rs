@@ -6,7 +6,7 @@ mod common;
 use common::assert_relative;
 use common::beam_shear::input_a;
 use rustruct_calc::beam_shear::{DEFAULT_TARGET, Inverse, Stop, Unknown, invert};
-use rustruct_types::beam_shear::BeamInput;
+use rustruct_types::beam_shear::{BeamInput, table};
 use rustruct_types::quantity::Force;
 
 const TOLERANCE: f64 = 1e-12;
@@ -175,4 +175,19 @@ fn main_bars_with_a_large_limit_still_make_a_table() {
     .unwrap();
     assert_eq!(inverse.candidates().len(), 8);
     assert_eq!(inverse.candidates()[0].name, "上端 9+2・下端 9+0");
+}
+
+/// 逆算のあばら筋の候補の種類は、入口が許す 3 種（`STIRRUP_KINDS`）の中にある
+#[test]
+fn every_stirrup_candidate_uses_an_allowed_kind() {
+    let inverse = inverted(Unknown::Stirrups, 0.9, |_| {}).unwrap();
+    assert!(!inverse.candidates().is_empty());
+    for candidate in inverse.candidates() {
+        assert!(
+            table::STIRRUP_KINDS.contains(&candidate.input.stirrups.kind),
+            "{}",
+            candidate.name
+        );
+        assert!(candidate.input.check().is_ok(), "{}", candidate.name);
+    }
 }

@@ -9,6 +9,7 @@ Sheet のチェックの欄（素の checkbox）と選択の欄（素の select�
   - 名前はページの値から描き、primitives の `SelectValue` は使わない。選択肢は描いた後の effect で登録されるので、`SelectValue` は SSG の HTML でも hydration の初回でも空の置き場の文字になる
   - 一覧は位置を指定しない `absolute` で置く。置かれる場所はボタンの真下のまま、包む箱は Sheet の外（ページ）になるので、Sheet の角を丸める `overflow-hidden` に切られない。セルや Sheet に `relative` を付けると切られる（Sheet の中に位置を決めるクラスが無いことを render のテストが見る）
   - 名前の左の空きは、数値と文字の欄と同じ `px-2`。素の select では、ブラウザが描く内側の空きが足されて名前が右にずれていた。今は Sheet の欄の文字の左が、欄の種類によらずそろう
+  - 右の空きは無し、開く印は `size-3`、名前と印の間は空けない（2026-12-07、本人が決めた、#271）。1 単位を 4 つに割った欄に UB1275 などの 6 字の記号が入るように。一覧から選ぶ欄も同じ形にそろえる
   - 閉じたときにフォーカスがまだ一覧の中にあれば、ボタンに戻す（Enter・Space・Esc・選択肢を押して閉じたとき）。primitives はこれをせず、一覧が消えるとフォーカスが `body` に落ちて、読み上げも次の Tab も欄の位置を失う。primitives のボタンは外から `onmounted` を受けないので、一覧を指す `aria-controls` からボタンを探す。探すのとフォーカスを移すのは `web-sys`（ブラウザの WASM だけの依存）で Rust に書き、JS は書かない（`docs/philosophy.md`）。フォーカスを移すのは閉じる処理を抜けてから（Dioxus の `spawn`。primitives も一覧にフォーカスを移すのに同じ形を使う）。処理の中で移すと、フォーカスの抜けた選択肢の blur が入れ子で走り、`RefCell` の二重借用で WASM が止まった
 - **量の切替は toggle_group の 1 つだけ押せる形にする。** 押されたものをもう一度押すと primitives は外そうとする（空の組を渡す）ので、空の組は受けない。Tab では組に 1 度だけ止まり、組の中は左右の矢印と Home・End で移る。フォーカスは `focus-visible` の `ink` の内枠（押されたものの上は `paper`）。前は外に描くブラウザの輪で、器の `overflow-hidden` に切られ、`ink` で塗ったものの上では見えなかった
 - **状態はどれも ARIA で書く。** `aria-checked`（`group-aria-checked:`）、`aria-selected:`、`aria-pressed:`。primitives が並べて出す `data-state` は使わない（ADR site-0016）

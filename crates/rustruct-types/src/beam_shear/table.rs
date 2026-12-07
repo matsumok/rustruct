@@ -156,7 +156,7 @@ macro_rules! beam_bar_kinds {
     ($($variant:ident => $symbol:literal, $f:literal, $factor:literal;)+) => {
         /// この Tool の鉄筋の種類の表の 21 種。材料の鉄筋の種類（`RebarKind`、許容応力度のある 4 種）と別に、F・上限
         /// 強度の倍率と高強度せん断補強筋を持つ。主筋とスラブ筋は上限強度の倍率のある 8 種
-        /// （[`BeamBarKind::has_upper_factor`]）、あばら筋は 21 種から選ぶ。
+        /// （[`BeamBarKind::has_upper_factor`]）、あばら筋は [`STIRRUP_KINDS`] の 3 種から選ぶ。
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum BeamBarKind {
             $($variant,)+
@@ -197,6 +197,10 @@ beam_bar_kinds! {
     Kh685 => "KH685", 685.0, 0.0;
     Kh785 => "KH785", 785.0, 0.0;
 }
+
+/// あばら筋に許す種類。適用式はトラス・アーチの式、塑性理論の式（SPR）、塑性理論の式（UB）が 1 つずつ
+pub const STIRRUP_KINDS: [BeamBarKind; 3] =
+    [BeamBarKind::Sd295, BeamBarKind::Spr785, BeamBarKind::Ub1275];
 
 impl BeamBarKind {
     /// 種類の記号（SD390、UB1275 など）

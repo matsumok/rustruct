@@ -87,7 +87,7 @@ pub struct SlabBars {
 /// あばら筋
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stirrups {
-    /// 種類。21 種から。頭で適用式が決まる
+    /// 種類。[`table::STIRRUP_KINDS`] の 3 種から。頭で適用式が決まる
     pub kind: BeamBarKind,
     /// 呼び名。種類が UB で始まればウルボンの U10・U13、ほかは異形棒鋼の D10〜D51
     pub designation: StirrupBar,
@@ -193,6 +193,8 @@ pub enum Reason {
     NotInUlbonTable,
     /// 上限強度の倍率の無い種類（主筋・スラブ筋）
     NoUpperFactor,
+    /// あばら筋に許す種類（[`table::STIRRUP_KINDS`]）の外
+    NotStirrupKind,
 }
 
 impl fmt::Display for Reason {
@@ -213,6 +215,10 @@ impl fmt::Display for Reason {
             Self::NotInUlbonTable => {
                 let names: Vec<&str> = table::ulbon_names().collect();
                 write!(f, "{} から選ぶ", names.join("・"))
+            }
+            Self::NotStirrupKind => {
+                let symbols: Vec<&str> = table::STIRRUP_KINDS.iter().map(|k| k.symbol()).collect();
+                write!(f, "{} から選ぶ", symbols.join("・"))
             }
             Self::NoUpperFactor => {
                 let range = span_of(
@@ -370,6 +376,7 @@ impl BeamInput {
                 non_negative(slab.sd.as_mm())
                     .or_else(|| below(slab.sd.as_mm(), whole_depth, Reason::NotBelowDepth)),
             ),
+            (Field::StirrupKind, stirrup_kind(stirrups.kind)),
             (
                 Field::StirrupDesignation,
                 stirrup_designation(stirrups.kind, stirrups.designation),
@@ -454,6 +461,11 @@ fn stirrup_designation(kind: BeamBarKind, designation: StirrupBar) -> Option<Rea
             Reason::NotInBarTable
         }
     })
+}
+
+/// あばら筋の種類: [`table::STIRRUP_KINDS`] のどれか
+fn stirrup_kind(kind: BeamBarKind) -> Option<Reason> {
+    (!table::STIRRUP_KINDS.contains(&kind)).then_some(Reason::NotStirrupKind)
 }
 
 /// 主筋・スラブ筋の種類: 上限強度の倍率がある

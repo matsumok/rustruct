@@ -573,11 +573,11 @@ fn reveal_active_option() {
 fn ComboboxFrame(error: bool, children: Element) -> Element {
     rsx! {
         label {
-            class: "flex h-6 w-full items-center gap-1 bg-paper pr-2 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ink error:outline-2 error:-outline-offset-2 error:outline-ng",
+            class: "flex h-6 w-full items-center bg-paper pr-0 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ink error:outline-2 error:-outline-offset-2 error:outline-ng",
             "data-state": error.then_some("error"),
             onkeyup: move |_| reveal_active_option(),
             {children}
-            ChevronIcon { class: "size-4 text-muted" }
+            ChevronIcon { class: "size-3 text-muted" }
         }
     }
 }
