@@ -3,55 +3,83 @@
 //! 候補は全部を計算して表にする。候補ごとの計算は [`evaluate`] で、「満たす」は [`Evaluation::judgement_with`]
 //! （[`judge`](super::judge) の上限 = 目標値）から出す。画面・計算書の判定と同じ関数なので、判断が分かれない。
 
+use rustruct_types::beam_shear::table::ulbon_names;
 use rustruct_types::beam_shear::{BeamBarKind, BeamInput, CheckedBeam};
 use rustruct_types::quantity::{Length, Stress};
 use rustruct_types::rebar::BarDesignation;
 
-use super::{Failure, Judgement, evaluate};
+use super::{Failure, Formula, Judgement, evaluate};
 
 /// 目標値の既定。逆算で満たす検定値の上限
 pub const DEFAULT_TARGET: f64 = 0.9;
 
 /// Fc の候補 [N/mm²]。小さい方から見る
-const FC_CANDIDATES: [f64; 11] = [
-    36.0, 42.0, 48.0, 54.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0,
+const FC_CANDIDATES: [Stress; 11] = [
+    Stress::n_per_mm2(36.0),
+    Stress::n_per_mm2(42.0),
+    Stress::n_per_mm2(48.0),
+    Stress::n_per_mm2(54.0),
+    Stress::n_per_mm2(60.0),
+    Stress::n_per_mm2(70.0),
+    Stress::n_per_mm2(80.0),
+    Stress::n_per_mm2(90.0),
+    Stress::n_per_mm2(100.0),
+    Stress::n_per_mm2(110.0),
+    Stress::n_per_mm2(120.0),
 ];
 
-/// あばら筋の候補の型。あばら筋の優先順の 1 行
-struct StirrupPlan {
-    kind: BeamBarKind,
-    pitch: f64,
-    /// 脚数を 2n − 2 にする（false なら n）
-    doubled: bool,
+/// あばら筋の候補の脚数の決め方。n は上端と下端に共通の 1 段目の本数
+#[derive(Debug, Clone, Copy)]
+enum Legs {
+    /// n 本
+    FirstLayer,
+    /// 2n − 2 本
+    DoubleLessTwo,
 }
 
-/// あばら筋の優先順。n-D13 SD295@100 → n-T13 SPR785@100 → n-U13 UB1275@100 → n-U13 UB1275@75 →
+impl Legs {
+    fn count(self, n: u32) -> u32 {
+        match self {
+            Self::FirstLayer => n,
+            Self::DoubleLessTwo => 2 * n - 2,
+        }
+    }
+}
+
+/// あばら筋の優先順の 1 行。径は 13 固定
+struct StirrupPlan {
+    kind: BeamBarKind,
+    pitch: Length,
+    legs: Legs,
+}
+
+/// あばら筋の候補の並び。規則は ADR beam-shear-0002
 /// (2n−2)-U13 UB1275@75。径は 13 固定
 const STIRRUP_PLANS: [StirrupPlan; 5] = [
     StirrupPlan {
         kind: BeamBarKind::Sd295,
-        pitch: 100.0,
-        doubled: false,
+        pitch: Length::mm(100.0),
+        legs: Legs::FirstLayer,
     },
     StirrupPlan {
         kind: BeamBarKind::Spr785,
-        pitch: 100.0,
-        doubled: false,
+        pitch: Length::mm(100.0),
+        legs: Legs::FirstLayer,
     },
     StirrupPlan {
         kind: BeamBarKind::Ub1275,
-        pitch: 100.0,
-        doubled: false,
+        pitch: Length::mm(100.0),
+        legs: Legs::FirstLayer,
     },
     StirrupPlan {
         kind: BeamBarKind::Ub1275,
-        pitch: 75.0,
-        doubled: false,
+        pitch: Length::mm(75.0),
+        legs: Legs::FirstLayer,
     },
     StirrupPlan {
         kind: BeamBarKind::Ub1275,
-        pitch: 75.0,
-        doubled: true,
+        pitch: Length::mm(75.0),
+        legs: Legs::DoubleLessTwo,
     },
 ];
 
@@ -118,15 +146,19 @@ pub struct Inverse {
     pub unknown: Unknown,
     /// 目標値
     pub target: f64,
-    /// 候補の表
-    pub candidates: Vec<Candidate>,
-    /// 選んだ候補の `candidates` の添字。満たす候補が無ければ `None`
-    pub chosen: Option<usize>,
+    candidates: Vec<Candidate>,
+    /// 選んだ候補の `candidates` の添字（構造で範囲の中）。満たす候補が無ければ `None`
+    chosen: Option<usize>,
 }
 
 impl Inverse {
-    /// 選んだ候補
-    pub fn chosen_candidate(&self) -> Option<&Candidate> {
+    /// 候補の表
+    pub fn candidates(&self) -> &[Candidate] {
+        &self.candidates
+    }
+
+    /// 選んだ候補。満たす候補が無ければ `None`
+    pub fn chosen(&self) -> Option<&Candidate> {
         self.chosen.map(|index| &self.candidates[index])
     }
 }
@@ -165,10 +197,14 @@ enum Pick {
     Last,
 }
 
+/// 候補を計算する。入口の確かめは候補の入力を断らない。候補が替える欄は、あばら筋の種類・呼び名（径 13 は
+/// 異形棒鋼の表にもウルボンの表にもある）・脚数（2 以上）・ピッチ（正）、Fc（正）、主筋の本数（1 段目は 2 以上の
+/// 整数、2 段目は 0 以上の整数）で、どれも入口が範囲の中と見る値だけ。主筋の本数に上限は無く、あきの
+/// 不足は計算書の知らせで確かめの対象でない。ほかの欄は確かめ済みの入力のまま
 fn candidate(name: String, input: BeamInput, target: f64) -> Candidate {
     let checked = input
         .check()
-        .expect("候補は確かめた入力の欄を範囲の中の値に替えたもの");
+        .expect("候補が替える欄は入口の範囲の中の値だけ");
     let evaluation = evaluate(&checked);
     Candidate {
         name,
@@ -178,9 +214,10 @@ fn candidate(name: String, input: BeamInput, target: f64) -> Candidate {
     }
 }
 
-type Named = Vec<(String, BeamInput)>;
+/// 名と入力の組の並び
+type NamedInputs = Vec<(String, BeamInput)>;
 
-fn stirrup_inputs(beam: &CheckedBeam) -> Result<Named, Stop> {
+fn stirrup_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
     let (top, bottom) = (beam.top().first, beam.bottom().first);
     if top != bottom {
         return Err(Stop::StirrupFirstLayersDiffer { top, bottom });
@@ -191,17 +228,17 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<Named, Stop> {
     Ok(STIRRUP_PLANS
         .iter()
         .map(|plan| {
-            let legs = if plan.doubled { 2 * top - 2 } else { top };
+            let legs = plan.legs.count(top);
             let mut input = beam.input().clone();
             input.stirrups.kind = plan.kind;
             input.stirrups.designation = BarDesignation::D13;
             input.stirrups.legs = f64::from(legs);
-            input.stirrups.pitch = Length::mm(plan.pitch);
+            input.stirrups.pitch = plan.pitch;
             let name = format!(
                 "{legs}-{} {}@{}",
                 stirrup_designation_name(plan.kind),
                 plan.kind.symbol(),
-                plan.pitch
+                plan.pitch.as_mm()
             );
             (name, input)
         })
@@ -209,28 +246,29 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<Named, Stop> {
 }
 
 /// あばら筋の呼び名の表示。径 13 で、UB は U13、SPR は T13、ほかは D13
-fn stirrup_designation_name(kind: BeamBarKind) -> &'static str {
-    if kind.is_ulbon() {
-        "U13"
-    } else if kind.is_spr() {
-        "T13"
-    } else {
-        "D13"
+fn stirrup_designation_name(kind: BeamBarKind) -> String {
+    match Formula::of(kind) {
+        Formula::PlasticUb => ulbon_names()
+            .find(|name| name.ends_with("13"))
+            .expect("ウルボンの表に U13")
+            .to_string(),
+        Formula::PlasticSpr => "T13".to_string(),
+        Formula::TrussArch => BarDesignation::D13.name().to_string(),
     }
 }
 
-fn fc_inputs(beam: &CheckedBeam) -> Named {
+fn fc_inputs(beam: &CheckedBeam) -> NamedInputs {
     FC_CANDIDATES
         .iter()
         .map(|&fc| {
             let mut input = beam.input().clone();
-            input.fc = Stress::n_per_mm2(fc);
-            (format!("Fc{fc}"), input)
+            input.fc = fc;
+            (format!("Fc{}", fc.as_n_per_mm2()), input)
         })
         .collect()
 }
 
-fn main_bar_inputs(beam: &CheckedBeam) -> Result<Named, Stop> {
+fn main_bar_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
     let limit = beam
         .first_layer_limit()
         .ok_or(Stop::FirstLayerLimitMissing)?;

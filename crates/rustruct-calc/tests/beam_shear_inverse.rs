@@ -24,14 +24,14 @@ fn inverted(
 
 /// 表の全行（名・検定値・満たす）と選んだ候補の名を照合する
 fn assert_table(inverse: &Inverse, rows: &[(&str, f64, bool)], chosen: Option<&str>) {
-    assert_eq!(inverse.candidates.len(), rows.len(), "行数");
-    for (candidate, (name, ratio, satisfied)) in inverse.candidates.iter().zip(rows) {
+    assert_eq!(inverse.candidates().len(), rows.len(), "行数");
+    for (candidate, (name, ratio, satisfied)) in inverse.candidates().iter().zip(rows) {
         assert_eq!(candidate.name, *name);
         assert_relative(candidate.ratio, *ratio, TOLERANCE, name);
         assert_eq!(candidate.satisfied(), *satisfied, "{name} の満たす");
         assert_eq!(candidate.reason().is_none(), *satisfied, "{name} のわけ");
     }
-    let actual = inverse.chosen.map(|i| inverse.candidates[i].name.as_str());
+    let actual = inverse.chosen().map(|c| c.name.as_str());
     assert_eq!(actual, chosen, "選んだ候補");
 }
 
@@ -80,9 +80,9 @@ fn fc_picks_the_first_that_satisfies_and_lists_all() {
 #[test]
 fn fc_without_a_satisfying_candidate_chooses_none() {
     let inverse = inverted(Unknown::Fc, DEFAULT_TARGET, |i| i.qo = Force::kn(450.0)).unwrap();
-    assert_eq!(inverse.candidates.len(), 11);
-    assert!(inverse.candidates.iter().all(|c| !c.satisfied()));
-    assert_eq!(inverse.chosen, None);
+    assert_eq!(inverse.candidates().len(), 11);
+    assert!(inverse.candidates().iter().all(|c| !c.satisfied()));
+    assert!(inverse.chosen().is_none());
 }
 
 /// A、上限本数 6。満たす最も多い本数を選ぶ
@@ -109,7 +109,7 @@ fn main_bars_pick_the_most_bars_that_satisfy() {
 #[test]
 fn candidate_input_changes_only_the_unknown() {
     let inverse = inverted(Unknown::Fc, DEFAULT_TARGET, |i| i.qo = Force::kn(420.0)).unwrap();
-    let chosen = &inverse.candidates[inverse.chosen.unwrap()].input;
+    let chosen = &inverse.chosen().unwrap().input;
     let mut expected = input_a();
     expected.qo = Force::kn(420.0);
     expected.fc = rustruct_types::quantity::Stress::n_per_mm2(42.0);
@@ -164,4 +164,15 @@ fn main_bars_stop_when_no_candidate_can_be_made() {
     })
     .unwrap_err();
     assert_eq!(stop, Stop::NoMainBarCandidate);
+}
+
+/// 上限本数を大きくしても、候補の入力は入口に断られず、表が作れる（あきの不足は確かめの対象でない）
+#[test]
+fn main_bars_with_a_large_limit_still_make_a_table() {
+    let inverse = inverted(Unknown::MainBars, DEFAULT_TARGET, |i| {
+        i.first_layer_limit = Some(9.0)
+    })
+    .unwrap();
+    assert_eq!(inverse.candidates().len(), 8);
+    assert_eq!(inverse.candidates()[0].name, "上端 9+2・下端 9+0");
 }
