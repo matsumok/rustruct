@@ -93,6 +93,29 @@ fn percent(ratio: f64) -> f64 {
     ratio * 100.0
 }
 
+/// 欄に出す字。画面の途中の値と計算書の同じ量の行（`report.rs` の対応表）は、この 1 か所から書く。評価に無い欄（適用式に無い強度）は None
+pub(super) fn screen_text(field: Intermediate, evaluation: &Evaluation) -> Option<String> {
+    use Intermediate as I;
+    Some(match field {
+        I::MuTop => report_number(evaluation.mu_top().as_knm()),
+        I::MuBottom => report_number(evaluation.mu_bottom().as_knm()),
+        I::QdMu => report_number(evaluation.qd_mu().as_kn()),
+        I::Side => evaluation.side().name().into(),
+        I::Pw => trimmed_number(rounding::PW_PERCENT, percent(evaluation.pw())),
+        I::Qo => report_number(evaluation.qo().as_kn()),
+        I::Strength(symbol) => {
+            let (_, force) = evaluation
+                .strength()
+                .values()
+                .into_iter()
+                .find(|(own, _)| *own == symbol)?;
+            report_number(force.as_kn())
+        }
+        I::Qsu => report_number(evaluation.qsu().as_kn()),
+        I::Governing => evaluation.governing().name().into(),
+    })
+}
+
 /// 欄に出す字の記録。結果が無ければどの欄も決めず、Sheet が「—」を出す
 fn record(
     inputs: &Inputs<Intermediate>,
@@ -100,21 +123,11 @@ fn record(
 ) -> InputRecord<Intermediate> {
     let mut reading = inputs.reading();
     if let Some(ev) = evaluation {
-        use Intermediate as I;
-        reading.show(I::MuTop, report_number(ev.mu_top().as_knm()));
-        reading.show(I::MuBottom, report_number(ev.mu_bottom().as_knm()));
-        reading.show(I::QdMu, report_number(ev.qd_mu().as_kn()));
-        reading.show(I::Side, ev.side().name());
-        reading.show(
-            I::Pw,
-            trimmed_number(rounding::PW_PERCENT, percent(ev.pw())),
-        );
-        reading.show(I::Qo, report_number(ev.qo().as_kn()));
-        for (symbol, force) in ev.strength().values() {
-            reading.show(I::Strength(symbol), report_number(force.as_kn()));
+        for &field in Intermediate::ALL {
+            if let Some(text) = screen_text(field, ev) {
+                reading.show(field, text);
+            }
         }
-        reading.show(I::Qsu, report_number(ev.qsu().as_kn()));
-        reading.show(I::Governing, ev.governing().name());
     }
     reading.finish()
 }

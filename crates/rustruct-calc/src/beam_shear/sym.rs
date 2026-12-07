@@ -59,9 +59,9 @@ pub(super) const F_MAIN: Symbol = Symbol::new("F");
 /// 上限強度の倍率
 pub(super) const ALPHA: Symbol = Symbol::new("α");
 pub(super) const SIGMA_Y: Symbol = Symbol::with_sub("σ", "y");
-pub(super) const MU_TOP: Symbol = Symbol::with_sub("M", "u上");
-pub(super) const MU_BOTTOM: Symbol = Symbol::with_sub("M", "u下");
-pub(super) const QD_MU: Symbol = Symbol::with_sub("Q", "d,Mu");
+pub const MU_TOP: Symbol = Symbol::with_sub("M", "u上");
+pub const MU_BOTTOM: Symbol = Symbol::with_sub("M", "u下");
+pub const QD_MU: Symbol = Symbol::with_sub("Q", "d,Mu");
 
 // 側の量
 pub(super) const DT1: Symbol = Symbol::with_sub("d", "t1");
@@ -138,7 +138,7 @@ pub(super) const Q_SU: Symbol = Symbol::with_sub("Q", "SU");
 pub(super) const Q_BU: Symbol = Symbol::with_sub("Q", "BU");
 
 // せん断終局強度と検定値
-pub(super) const QSU: Symbol = Symbol::with_sub("Q", "su");
+pub const QSU: Symbol = Symbol::with_sub("Q", "su");
 pub(super) const N: Symbol = Symbol::new("n");
 pub(super) const QSU_REQUIRED: Symbol = Symbol::with_sub("Q", "su,必要");
 
