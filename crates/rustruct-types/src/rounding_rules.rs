@@ -29,3 +29,7 @@ pub const SECTION_PROPERTY: Rounding =
 
 /// 断面二次半径の計算に使う断面積 A（mm²）の丸め。1 mm²（0.01 cm²）、規則 A（ADR materials-0006 の「断面積を途中で丸める量」）
 pub const SECTION_AREA_FOR_RADIUS: Rounding = Rounding::places(0, Mode::HalfEven);
+
+/// 計算書の式の中の値と途中の行の値の表示。有効 4 桁、規則 A（ADR site-0027）。高力ボルト継手と梁のせん断保証設計の
+/// 計算書が呼ぶ
+pub const REPORT_VALUE: Rounding = Rounding::significant(4, Mode::HalfEven);

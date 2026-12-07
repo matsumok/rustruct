@@ -23,6 +23,7 @@ macro_rules! serde_by_key {
 }
 
 pub mod allowable_stress;
+pub mod beam_shear;
 pub mod bolted_splice;
 pub mod concrete;
 pub mod h_section;

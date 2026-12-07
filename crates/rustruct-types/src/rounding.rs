@@ -23,6 +23,8 @@ pub enum Mode {
     Down,
     /// 切り上げ
     Up,
+    /// +∞ の向きへの切り上げ。正の数は [`Mode::Up`] と同じで、負の数は 0 の側（-0.3292 を小数 3 桁で -0.329）
+    Ceiling,
     /// 偶数丸め。JIS Z 8401 の規則 A: 丸めの幅の整数倍のうち近い方、等しく近ければ偶数倍の方
     HalfEven,
     /// 四捨五入: 近い方、等しく近ければ 0 から遠い方
@@ -34,6 +36,7 @@ impl Mode {
         match self {
             Mode::Down => RoundingStrategy::ToZero,
             Mode::Up => RoundingStrategy::AwayFromZero,
+            Mode::Ceiling => RoundingStrategy::ToPositiveInfinity,
             Mode::HalfEven => RoundingStrategy::MidpointNearestEven,
             Mode::HalfUp => RoundingStrategy::MidpointAwayFromZero,
         }
@@ -139,10 +142,11 @@ impl Clean {
     }
 
     /// 落とす桁が `Decimal` の小数の桁の上限を超えるとき、値は丸めの幅の 1E-16 倍より小さく、中間にも届かない。
-    /// 切り上げだけが 1 幅（符号つき）になり、ほかは 0
+    /// 切り上げだけが 1 幅（符号つき）になり、+∞ の向きへの切り上げは正の数だけ 1 幅、ほかは 0
     fn units_far_below_one_unit(&self, strategy: RoundingStrategy) -> i128 {
         match strategy {
             RoundingStrategy::AwayFromZero => self.digits.signum(),
+            RoundingStrategy::ToPositiveInfinity => i128::from(self.digits > 0),
             _ => 0,
         }
     }
