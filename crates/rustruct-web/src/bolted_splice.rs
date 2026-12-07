@@ -23,7 +23,7 @@ use std::sync::LazyLock;
 
 mod figure;
 /// 詳細の計算書の層（Issue #185）
-mod report;
+pub(crate) mod report;
 mod tables;
 
 pub use figure::SpliceFigure;

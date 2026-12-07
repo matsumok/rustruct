@@ -203,15 +203,18 @@ fn a_field_out_of_range_names_its_reason_in_its_group_and_hides_the_result() {
     }
 }
 
-/// 本文のうち結果（見出し「検定値」から逆算の見出しの手前まで）。入力の組の注記にも適用式の名があり、逆算の
-/// 候補の表にも検定値の列があるので、結果だけを見る
+/// 本文のうち結果（見出し「検定値」から、結果の下の「計算書」のボタンの手前まで）。入力の組の注記にも適用式の名が
+/// あり、逆算の候補の表にも検定値の列があるので、結果だけを見る
 fn result_of(text: &str) -> &str {
     let start = text.find("検定値").expect("結果の見出しが無い");
     let end = text[start..]
-        .find(INVERSE_HEADING)
+        .find(REPORT_BUTTON)
         .map_or(text.len(), |at| start + at);
     &text[start..end]
 }
+
+/// 結果の下のボタンの字
+const REPORT_BUTTON: &str = "計算書";
 
 /// あばら筋の径は種類で呼び名の表が決まる。UB なら U10・U13、ほかは D10〜D51。種類を替えても径の値は消さず、
 /// 径の欄にわけを出す

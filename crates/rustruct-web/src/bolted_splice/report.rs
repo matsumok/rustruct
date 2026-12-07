@@ -35,9 +35,9 @@ const TITLE: &str = "高力ボルト継手の計算書";
 
 /// 開いた計算書: 開いた日と、閉じたときに戻す文書の名前と縦の位置
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Opened {
+pub(crate) struct Opened {
     /// 印刷日（開いた日の `2026-12-01`）
-    pub(super) printed: String,
+    pub(crate) printed: String,
     /// 開く前の `document.title`
     title: String,
     /// 開く前の縦のスクロールの位置
@@ -46,7 +46,7 @@ pub(super) struct Opened {
 
 impl Opened {
     /// 今の日付と、今の文書の名前と縦の位置。ブラウザの外では空
-    pub(super) fn now() -> Self {
+    pub(crate) fn now() -> Self {
         #[cfg(target_arch = "wasm32")]
         {
             let date = web_sys::js_sys::Date::new_0();
@@ -76,7 +76,7 @@ impl Opened {
 }
 
 /// 層を開いた後: 文書の名前を「継手の計算書 H-400×200×8×13」にし（PDF の既定のファイル名）、頭に戻す
-pub(super) fn entered(title: &str) {
+pub(crate) fn entered(title: &str) {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
         if let Some(document) = window.document() {
@@ -89,7 +89,7 @@ pub(super) fn entered(title: &str) {
 }
 
 /// 層を閉じた後: 文書の名前と縦の位置を開く前に戻す
-pub(super) fn left(opened: &Opened) {
+pub(crate) fn left(opened: &Opened) {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
         if let Some(document) = window.document() {
@@ -119,7 +119,7 @@ fn print() {
 
 /// 継手の画面の結果の「継手」に置く、枠のボタン「計算書」。読めない欄があるか断面が空なら使えない状態で、理由 `why_not` を添える
 #[component]
-pub(super) fn ReportButton(can_open: bool, why_not: String, onopen: EventHandler<()>) -> Element {
+pub(crate) fn ReportButton(can_open: bool, why_not: String, onopen: EventHandler<()>) -> Element {
     rsx! {
         div { class: "flex flex-col items-start gap-1",
             button {
@@ -153,7 +153,7 @@ pub(super) fn ReportLayer(
 /// 計算書の層の枠（継手の計算書と継手リストの計算書）。本文の箱（`max-w-page`、紙の幅と同じ）に、上に「印刷」
 /// 「閉じる」（印刷では隠す）、その下に中身を `space-7` の間で並べる。開くと層にフォーカスを移し、`Esc` で閉じる
 #[component]
-pub(super) fn Layer(onclose: EventHandler<()>, children: Element) -> Element {
+pub(crate) fn Layer(onclose: EventHandler<()>, children: Element) -> Element {
     rsx! {
         main {
             class: "mx-auto flex max-w-page flex-col gap-7 py-7 text-body outline-none",
@@ -466,7 +466,7 @@ fn JointSpecs(splice: Splice) -> Element {
 
 /// 計算の行の値の書き方: 有効 4 桁（規則 A）に丸め、小数の末尾の 0 と小数点を落とす。入れた値（400、13）は
 /// 入れたとおりに出る。E の数は仮数の末尾の 0 を落とす
-pub(super) fn report_number(value: f64) -> String {
+pub(crate) fn report_number(value: f64) -> String {
     let text = significant(rounding::REPORT_VALUE.apply(value), 4);
     let (mantissa, exponent) = match text.find('E') {
         Some(at) => text.split_at(at),
@@ -482,21 +482,22 @@ pub(super) fn report_number(value: f64) -> String {
 
 /// 計算の 1 行を描く形
 #[derive(Debug, Clone, PartialEq)]
-struct CalcLine {
+pub(crate) struct CalcLine {
     /// 名前（地の文）
-    name: String,
+    pub(crate) name: String,
     /// 記号の MathML。無ければ無し
-    symbol: Option<String>,
+    pub(crate) symbol: Option<String>,
     /// 名前の欄の括弧書きの単位
-    unit: Option<&'static str>,
+    pub(crate) unit: Option<&'static str>,
     /// 式の MathML。定数だけの行は無し
-    formula: Option<String>,
+    pub(crate) formula: Option<String>,
     /// 値の欄
-    value: Value,
+    pub(crate) value: Value,
 }
 
+/// 計算の行の値の欄: 数の字か判定（可否）
 #[derive(Debug, Clone, PartialEq)]
-enum Value {
+pub(crate) enum Value {
     Number(String),
     Verdict(bool),
 }
@@ -539,7 +540,8 @@ impl CalcLine {
         }
     }
 
-    fn check(check: &Check) -> Self {
+    /// 判定の行: 式の欄に「左辺 ≧ 右辺」の記号と数値の 2 行、値の欄に可否
+    pub(crate) fn check(check: &Check) -> Self {
         Self {
             name: check.name().to_string(),
             symbol: None,
@@ -569,11 +571,8 @@ fn blank_check(check: &Check, forces: &Forces) -> bool {
     }
 }
 
-/// 計算の段: 見出し（段の名）、計算の行の表、段の注記。表は名前・式・値の 3 つの欄で、値は小数点を揃える。
-/// 表は紙の幅（`min-w-page`）で組み、名前の欄に 4 分の 1 を取る。式の欄と値の欄は折り返さない中身の幅で、長い式
-/// （内添板のあるフランジ添板の断面二次モーメント）の段だけ名前の欄が狭まる。
-/// 紙より狭い画面（スマホ）では表だけ横に動く。見出しは次の行と同じ頁に、行は頁をまたがせない。表の見出しの行は
-/// 頁ごとに繰り返す
+/// 計算の段: 見出し（段の名）と、計算の行の表と段の注記（[`StageTable`]）。存在応力の検定の段で入れていない量の
+/// 比の判定の行は出さない
 #[component]
 fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> Element {
     let lines: Vec<CalcLine> = stage
@@ -586,14 +585,27 @@ fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> E
             Row::Note(_) => None,
         })
         .collect();
-    let notes: Vec<&String> = stage
+    let notes: Vec<String> = stage
         .rows
         .iter()
         .filter_map(|row| match row {
-            Row::Note(note) => Some(note),
+            Row::Note(note) => Some(note.clone()),
             _ => None,
         })
         .collect();
+    rsx! {
+        StageTable { name: stage.name.clone(), lines, notes }
+    }
+}
+
+/// 計算の段の描き方（継手と梁のせん断保証設計の計算書）: 見出し `name`、計算の行の表、段の注記の箇条。表は名前・
+/// 式・値の 3 つの欄で、値は小数点を揃える。
+/// 表は紙の幅（`min-w-page`）で組み、名前の欄に 4 分の 1 を取る。式の欄と値の欄は折り返さない中身の幅で、長い式
+/// （内添板のあるフランジ添板の断面二次モーメント）の段だけ名前の欄が狭まる。
+/// 紙より狭い画面（スマホ）では表だけ横に動く。見出しは次の行と同じ頁に、行は頁をまたがせない。表の見出しの行は
+/// 頁ごとに繰り返す
+#[component]
+pub(crate) fn StageTable(name: String, lines: Vec<CalcLine>, notes: Vec<String>) -> Element {
     let numbers: Vec<&str> = lines
         .iter()
         .filter_map(|line| match &line.value {
@@ -603,18 +615,18 @@ fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> E
         .collect();
     let mut pads = point_pads(numbers).into_iter();
     let cells: Vec<(CalcLine, usize)> = lines
-        .into_iter()
+        .iter()
         .map(|line| {
             let pad = match line.value {
                 Value::Number(_) => pads.next().unwrap_or(0),
                 Value::Verdict(_) => 0,
             };
-            (line, pad)
+            (line.clone(), pad)
         })
         .collect();
     rsx! {
         section { class: "flex flex-col gap-2",
-            h2 { class: "text-heading break-after-avoid", {stage.name.clone()} }
+            h2 { class: "text-heading break-after-avoid", {name} }
             div { class: "overflow-x-auto",
                 table { class: "w-full min-w-page",
                     thead { class: "table-header-group",
@@ -634,7 +646,7 @@ fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> E
             if !notes.is_empty() {
                 Notes {
                     for note in notes {
-                        li { {note.clone()} }
+                        li { {note} }
                     }
                 }
             }

@@ -1,0 +1,462 @@
+//! 梁のせん断保証設計の計算書（Issue #258）: 画面の「計算書」で開く層。層を開いた状態は `render_beam_report` で
+//! 描き、本文の文字と順、計算の行の式と値、判定が画面と同じことを見る。言葉は `docs/tools/beam-shear/GLOSSARY.md`。
+//! 入力は仕様 #253 の受け入れの条件の作った入力 A（ページの初期値）と、その B〜E。
+
+mod common;
+use common::markup::{self, count_tags, element, elements, text_of};
+use common::{assert_in_order, paragraphs};
+use rustruct_calc::beam_shear::rounding;
+use rustruct_types::beam_shear::{BeamBarKind, Ends};
+use rustruct_types::report::{Row, Stage, Step};
+use rustruct_web::{
+    BeamField, BeamInputs, BeamOutcome, beam_bar_symbol, beam_ends_symbol, beam_kind_symbol,
+    mathml, render_beam_report, render_path_with,
+};
+
+/// 計算書を開いた日として渡す字
+const CREATED: &str = "2026-12-07";
+
+fn inputs(change: impl FnOnce(&mut BeamInputs)) -> BeamInputs {
+    let mut inputs = BeamInputs::default();
+    change(&mut inputs);
+    inputs
+}
+
+fn report(change: impl FnOnce(&mut BeamInputs)) -> String {
+    render_beam_report(inputs(change), CREATED)
+}
+
+fn stages(change: impl FnOnce(&mut BeamInputs)) -> Vec<Stage> {
+    BeamOutcome::from_inputs(&inputs(change))
+        .evaluation
+        .expect("作った入力は読める")
+        .stages()
+        .to_vec()
+}
+
+/// B: A のあばら筋を SPR785 4 本
+fn b(i: &mut BeamInputs) {
+    i.set(
+        BeamField::StirrupKind,
+        beam_kind_symbol(BeamBarKind::Spr785).to_string(),
+    );
+    i.set(BeamField::Legs, "4");
+}
+
+/// C: A のあばら筋を UB1275 U13、ピッチ 75
+fn c(i: &mut BeamInputs) {
+    i.set(
+        BeamField::StirrupKind,
+        beam_kind_symbol(BeamBarKind::Ub1275).to_string(),
+    );
+    i.set(BeamField::StirrupBar, beam_bar_symbol("U13").to_string());
+    i.set(BeamField::Pitch, "75");
+}
+
+/// D: A をピン、L 1000
+fn d(i: &mut BeamInputs) {
+    i.set(BeamField::Ends, beam_ends_symbol(Ends::Pinned).to_string());
+    i.set(BeamField::Span, "1000");
+}
+
+/// E: A の Qo 2000
+fn e(i: &mut BeamInputs) {
+    i.set(BeamField::Qo, "2000");
+}
+
+/// 計算書の頭: 層の本文のうち、最初の節の見出しの手前まで
+fn head(html: &str) -> String {
+    let at = html.find("<h2").expect("節の見出しが無い");
+    text_of(&html[..at])
+}
+
+/// 節の見出し（h2）の字の並び
+fn captions(html: &str) -> Vec<String> {
+    elements(html, "h2").into_iter().map(text_of).collect()
+}
+
+/// 見出し `caption` の節（section）
+fn section<'a>(html: &'a str, caption: &str) -> &'a str {
+    let at = html
+        .find(&format!(">{caption}</h2>"))
+        .unwrap_or_else(|| panic!("見出し「{caption}」が無い: {html}"));
+    let start = html[..at].rfind("<section").expect("見出しは section の中");
+    element(&html[start..], "section")
+}
+
+/// 表の本体の行ごとのセルの字。小数点を揃える数字幅の空白は除く
+fn rows(block: &str) -> Vec<Vec<String>> {
+    elements(block, "tbody")
+        .into_iter()
+        .flat_map(|body| elements(body, "tr"))
+        .map(|row| {
+            elements(row, "td")
+                .into_iter()
+                .map(|cell| text_of(cell).replace('\u{2007}', ""))
+                .collect()
+        })
+        .collect()
+}
+
+/// 計算の行の値の書き方（手で決めた規則）: 有効 4 桁（規則 A）に丸め、小数の末尾の 0 と小数点を落とす。E の数は
+/// 仮数の末尾の 0 を落とす
+fn four(value: f64) -> String {
+    let text = numerus::significant(rounding::REPORT_VALUE.apply(value), 4);
+    let (mantissa, exponent) = match text.find('E') {
+        Some(at) => text.split_at(at),
+        None => (text.as_str(), ""),
+    };
+    let mantissa = if mantissa.contains('.') {
+        mantissa.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        mantissa
+    };
+    format!("{mantissa}{exponent}")
+}
+
+/// 記号が `symbol` の計算の行
+fn step<'a>(stages: &'a [Stage], symbol: &str) -> &'a Step {
+    stages
+        .iter()
+        .flat_map(|stage| &stage.rows)
+        .find_map(|row| match row {
+            Row::Step(step) if step.symbol().is_some_and(|s| s.to_string() == symbol) => Some(step),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("記号 {symbol} の行が無い"))
+}
+
+/// 名前の欄が `name` で始まる計算の行（`tr`）
+fn calc_row<'a>(html: &'a str, name: &str) -> &'a str {
+    elements(html, "tr")
+        .into_iter()
+        .find(|row| {
+            elements(row, "td")
+                .first()
+                .is_some_and(|cell| text_of(cell).starts_with(name))
+        })
+        .unwrap_or_else(|| panic!("計算の行「{name}」が無い: {html}"))
+}
+
+/// 節の計算の行の名前の欄の字
+fn row_names(section: &str) -> Vec<String> {
+    rows(section)
+        .into_iter()
+        .filter_map(|row| row.into_iter().next())
+        .collect()
+}
+
+/// 入力 A の頭に表題・名称・作成日と、画面と同じ結果（検定値 0.523、OK、トラス・アーチの式）
+#[test]
+fn the_head_of_input_a_shows_ok_0_523_and_the_truss_arch_formula() {
+    let html = report(|_| {});
+    assert_eq!(text_of(element(&html, "h1")), "梁のせん断保証設計の計算書");
+    let head = head(&html);
+    assert_in_order(
+        &head,
+        &[
+            "梁のせん断保証設計の計算書",
+            "G1",
+            "作成日 2026-12-07",
+            "検定値",
+            "0.523",
+            "OK",
+            "トラス・アーチの式",
+        ],
+    );
+    assert!(!head.contains("NG"), "{head}");
+    assert_in_order(&html, &[">印刷</button>", ">閉じる</button>"]);
+}
+
+/// 節は 入力・スラブ筋の断面積・Mu（上・下）・Qd_Mu・Qsu・検定値 の順
+#[test]
+fn the_sections_follow_the_input_and_the_stages_of_the_core() {
+    for change in [|_: &mut BeamInputs| {}, b, c, d, e] {
+        assert_eq!(
+            captions(&report(change)),
+            [
+                "入力",
+                "スラブ筋の断面積",
+                "Mu（上・下）",
+                "Qd_Mu",
+                "Qsu",
+                "検定値"
+            ]
+        );
+    }
+}
+
+/// 入力の節は配筋の文字と入力の値の表。配筋の文字の数は桁を区切らず、2 段目が 0 の端は段の内訳を書かない。表の数は
+/// 計算の行と同じ字で、空欄（dcs・σwy）は「—」
+#[test]
+fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
+    let html = report(|_| {});
+    let input = section(&html, "入力");
+    assert_eq!(
+        paragraphs(input),
+        [
+            "上端 6-D25（1 段目 4・2 段目 2）SD390",
+            "下端 4-D25 SD390",
+            "あばら筋 2-D13@100 SD295",
+            "スラブ筋 2-D13@200（有効幅 1000、1270 mm²）SD295",
+            "断面 500×800（b×D）Fc36",
+        ]
+    );
+    let values = rows(input);
+    for expected in [
+        ["b（mm）", "500"],
+        ["D（mm）", "800"],
+        ["Fc（N/mm²）", "36"],
+        ["種類", "SD390"],
+        ["径", "D25"],
+        ["上端 1 段目", "4"],
+        ["上端 2 段目", "2"],
+        ["下端 2 段目", "0"],
+        ["dcs（mm）", "—"],
+        ["間隔（mm）", "200"],
+        ["有効幅（mm）", "1,000"],
+        ["sd（mm）", "60"],
+        ["ピッチ（mm）", "100"],
+        ["σwy（N/mm²）", "—"],
+        ["L（mm）", "6,000"],
+        ["端の条件", "両端"],
+        ["Qo（kN）", "100"],
+    ] {
+        assert!(
+            values.iter().any(|row| row == &expected),
+            "{expected:?} が無い: {values:?}"
+        );
+    }
+    assert!(
+        !values
+            .iter()
+            .any(|row| row[0] == "名称" || row[0] == "1 段目上限"),
+        "名称と 1 段目上限は表に出さない: {values:?}"
+    );
+}
+
+/// C のあばら筋はウルボンの呼び名とピッチ 75、D は端の条件がピン
+#[test]
+fn the_input_section_follows_the_entered_stirrups_and_ends() {
+    let html = report(|i| {
+        c(i);
+        d(i);
+    });
+    let input = section(&html, "入力");
+    assert!(
+        paragraphs(input).contains(&"あばら筋 2-U13@75 UB1275".to_string()),
+        "{input}"
+    );
+    assert!(
+        rows(input).contains(&vec!["端の条件".to_string(), "ピン".to_string()]),
+        "{input}"
+    );
+}
+
+/// Qsu の節は、トラス・アーチの式では Vu・Vbu の行、塑性理論の式（SPR・UB）では Q_SU・Q_BU の行を持つ
+#[test]
+fn the_qsu_section_has_the_strengths_of_its_formula() {
+    let truss = report(|_| {});
+    let names = row_names(section(&truss, "Qsu"));
+    for name in [
+        "トラス機構とアーチ機構の強度 Vu（kN）",
+        "付着破壊を考えた強度 Vbu（kN）",
+        "せん断終局強度 Qsu（kN）",
+    ] {
+        assert!(names.iter().any(|n| n == name), "{name} が無い: {names:?}");
+    }
+    assert!(!names.iter().any(|n| n.contains("QSU")), "{names:?}");
+    for (formula, change) in [("SPR", b as fn(&mut BeamInputs)), ("UB", c)] {
+        let plastic = report(change);
+        let qsu = section(&plastic, "Qsu");
+        let names = row_names(qsu);
+        for name in [
+            "せん断破壊の強度 QSU（kN）",
+            "付着割裂破壊の強度 QBU（kN）",
+            "せん断終局強度 Qsu（kN）",
+        ] {
+            assert!(
+                names.iter().any(|n| n == name),
+                "{formula}: {name} が無い: {names:?}"
+            );
+        }
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.contains(" Vu") || n.contains(" Vbu")),
+            "{formula}: {names:?}"
+        );
+        assert!(
+            text_of(qsu).contains(&format!("適用式: 塑性理論の式（{formula}）")),
+            "{qsu}"
+        );
+    }
+}
+
+/// 計算の行の式は計算核の段の 1 つの木から書いた記号の式と数値の式で、値は有効 4 桁
+#[test]
+fn calc_rows_write_both_expressions_from_the_core_tree() {
+    let html = report(|_| {});
+    let stages = stages(|_| {});
+    for symbol in ["as", "Mu上", "Mu下", "Qd,Mu", "Vu", "Vbu", "Qsu"] {
+        let step = step(&stages, symbol);
+        let row = calc_row(&html, &format!("{} {symbol}", step.name()));
+        let cells = elements(row, "td");
+        assert_eq!(cells.len(), 3, "{row}");
+        assert!(
+            cells[1].contains(&mathml::expression(step, &four)),
+            "{symbol}: {row}"
+        );
+        assert_eq!(
+            text_of(cells[2]).replace('\u{2007}', ""),
+            four(step.value()),
+            "{symbol}"
+        );
+    }
+}
+
+/// 検定値の行は値の欄に画面と同じ字（小数 3 桁に切り上げ）、式の最後の行に有効 4 桁の値
+#[test]
+fn the_ratio_row_writes_the_screen_figure_and_the_core_value() {
+    let html = report(|_| {});
+    let ratio = section(&html, "検定値");
+    let row = calc_row(ratio, "検定値");
+    let cells = elements(row, "td");
+    assert_eq!(text_of(cells[2]).replace('\u{2007}', ""), "0.523");
+    assert!(text_of(cells[1]).contains("0.5229"), "{row}");
+    assert_eq!(count_tags(cells[1], "mtr", &[]), 3, "{row}");
+}
+
+/// 計算書の判定は画面の判定と同じ（判定の 1 つの関数 `judge` の結果）。頭の結果は画面の結果と同じ字で、
+/// 検定値の節の最後の判定の行に OK・NG とわけ。計算核の判定の注記を箇条に重ねない
+#[test]
+fn the_report_judgement_is_the_screen_judgement_for_a_d_and_e() {
+    type Change = fn(&mut BeamInputs);
+    let cases: [(&str, Change, &str, &str); 3] = [
+        ("A", |_| {}, "0.523OKトラス・アーチの式", "判定"),
+        (
+            "D",
+            d,
+            "2.185NG検定値 > 1トラス・アーチの式",
+            "判定（検定値 > 1）",
+        ),
+        (
+            "E",
+            e,
+            "-0.329NGQsu ≦ Qoトラス・アーチの式",
+            "判定（Qsu ≦ Qo）",
+        ),
+    ];
+    for (name, change, result, verdict_row) in cases {
+        let screen = text_of(element(
+            &render_path_with("/tools/beam-shear", inputs(change)),
+            "main",
+        ));
+        assert!(
+            screen.contains(&format!("検定値{result}")),
+            "{name}: {screen}"
+        );
+        let html = report(change);
+        assert!(
+            head(&html).contains(&format!("検定値{result}")),
+            "{name}: {}",
+            head(&html)
+        );
+        let judgement = BeamOutcome::from_inputs(&inputs(change))
+            .judgement()
+            .expect("読める");
+        let ratio = section(&html, "検定値");
+        let last = rows(ratio).pop().expect("判定の行");
+        assert_eq!(
+            last,
+            [
+                verdict_row.to_string(),
+                String::new(),
+                if judgement.passes() { "OK" } else { "NG" }.to_string()
+            ],
+            "{name}"
+        );
+        assert!(!text_of(ratio).contains("判定: "), "{name}: {ratio}");
+    }
+}
+
+/// Qsu = Qo の検定値は ∞ の注記で、判定の行は NG（Qsu ≦ Qo）
+#[test]
+fn qsu_equal_to_qo_notes_an_infinite_ratio_and_fails() {
+    let qsu = BeamOutcome::from_inputs(&inputs(|_| {}))
+        .evaluation
+        .expect("読める")
+        .qsu()
+        .as_kn();
+    let html = report(|i| i.set(BeamField::Qo, qsu.to_string()));
+    let ratio = section(&html, "検定値");
+    assert!(
+        text_of(ratio).contains("Qsu = Qo なので検定値は ∞"),
+        "{ratio}"
+    );
+    assert_eq!(
+        rows(ratio).pop().expect("判定の行"),
+        ["判定（Qsu ≦ Qo）", "", "NG"]
+    );
+    assert!(head(&html).contains("検定値∞NG"), "{}", head(&html));
+}
+
+/// Fc が塑性理論の式の適用範囲の外なら、頭に注記を添える
+#[test]
+fn an_fc_outside_the_plastic_range_is_noted_in_the_head() {
+    let html = report(|i| {
+        b(i);
+        i.set(BeamField::Fc, "70");
+    });
+    assert!(
+        head(&html).contains("Fc が塑性理論の式の適用範囲"),
+        "{}",
+        head(&html)
+    );
+    assert!(!head(&report(b)).contains("適用範囲"));
+}
+
+/// 読めない欄があれば頭と「読めない欄がある」だけ
+#[test]
+fn an_unreadable_field_leaves_only_the_head() {
+    let html = report(|i| i.set(BeamField::Width, "x"));
+    assert!(captions(&html).is_empty(), "{html}");
+    assert!(
+        text_of(&html).contains("読めない欄があるので計算書を書けない"),
+        "{html}"
+    );
+}
+
+/// 画面の結果の下に「計算書」のボタン。読めない欄があれば使えない状態で、わけを添える
+#[test]
+fn the_page_offers_the_report_under_the_result() {
+    let page = render_path_with("/tools/beam-shear", inputs(|_| {}));
+    let main = element(&page, "main");
+    assert_in_order(&text_of(main), &["検定値", "0.523", "OK", "計算書"]);
+    assert!(!disabled(report_button(main)), "{main}");
+    let broken = render_path_with(
+        "/tools/beam-shear",
+        inputs(|i| i.set(BeamField::Width, "x")),
+    );
+    let main = element(&broken, "main");
+    assert!(disabled(report_button(main)), "{main}");
+    assert!(
+        text_of(main).contains("読めない欄があるので開けない"),
+        "{main}"
+    );
+}
+
+/// 本文の「計算書」のボタン
+fn report_button(main: &str) -> &str {
+    elements(main, "button")
+        .into_iter()
+        .find(|button| text_of(button) == "計算書")
+        .unwrap_or_else(|| panic!("「計算書」のボタンが無い: {main}"))
+}
+
+/// ボタンが使えない状態か（`disabled` の属性がある）
+fn disabled(button: &str) -> bool {
+    markup::tags(button)
+        .first()
+        .is_some_and(|tag| tag.get("disabled").is_some())
+}

@@ -7,11 +7,15 @@
 //!
 //! 入力の組は「断面と Fc」「主筋」「スラブ筋」「あばら筋」「長さと端の条件と Qo」の 5 つで、主筋・スラブ筋・
 //! あばら筋は同じ形の欄（種類・径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
-//! 判定、NG ならわけ、適用式の名だけを置く。逆算の節（[`inverse`]）は区切りの右の列に置く。計算書・案の保存はまだ無い。
+//! 判定、NG ならわけ、適用式の名だけを置き、その下の「計算書」で計算書の層（[`report`]）を開く。逆算の節
+//! （[`inverse`]）は区切りの右の列に置く。案の保存はまだ無い。
 
 mod inverse;
+mod report;
 
 pub use inverse::{InverseField, InverseInputs, InverseOutcome, InverseState, unknown_symbol};
+#[cfg(not(target_arch = "wasm32"))]
+pub use report::render_report as render_beam_report;
 
 use dioxus::prelude::*;
 use numerus::fixed;
@@ -530,6 +534,10 @@ pub(crate) fn BeamShearPage() -> Element {
     let inverse_inputs = use_inputs::<InverseField>();
     let inverse =
         use_memo(move || InverseOutcome::from_inputs(&outcome.read(), &inverse_inputs.read()));
+    let report = report::use_report_layer(outcome);
+    if let Some(layer) = report.shown(outcome()) {
+        return layer;
+    }
     let record = outcome.read().record.clone();
     let [section, main, slab, stirrups, span] = groups();
     rsx! {
@@ -545,6 +553,7 @@ pub(crate) fn BeamShearPage() -> Element {
                         notes: span.notes,
                         record,
                         ResultBlock { outcome: outcome() }
+                        report::ReportOpener { layer: report, can_open: outcome.read().evaluation.is_some() }
                     }
                 }
                 Divider {}
@@ -578,11 +587,22 @@ fn PartGroup(inputs: Signal<BeamInputs>, group: Group, record: InputRecord<BeamF
     }
 }
 
-/// 結果。検定値を `figure` で 1 つだけ大きく置き、右に判定（OK・NG）、下に NG のわけ（`ng`）と適用式の名
-/// （`label` の `muted`）。Fc が塑性理論の式の適用範囲の外なら注記を添える。読めない欄があれば検定値は「—」で、
-/// ほかは出さない
+/// 結果。見出し「検定値」の下に [`ResultFigure`]
 #[component]
 fn ResultBlock(outcome: BeamOutcome) -> Element {
+    rsx! {
+        Block {
+            Caption { "検定値" }
+            ResultFigure { outcome }
+        }
+    }
+}
+
+/// 結果の中身（画面の結果と計算書の頭）。検定値を `figure` で 1 つだけ大きく置き、右に判定（OK・NG）、下に NG の
+/// わけ（`ng`）と適用式の名（`label` の `muted`）。Fc が塑性理論の式の適用範囲の外なら注記を添える。読めない欄が
+/// あれば検定値は「—」で、ほかは出さない
+#[component]
+fn ResultFigure(outcome: BeamOutcome) -> Element {
     let value = outcome.ratio_text();
     let judgement = outcome.judgement();
     let failure = match judgement {
@@ -596,20 +616,17 @@ fn ResultBlock(outcome: BeamOutcome) -> Element {
         .and_then(Evaluation::fc_outside_range)
         .map(|note| note.to_string());
     rsx! {
-        Block {
-            Caption { "検定値" }
-            FigureVerdict { value, passes: judgement.map(Judgement::passes),
-                if let Some(failure) = failure {
-                    p { class: "text-label text-ng", {failure} }
-                }
-                if let Some(formula) = formula {
-                    p { class: "text-label text-muted", {formula} }
-                }
+        FigureVerdict { value, passes: judgement.map(Judgement::passes),
+            if let Some(failure) = failure {
+                p { class: "text-label text-ng", {failure} }
             }
-            if let Some(note) = fc_note {
-                Notes {
-                    li { {note} }
-                }
+            if let Some(formula) = formula {
+                p { class: "text-label text-muted", {formula} }
+            }
+        }
+        if let Some(note) = fc_note {
+            Notes {
+                li { {note} }
             }
         }
     }
