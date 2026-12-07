@@ -11,14 +11,14 @@
 //! 表・図は画面の部品（ボルトの表、検定の表、姿図）を使い、画面と同じ字にする。
 
 use dioxus::prelude::*;
-use numerus::{FIGURE_SPACE, fixed, point_pads, significant};
+use numerus::{fixed, significant};
 use rustruct_calc::bolted_splice::beam::FlangePattern;
 use rustruct_calc::bolted_splice::{SectionInput, required_alpha, rounding};
 use rustruct_types::bolted_splice::{Forces, Origin, Splice};
 use rustruct_types::h_section::Member;
 use rustruct_types::list::ItemFields;
 use rustruct_types::quantity::Length;
-use rustruct_types::report::{Check, Expr, Row, Stage, Step, Verdict};
+use rustruct_types::report::{Check, Expr, Row, Stage, Step};
 
 use super::tables::{self, BoltTables, DemandShown, DemandTables, Readout};
 use super::{
@@ -26,115 +26,18 @@ use super::{
     millimetres,
 };
 use crate::number::report_number;
-use crate::table::{
-    Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn, VERDICT_NG, VERDICT_OK,
-};
+use crate::report::{CalcLine, CompactPart, CompactRow, CompactRows, Layer, StageTable, Value};
+use crate::table::{Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn};
 use crate::{NOTE_LINE_HEIGHT, mathml};
 
 /// 計算書の表題
 const TITLE: &str = "高力ボルト継手の計算書";
-
-/// 開いた計算書（継手・継手リスト・梁のせん断保証設計の計算書）: 開いた日と、閉じたときに戻す文書の名前と縦の位置
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Opened {
-    /// 層を開いた日（`2026-12-01`）。継手の計算書は印刷日、梁のせん断保証設計の計算書は作成日として頭に書く
-    pub(crate) opened_on: String,
-    /// 開く前の `document.title`
-    title: String,
-    /// 開く前の縦のスクロールの位置
-    scroll: f64,
-}
-
-impl Opened {
-    /// 今の日付と、今の文書の名前と縦の位置。ブラウザの外では空
-    pub(crate) fn now() -> Self {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let date = web_sys::js_sys::Date::new_0();
-            let window = web_sys::window();
-            Self {
-                opened_on: format!(
-                    "{}-{:02}-{:02}",
-                    date.get_full_year(),
-                    date.get_month() + 1,
-                    date.get_date()
-                ),
-                title: window
-                    .as_ref()
-                    .and_then(|w| w.document())
-                    .map(|d| d.title())
-                    .unwrap_or_default(),
-                scroll: window.and_then(|w| w.scroll_y().ok()).unwrap_or_default(),
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        Self {
-            opened_on: String::new(),
-            title: String::new(),
-            scroll: 0.0,
-        }
-    }
-}
-
-/// 層を開いた後: 文書の名前を `title`（「継手の計算書 H-400×200×8×13」など。PDF の既定のファイル名）にし、頭に戻す
-pub(crate) fn entered(title: &str) {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(window) = web_sys::window() {
-        if let Some(document) = window.document() {
-            document.set_title(title);
-        }
-        window.scroll_to_with_x_and_y(0.0, 0.0);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = title;
-}
-
-/// 層を閉じた後: 文書の名前と縦の位置を開く前に戻す
-pub(crate) fn left(opened: &Opened) {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(window) = web_sys::window() {
-        if let Some(document) = window.document() {
-            document.set_title(&opened.title);
-        }
-        window.scroll_to_with_x_and_y(0.0, opened.scroll);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = opened;
-}
 
 /// 計算書を開いている間の文書の名前
 pub(super) fn document_title(outcome: &BoltedSpliceOutcome) -> String {
     match &outcome.splice {
         Some(splice) => format!("継手の計算書 {}", designation(splice.section)),
         None => "継手の計算書".into(),
-    }
-}
-
-/// ブラウザの印刷を呼ぶ。ブラウザの外では何もしない
-fn print() {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(window) = web_sys::window() {
-        _ = window.print();
-    }
-}
-
-/// 計算書の層を開く枠のボタン「計算書」（継手の画面の結果の「継手」と、梁のせん断保証設計の画面の結果の下に置く）。
-/// 開けないときは使えない状態で、理由 `why_not` を添える
-#[component]
-pub(crate) fn ReportButton(can_open: bool, why_not: String, onopen: EventHandler<()>) -> Element {
-    rsx! {
-        div { class: "flex flex-col items-start gap-1",
-            button {
-                r#type: "button",
-                class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-label text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                disabled: !can_open,
-                onclick: move |_| onopen.call(()),
-                "計算書"
-            }
-            if !can_open {
-                p { class: "text-label text-muted", {why_not} }
-            }
-        }
     }
 }
 
@@ -148,41 +51,6 @@ pub(super) fn ReportLayer(
     rsx! {
         Layer { onclose,
             ReportBody { outcome, printed }
-        }
-    }
-}
-
-/// 計算書の層の枠（継手の計算書、継手リストの計算書、梁のせん断保証設計の計算書）。本文の箱（`max-w-page`、紙の幅と同じ）に、上に「印刷」
-/// 「閉じる」（印刷では隠す）、その下に中身を `space-7` の間で並べる。開くと層にフォーカスを移し、`Esc` で閉じる
-#[component]
-pub(crate) fn Layer(onclose: EventHandler<()>, children: Element) -> Element {
-    rsx! {
-        main {
-            class: "mx-auto flex max-w-page flex-col gap-7 py-7 text-body outline-none",
-            tabindex: "-1",
-            onmounted: move |event: MountedEvent| async move {
-                _ = event.set_focus(true).await;
-            },
-            onkeydown: move |event: KeyboardEvent| {
-                if event.key() == Key::Escape {
-                    onclose.call(());
-                }
-            },
-            div { class: "flex gap-2 print:hidden",
-                button {
-                    r#type: "button",
-                    class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-label text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
-                    onclick: move |_| print(),
-                    "印刷"
-                }
-                button {
-                    r#type: "button",
-                    class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-label text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
-                    onclick: move |_| onclose.call(()),
-                    "閉じる"
-                }
-            }
-            {children}
         }
     }
 }
@@ -466,28 +334,6 @@ fn JointSpecs(splice: Splice) -> Element {
     }
 }
 
-/// 計算の 1 行を描く形
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CalcLine {
-    /// 名前（地の文）
-    pub(crate) name: String,
-    /// 記号の MathML。無ければ無し
-    pub(crate) symbol: Option<String>,
-    /// 名前の欄の括弧書きの単位
-    pub(crate) unit: Option<&'static str>,
-    /// 式の MathML。定数だけの行は無し
-    pub(crate) formula: Option<String>,
-    /// 値の欄
-    pub(crate) value: Value,
-}
-
-/// 計算の行の値の欄: 数の字か判定（可否）
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Value {
-    Number(String),
-    Verdict(bool),
-}
-
 impl CalcLine {
     /// 計算の行。画面の結果の表に出る量は画面の字（`results`）、存在応力の検定の比は画面の検定の表と同じ字で、
     /// 入れていない量（`forces` の空欄）の比は「—」
@@ -523,31 +369,6 @@ impl CalcLine {
             unit,
             formula,
             value: Value::Number(value),
-        }
-    }
-
-    /// 判定の結論の行（`Row::Verdict`）: 名前の欄に名と否のわけ（「判定（検定値 > 1）」）、値の欄に可否
-    pub(crate) fn verdict(verdict: &Verdict) -> Self {
-        Self {
-            name: match verdict.reason() {
-                Some(reason) => format!("{}（{reason}）", verdict.name()),
-                None => verdict.name().to_string(),
-            },
-            symbol: None,
-            unit: None,
-            formula: None,
-            value: Value::Verdict(verdict.passes()),
-        }
-    }
-
-    /// 判定の行: 式の欄に「左辺 ≧ 右辺」の記号と数値の 2 行、値の欄に可否
-    pub(crate) fn check(check: &Check) -> Self {
-        Self {
-            name: check.name().to_string(),
-            symbol: None,
-            unit: None,
-            formula: Some(mathml::check(check, &report_number)),
-            value: Value::Verdict(check.ok()),
         }
     }
 }
@@ -596,105 +417,6 @@ fn CalcStage(stage: Stage, results: Vec<(Readout, String)>, forces: Forces) -> E
         .collect();
     rsx! {
         StageTable { name: stage.name.clone(), lines, notes }
-    }
-}
-
-/// 計算の段の描き方（継手と梁のせん断保証設計の計算書）: 見出し `name`、計算の行の表、段の注記の箇条。表は名前・
-/// 式・値の 3 つの欄で、値は小数点を揃える。
-/// 表は紙の幅（`min-w-page`）で組み、名前の欄に 4 分の 1 を取る。式の欄と値の欄は折り返さない中身の幅で、長い式
-/// （内添板のあるフランジ添板の断面二次モーメント）の段だけ名前の欄が狭まる。
-/// 紙より狭い画面（スマホ）では表だけ横に動く。見出しは次の行と同じ頁に、行は頁をまたがせない。表の見出しの行は
-/// 頁ごとに繰り返す
-#[component]
-pub(crate) fn StageTable(name: String, lines: Vec<CalcLine>, notes: Vec<String>) -> Element {
-    let numbers: Vec<&str> = lines
-        .iter()
-        .filter_map(|line| match &line.value {
-            Value::Number(text) => Some(text.as_str()),
-            Value::Verdict(_) => None,
-        })
-        .collect();
-    let mut pads = point_pads(numbers).into_iter();
-    let cells: Vec<(CalcLine, usize)> = lines
-        .iter()
-        .map(|line| {
-            let pad = match line.value {
-                Value::Number(_) => pads.next().unwrap_or(0),
-                Value::Verdict(_) => 0,
-            };
-            (line.clone(), pad)
-        })
-        .collect();
-    rsx! {
-        section { class: "flex flex-col gap-2",
-            h2 { class: "text-heading break-after-avoid", {name} }
-            div { class: "overflow-x-auto",
-                table { class: "w-full min-w-page",
-                    thead { class: "table-header-group",
-                        tr { class: "border-b border-line",
-                            th { class: "w-1/4 py-2 pr-3 text-left text-label text-muted font-normal", "名前" }
-                            th { class: "py-2 pl-3 text-left text-label text-muted font-normal", "式" }
-                            th { class: "py-2 pl-3 text-right text-label text-muted font-normal", "値" }
-                        }
-                    }
-                    tbody {
-                        for (line, pad) in cells {
-                            CalcRow { line, pad }
-                        }
-                    }
-                }
-            }
-            if !notes.is_empty() {
-                Notes {
-                    for note in notes {
-                        li { {note} }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// 計算の 1 行。名前の欄は「名前 記号（単位）」、式の欄は MathML、値の欄は数（`num` で右、小数点を揃える
-/// 数字幅の空白 `pad` 個）か判定（NG は `ng`）
-#[component]
-fn CalcRow(line: CalcLine, pad: usize) -> Element {
-    let pad = FIGURE_SPACE.to_string().repeat(pad);
-    rsx! {
-        tr { class: "border-b border-line break-inside-avoid",
-            td { class: "py-2 pr-3 align-top text-body",
-                {line.name}
-                if let Some(symbol) = line.symbol {
-                    " "
-                    span { dangerous_inner_html: symbol }
-                }
-                if let Some(unit) = line.unit {
-                    "（{unit}）"
-                }
-            }
-            td { class: "py-2 pl-3 align-top whitespace-nowrap",
-                if let Some(formula) = line.formula {
-                    span { dangerous_inner_html: formula }
-                }
-            }
-            match line.value {
-                Value::Number(text) => rsx! {
-                    td { class: "py-2 pl-3 align-top font-mono text-num text-right whitespace-nowrap",
-                        {text}
-                        if !pad.is_empty() {
-                            span { aria_hidden: "true", {pad} }
-                        }
-                    }
-                },
-                Value::Verdict(ok) => rsx! {
-                    td {
-                        class: "py-2 pl-3 align-top text-right text-body error:text-ng",
-                        "data-state": (!ok).then_some("error"),
-                        {if ok { VERDICT_OK } else { VERDICT_NG }}
-                    }
-                },
-            }
-        }
     }
 }
 
@@ -849,23 +571,23 @@ pub(super) fn Excerpt(
             }
             div { class: "flex flex-col gap-4 md:flex-row print:flex-row",
                 div { class: "flex w-full min-w-0 flex-col gap-3 md:w-column print:w-column",
-                    ExcerptPart { caption: "条件",
+                    CompactPart { caption: "条件",
                         p { class: "text-label", {condition} }
                     }
-                    ExcerptPart { caption: "継手の諸元",
-                        ExcerptRows { rows: excerpt_specs(&splice) }
+                    CompactPart { caption: "継手の諸元",
+                        CompactRows { rows: excerpt_specs(&splice) }
                     }
                     match performance {
                         Some((performance, demand)) => rsx! {
-                            ExcerptPart { caption: "性能",
-                                ExcerptRows { rows: performance }
+                            CompactPart { caption: "性能",
+                                CompactRows { rows: performance }
                             }
-                            ExcerptPart { caption: "検定",
-                                ExcerptRows { rows: vec![demand] }
+                            CompactPart { caption: "検定",
+                                CompactRows { rows: vec![demand] }
                             }
                         },
                         None => rsx! {
-                            ExcerptPart { caption: "性能",
+                            CompactPart { caption: "性能",
                                 p { class: "text-label text-ng",
                                     {unsolved.clone().unwrap_or_else(|| "計算できない".to_string())}
                                 }
@@ -912,83 +634,23 @@ fn JointNotes(notes: Vec<String>) -> Element {
     }
 }
 
-/// 抜粋の計算書の 1 つの組: 見出し（`label` の `muted`）と中身
-#[component]
-pub(crate) fn ExcerptPart(caption: &'static str, children: Element) -> Element {
-    rsx! {
-        div { class: "flex flex-col gap-1",
-            h3 { class: "text-label text-muted", {caption} }
-            {children}
-        }
-    }
-}
-
-/// 抜粋の計算書の表の 1 行: 名前、値、判定（無ければ空）
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ExcerptRow {
-    name: String,
-    value: String,
-    verdict: Option<bool>,
-}
-
-impl ExcerptRow {
-    pub(crate) fn new(
-        name: impl Into<String>,
-        value: impl Into<String>,
-        verdict: Option<bool>,
-    ) -> Self {
-        Self {
-            name: name.into(),
-            value: value.into(),
-            verdict,
-        }
-    }
-}
-
-/// 抜粋の計算書の表。`label` の字で、名前（左）、値（`font-mono` の右揃え）、判定（OK・NG。NG は `ng`）の 3 つの
-/// 欄。行の上下は詰め（半頁に収めるため）、行の下に `line`
-#[component]
-pub(crate) fn ExcerptRows(rows: Vec<ExcerptRow>) -> Element {
-    rsx! {
-        table { class: "w-full text-label",
-            tbody {
-                for row in rows {
-                    tr { class: "border-b border-line",
-                        td { class: "pr-3", {row.name} }
-                        td { class: "pl-3 text-right font-mono whitespace-nowrap", {row.value} }
-                        td {
-                            class: "w-7 pl-1 text-right error:text-ng",
-                            "data-state": (row.verdict == Some(false)).then_some("error"),
-                            match row.verdict {
-                                Some(true) => VERDICT_OK,
-                                Some(false) => VERDICT_NG,
-                                None => "",
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// 抜粋の「継手の諸元」: フランジとウェブのボルト配列と添板
-fn excerpt_specs(splice: &Splice) -> Vec<ExcerptRow> {
+fn excerpt_specs(splice: &Splice) -> Vec<CompactRow> {
     let flange = splice.flange;
     let web = splice.web;
     let b1 = SectionInput::from(splice.section).nominal_width();
     vec![
-        ExcerptRow::new(
+        CompactRow::new(
             "フランジのボルト nF×mF",
             format!("{}×{}", flange.n_f, flange.m_f),
             None,
         ),
-        ExcerptRow::new(
+        CompactRow::new(
             "外添板 t×b×L（mm）",
             plate(flange.outer.t, b1, flange.outer.length),
             None,
         ),
-        ExcerptRow::new(
+        CompactRow::new(
             "内添板 t×b×L（mm）",
             flange.inner.map_or_else(
                 || NO_VALUE.to_string(),
@@ -996,12 +658,12 @@ fn excerpt_specs(splice: &Splice) -> Vec<ExcerptRow> {
             ),
             None,
         ),
-        ExcerptRow::new(
+        CompactRow::new(
             "ウェブのボルト mW×nW",
             format!("{}×{}", web.m_w, web.n_w),
             None,
         ),
-        ExcerptRow::new(
+        CompactRow::new(
             "ウェブ添板 t×b×L（mm）",
             plate(web.plate.t, web.plate.width, web.plate.length),
             None,
@@ -1011,7 +673,7 @@ fn excerpt_specs(splice: &Splice) -> Vec<ExcerptRow> {
 
 /// 抜粋の「性能」: 短期の My・Qy（柱は Ny も）、Mu、αJ と α の判定、Lq、伝達の比（いちばん小さい比）と判定。
 /// 字は画面の結果の表と同じ（[`Readout`]）
-fn excerpt_performance(solution: &SpliceSolution, summary: &tables::Summary) -> Vec<ExcerptRow> {
+fn excerpt_performance(solution: &SpliceSolution, summary: &tables::Summary) -> Vec<CompactRow> {
     let readouts = tables::readouts(solution);
     let text = |readout: Readout| {
         readouts
@@ -1029,18 +691,18 @@ fn excerpt_performance(solution: &SpliceSolution, summary: &tables::Summary) -> 
         (Readout::Mu, "Mu（kN·m）"),
     ] {
         if let Some(value) = text(readout) {
-            rows.push(ExcerptRow::new(name, value, None));
+            rows.push(CompactRow::new(name, value, None));
         }
     }
-    rows.push(ExcerptRow::new(
+    rows.push(CompactRow::new(
         format!("αJ（α {alpha}）"),
         summary.alpha_j_text.clone(),
         Some(summary.alpha_j_holds),
     ));
     if let Some(lq) = text(Readout::Lq) {
-        rows.push(ExcerptRow::new("Lq（m）", lq, None));
+        rows.push(CompactRow::new("Lq（m）", lq, None));
     }
-    rows.push(ExcerptRow::new(
+    rows.push(CompactRow::new(
         format!("伝達の比 最小 {lowest_name}"),
         lowest.clone(),
         Some(summary.transfers),
@@ -1049,15 +711,15 @@ fn excerpt_performance(solution: &SpliceSolution, summary: &tables::Summary) -> 
 }
 
 /// 抜粋の「検定」: 最大の検定比とその決め手、判定。存在応力を入れていなければ値は「—」で判定は無い
-fn excerpt_demand(splice: &Splice, summary: &tables::Summary) -> ExcerptRow {
+fn excerpt_demand(splice: &Splice, summary: &tables::Summary) -> CompactRow {
     match (forces_entered(splice), summary.demand) {
-        (true, Some((Some((term, ratio)), ok))) => ExcerptRow::new(
+        (true, Some((Some((term, ratio)), ok))) => CompactRow::new(
             format!("最大の検定比（{term}）"),
             tables::demand_ratio_text(ratio),
             Some(ok),
         ),
-        (true, Some((None, ok))) => ExcerptRow::new("最大の検定比", NO_VALUE, Some(ok)),
-        _ => ExcerptRow::new("最大の検定比", NO_VALUE, None),
+        (true, Some((None, ok))) => CompactRow::new("最大の検定比", NO_VALUE, Some(ok)),
+        _ => CompactRow::new("最大の検定比", NO_VALUE, None),
     }
 }
 

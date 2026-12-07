@@ -28,6 +28,7 @@ use crate::Route;
 use crate::list::view::{ListPage, RowCells, ToolRows, list_report, use_list_page};
 use crate::list::{ListSignal, ListState, ListTool, use_list};
 use crate::page::Page;
+use crate::report::use_report_layer;
 use crate::sheet::{RowColumn, RowSheetName, RowWidth};
 use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
 
@@ -347,23 +348,14 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
     let tables = use_tables();
     use_list_table_requests(list);
     // 継手リストの計算書の層。開いている間はページを置き換える。開いた後と閉じた後に文書の名前と縦の位置を替える
-    let mut report_opened = use_signal(|| None::<report::Opened>);
-    let mut report_closed = use_signal(|| None::<report::Opened>);
-    use_effect(move || {
-        if report_opened.read().is_some() {
-            report::entered(LIST_REPORT_TITLE);
-        }
-        if let Some(left) = report_closed.write().take() {
-            report::left(&left);
-        }
-    });
+    let report_layer = use_report_layer(|| LIST_REPORT_TITLE.to_string());
     let items = page.items();
     let rows = items.as_ref().filter(|items| !items.is_empty());
-    if let (Some(open), Some(items)) = (report_opened(), rows) {
+    if let (Some(open), Some(items)) = (report_layer.opened(), rows) {
         let parts = report_parts(items, &tables.read());
         return rsx! {
-            report::Layer {
-                onclose: move |_| report_closed.set(report_opened.take()),
+            crate::report::Layer {
+                onclose: move |_| report_layer.close(),
                 ListReport { items: items.clone(), parts, printed: open.opened_on }
             }
         };
@@ -393,7 +385,7 @@ pub(crate) fn BoltedSpliceListPage() -> Element {
         Page { route: Route::ToolsBoltedSpliceList {},
             div { class: "flex flex-col gap-7",
                 div { class: "flex flex-col gap-6",
-                    {page.file_actions(EventHandler::new(move |_| report_opened.set(Some(report::Opened::now()))))}
+                    {page.file_actions(EventHandler::new(move |_| report_layer.open()))}
                     {page.rows(tool)}
                     {page.rejected()}
                     if let Some(items) = rows {
@@ -615,7 +607,7 @@ pub fn render_list_report_with(list: SpliceList, tables: &TableState, printed: &
 fn ListReportPreview(items: Vec<Item<Splice>>, tables: TableState, printed: String) -> Element {
     let parts = report_parts(&items, &tables);
     rsx! {
-        report::Layer { onclose: move |_| {},
+        crate::report::Layer { onclose: move |_| {},
             ListReport { items, parts, printed }
         }
     }

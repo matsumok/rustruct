@@ -64,6 +64,7 @@ use crate::inputs::{
 };
 use crate::list::{ListChange, OpenSlot};
 use crate::page::Page;
+use crate::report::use_report_layer;
 use crate::sheet::Switch;
 use crate::table::{Block, Caption, Column, Columns, NO_VALUE, Notes};
 
@@ -2093,25 +2094,14 @@ pub(crate) fn BoltedSplicePage() -> Element {
     let note = table_note(status(), inputs.read().checked(SpliceField::Auto));
     let figure = use_memo(move || outcome.read().figure());
     // 計算書の層。開いている間は本文を置き換える。開いた後と閉じた後に文書の名前と縦の位置を替える
-    let mut report_opened = use_signal(|| None::<report::Opened>);
-    let mut report_closed = use_signal(|| None::<report::Opened>);
     let report_title = report::document_title(&result);
-    use_effect(move || {
-        if report_opened.read().is_some() {
-            report::entered(&report_title);
-        }
-        if let Some(left) = report_closed.write().take() {
-            report::left(&left);
-        }
-    });
-    if let Some(open) = report_opened() {
+    let report_layer = use_report_layer(move || report_title.clone());
+    if let Some(open) = report_layer.opened() {
         return rsx! {
             report::ReportLayer {
                 outcome: result,
                 printed: open.opened_on.clone(),
-                onclose: move |_| {
-                    report_closed.set(report_opened.take());
-                },
+                onclose: move |_| report_layer.close(),
             }
         };
     }
@@ -2182,10 +2172,10 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             onedit,
                             JointBlock { name, origin, notes,
                                 AddToList { can_add, why_not: why_not_add, rewrite, done: done(), count, onadd, onrewrite }
-                                report::ReportButton {
+                                crate::report::ReportButton {
                                     can_open: can_report,
                                     why_not: why_not_open,
-                                    onopen: move |_| report_opened.set(Some(report::Opened::now())),
+                                    onopen: move |_| report_layer.open(),
                                 }
                             }
                         }
