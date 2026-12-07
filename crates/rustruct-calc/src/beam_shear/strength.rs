@@ -104,6 +104,8 @@ const SPR: PlasticVariant = PlasticVariant {
 /// Qsu の段の行と、そこから出す値
 pub(super) struct Shear {
     pub side: Side,
+    /// 側のあばら筋比 Σaw/(b·x)。塑性理論の式の頭打ちの前
+    pub pw: f64,
     pub rows: Vec<Row>,
     pub qsu: Step,
     pub strength: Strength,
@@ -283,6 +285,7 @@ pub(super) fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> 
         ]
         .map(|s| Row::Step(s.clone())),
     );
+    let pw_value = pw.value();
     let side_bars = SideBars {
         dt1,
         dcs,
@@ -305,6 +308,7 @@ pub(super) fn shear(beam: &CheckedBeam, formula: Formula, flexure: &Flexure) -> 
     rows.push(Row::Note(format!("決定: {}", governing.name())));
     Shear {
         side,
+        pw: pw_value,
         rows,
         qsu,
         strength,

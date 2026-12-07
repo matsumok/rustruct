@@ -3,7 +3,8 @@
 //! ADR beam-shear-0001。
 //!
 //! 入口は [`evaluate`] の 1 つ。確かめた入力（`rustruct_types::beam_shear` の [`CheckedBeam`]）から、計算書の段
-//! （[`Evaluation::stages`]）と、画面と逆算が使う値（Qd_Mu・Qsu・検定値・適用式・決定・判定）を返す。
+//! （[`Evaluation::stages`]）と、画面と逆算が使う値（Mu・Qd_Mu・側・pw・適用式の 2 つの強度と決定・Qsu・Qo・
+//! 検定値・適用式・判定）を返す。
 //! 段の値は式の木（`rustruct_types::report`）から求め、返す値は段の値と同じもの。判定は [`judge`] の 1 つから出す。
 //! 内部の計算は長さ mm、応力 N/mm²、力 kN、モーメント kN·m の f64 で、途中で丸めない。丸めは [`rounding`] の規則だけ。
 
@@ -144,6 +145,7 @@ pub struct Evaluation {
     mu_bottom: Moment,
     qd_mu: Force,
     side: Side,
+    pw: f64,
     strength: Strength,
     qsu: Force,
     governing: Governing,
@@ -179,6 +181,12 @@ impl Evaluation {
         self.side
     }
 
+    /// 側のあばら筋比 pw = Σaw/(b·x)。塑性理論の式の 0.2%〜1.2% の頭打ちの前の値で、計算書の Qsu の段の
+    /// 「あばら筋比」の行と同じ
+    pub fn pw(&self) -> f64 {
+        self.pw
+    }
+
     /// 適用式の 2 つの強度
     pub fn strength(&self) -> Strength {
         self.strength
@@ -192,6 +200,11 @@ impl Evaluation {
     /// Qsu を決めた強度
     pub fn governing(&self) -> Governing {
         self.governing
+    }
+
+    /// 常時のせん断力 Qo。入力のまま
+    pub fn qo(&self) -> Force {
+        self.qo
     }
 
     /// 検定値 n·Qd_Mu/(Qsu − Qo)。Qsu = Qo ちょうどは +∞。丸めない値
@@ -272,6 +285,7 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
         mu_bottom: Moment::knm(flexure.mu_bottom.value()),
         qd_mu: Force::kn(flexure.qd_mu.value()),
         side: shear.side,
+        pw: shear.pw,
         strength: shear.strength,
         qsu,
         governing: shear.governing,

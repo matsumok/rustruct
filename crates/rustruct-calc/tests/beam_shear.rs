@@ -997,3 +997,70 @@ fn report_has_the_bar_perimeter() {
         .expect("Σφ1 の行");
     assert!(perimeter < sum);
 }
+
+/// 計算書の Qsu の段の、名前が `name` の行の値
+fn qsu_stage_value(evaluation: &Evaluation, name: &str) -> f64 {
+    evaluation.stages()[3]
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            Row::Step(step) if step.name() == name => Some(step.value()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Qsu の段の {name} の行"))
+}
+
+/// pw は側のあばら筋比 Σaw/(b·x)（塑性理論の式の 0.2%〜1.2% の頭打ちの前）で、計算書の「あばら筋比」の行と同じ値。
+/// 期待値は Tool の表の断面積から手で求めた値: A は 2·127/(500·100)、B（SPR785 4 本）は 4·127/(500·100)、
+/// C（UB1275 U13 @75）は 2·125/(500·75)、pw の上限の試験の UB1275 4 本 @50 は 4·125/(500·50)
+#[test]
+fn pw_is_the_stirrup_ratio_of_the_side_before_the_cap() {
+    let cases: [(&str, Evaluation, f64); 4] = [
+        ("A", evaluated(|_| {}), 2.0 * 127.0 / (500.0 * 100.0)),
+        (
+            "B",
+            evaluated(|i| {
+                i.stirrups.kind = BeamBarKind::Spr785;
+                i.stirrups.legs = 4.0
+            }),
+            4.0 * 127.0 / (500.0 * 100.0),
+        ),
+        (
+            "C",
+            evaluated(|i| {
+                i.stirrups.kind = BeamBarKind::Ub1275;
+                i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
+                i.stirrups.pitch = Length::mm(75.0)
+            }),
+            2.0 * 125.0 / (500.0 * 75.0),
+        ),
+        (
+            "UB1275 4 本 @50",
+            evaluated(|i| {
+                i.stirrups.kind = BeamBarKind::Ub1275;
+                i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
+                i.stirrups.legs = 4.0;
+                i.stirrups.pitch = Length::mm(50.0)
+            }),
+            4.0 * 125.0 / (500.0 * 50.0),
+        ),
+    ];
+    for (name, evaluation, expected) in cases {
+        assert_relative(evaluation.pw(), expected, TOLERANCE, name);
+        assert_eq!(
+            evaluation.pw(),
+            qsu_stage_value(&evaluation, "あばら筋比"),
+            "{name}"
+        );
+    }
+}
+
+/// Qo は入力の常時のせん断力のまま
+#[test]
+fn qo_is_the_input() {
+    assert_eq!(evaluated(|_| {}).qo(), Force::kn(100.0));
+    assert_eq!(
+        evaluated(|i| i.qo = Force::kn(2000.0)).qo(),
+        Force::kn(2000.0)
+    );
+}
