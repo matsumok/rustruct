@@ -37,6 +37,9 @@ mod sheet;
 mod number;
 pub use number::trimmed_number;
 
+/// 計算書の層の共通の部品（層の開閉と枠、計算の段の表、詰めた値の表）。各 Tool の計算書が使う。
+mod report;
+
 /// 入力の組: 欄の定義、値の置き場、Sheet と注記・理由・警告の部品。
 mod inputs;
 

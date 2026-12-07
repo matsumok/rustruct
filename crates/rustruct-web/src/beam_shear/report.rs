@@ -19,12 +19,12 @@ use rustruct_types::report::{Expr, Row, Stage, Step};
 
 use super::figure::SectionFigure;
 use super::{BeamField, BeamInputs, BeamOutcome, Group, Groups, ResultFigure, groups, ratio_text};
-use crate::bolted_splice::report::{
-    CalcLine, ExcerptPart, ExcerptRow, ExcerptRows, Layer, Opened, ReportButton, StageTable, Value,
-    entered, left,
-};
 use crate::inputs::{Field, Kind, Row as SheetRow};
 use crate::number::report_number;
+use crate::report::{
+    CalcLine, CompactPart, CompactRow, CompactRows, Layer, ReportButton, ReportLayerState,
+    StageTable, Value,
+};
 use crate::table::{Block, Caption, NO_VALUE, Notes};
 use crate::{chart, mathml};
 
@@ -34,40 +34,27 @@ const TITLE: &str = "梁のせん断保証設計の計算書";
 /// 入力の節の断面図の高さの上限。頭と入力の節を A4 縦の 1 頁目に収める高さ
 const SECTION_FIGURE_HEIGHT: f64 = 220.0;
 
-/// 計算書の層の開閉。開いた日と開く前の文書の名前・縦の位置（`opened`）と、閉じた直後に戻すもの（`closed`）
+/// 梁の画面の計算書の層の開閉（共通の [`ReportLayerState`]）
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct ReportLayer {
-    opened: Signal<Option<Opened>>,
-    closed: Signal<Option<Opened>>,
+pub(super) struct BeamReportLayer {
+    state: ReportLayerState,
 }
 
-/// 計算書の層の開閉の状態。開いた後に文書の名前を「梁のせん断保証設計の計算書 G1」にして頭に戻り、閉じた後に
-/// 名前と縦の位置を開く前に戻す
-pub(super) fn use_report_layer(outcome: Memo<BeamOutcome>) -> ReportLayer {
-    let opened = use_signal(|| None::<Opened>);
-    let mut closed = use_signal(|| None::<Opened>);
-    use_effect(move || {
-        if opened.read().is_some() {
-            entered(&document_title(&outcome.read()));
-        }
-        if let Some(before) = closed.write().take() {
-            left(&before);
-        }
-    });
-    ReportLayer { opened, closed }
+/// 梁の計算書の層の開閉の状態。開いた後に文書の名前を「梁のせん断保証設計の計算書 G1」にする
+pub(super) fn use_report_layer(outcome: Memo<BeamOutcome>) -> BeamReportLayer {
+    BeamReportLayer {
+        state: crate::report::use_report_layer(move || document_title(&outcome.read())),
+    }
 }
 
-impl ReportLayer {
+impl BeamReportLayer {
     /// 開いていれば計算書の層（ページの本文の代わりに描く）。`inputs` は入れたとおりの欄の字
     pub(super) fn shown(self, outcome: BeamOutcome, inputs: BeamInputs) -> Option<Element> {
-        let open = (self.opened)()?;
-        let mut opened = self.opened;
-        let mut closed = self.closed;
+        let state = self.state;
+        let open = state.opened()?;
         Some(rsx! {
             Layer {
-                onclose: move |_| {
-                    closed.set(opened.take());
-                },
+                onclose: move |_| state.close(),
                 ReportBody { outcome, inputs, created: open.opened_on.clone() }
             }
         })
@@ -84,13 +71,13 @@ fn document_title(outcome: &BeamOutcome) -> String {
 
 /// 結果の下の枠のボタン「計算書」。読めない欄があれば使えない状態で、わけを添える
 #[component]
-pub(super) fn ReportOpener(layer: ReportLayer, can_open: bool) -> Element {
-    let mut opened = layer.opened;
+pub(super) fn ReportOpener(layer: BeamReportLayer, can_open: bool) -> Element {
+    let state = layer.state;
     rsx! {
         ReportButton {
             can_open,
             why_not: "読めない欄があるので開けない".to_string(),
-            onopen: move |_| opened.set(Some(Opened::now())),
+            onopen: move |_| state.open(),
         }
     }
 }
@@ -180,7 +167,7 @@ fn answer_line(step: &Step) -> CalcLine {
 /// 「入力」の節: 断面図（`figure`）、配筋の文字（`lines`、1 行 1 部位）、主筋のあきの知らせ（`notices`、足りない段
 /// だけ。「!」と文言）、入力の値の表。断面図と配筋の文字・知らせは、iPad・PC と紙で 1 単位の 2 列に並べる（左に
 /// 図の名「断面図（mm）」と図、右に文字）。値の表は画面の入力の組ごとに 1 つで、組の名を見出し（`label` の
-/// `muted`）に、画面と同じ欄の名前と入れたとおりの字（空欄は「—」）を継手の抜粋の計算書と同じ詰めた行（`label`）
+/// `muted`）に、画面と同じ欄の名前と入れたとおりの字（空欄は「—」）を共通の詰めた値の表の行（`label`）
 /// で並べ、その下に組の注記のうち計算書に出すもの（[`super::GroupNote`]）。名称は頭に書き、逆算だけが使う 1 段目の
 /// 上限本数と、配筋の文字に書いた欄（径・本数・種類・間隔・寸法・Fc など）は繰り返さない。行も注記も残らない組は
 /// 書かない。iPad・PC と紙は 1 単位の 2 列（左に断面と Fc・主筋・スラブ筋、右にあばら筋・長さと端の条件と Qo）、
@@ -202,7 +189,7 @@ fn InputSection(
         span,
     } = groups();
     let column = |groups: Vec<Group>| {
-        let groups: Vec<(Group, Vec<ExcerptRow>)> = groups
+        let groups: Vec<(Group, Vec<CompactRow>)> = groups
             .into_iter()
             .map(|group| (value_rows(&group, &inputs), group))
             .filter(|(rows, group)| !rows.is_empty() || group.notes.iter().any(|n| n.in_report))
@@ -274,7 +261,7 @@ fn ClearanceNotice(clearance: Clearance) -> Element {
 
 /// 入力の組 1 つの値の表: 見出し（組の名）、欄の名前と値の行（無ければ書かない）、計算書に出す組の注記
 #[component]
-fn ValueTable(group: Group, rows: Vec<ExcerptRow>) -> Element {
+fn ValueTable(group: Group, rows: Vec<CompactRow>) -> Element {
     let notes: Vec<&str> = group
         .notes
         .iter()
@@ -282,9 +269,9 @@ fn ValueTable(group: Group, rows: Vec<ExcerptRow>) -> Element {
         .map(|note| note.text)
         .collect();
     rsx! {
-        ExcerptPart { caption: group.name,
+        CompactPart { caption: group.name,
             if !rows.is_empty() {
-                ExcerptRows { rows }
+                CompactRows { rows }
             }
             if !notes.is_empty() {
                 Notes {
@@ -299,7 +286,7 @@ fn ValueTable(group: Group, rows: Vec<ExcerptRow>) -> Element {
 
 /// 入力の組 1 つの値の表の行: 欄の名前と入れたとおりの字（[`entered_text`]）。名称（頭に書く）、1 段目の上限本数
 /// （逆算だけが使う）、配筋の文字に書いた欄（[`IN_ARRANGEMENT`]）は出さない
-fn value_rows(group: &Group, inputs: &BeamInputs) -> Vec<ExcerptRow> {
+fn value_rows(group: &Group, inputs: &BeamInputs) -> Vec<CompactRow> {
     group
         .rows
         .iter()
@@ -312,7 +299,7 @@ fn value_rows(group: &Group, inputs: &BeamInputs) -> Vec<ExcerptRow> {
                 && !IN_ARRANGEMENT.contains(field)
         })
         .map(|field| {
-            ExcerptRow::new(
+            CompactRow::new(
                 field.definition().name,
                 entered_text(inputs, field).unwrap_or_else(|| NO_VALUE.to_string()),
                 None,
