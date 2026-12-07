@@ -109,19 +109,19 @@ fn e(i: &mut BeamInputs) {
     i.set(BeamField::Qo, "2000");
 }
 
-/// 検定値 0.2974029264351359 → 0.297
+/// 検定値 0.2974029264351359 → 小数 3 桁に +∞ の向きへ切り上げて 0.298（`rounding::RATIO`）
 #[test]
-fn b_with_four_spr785_legs_shows_ok_and_0_297_by_the_spr_formula() {
+fn b_with_four_spr785_legs_shows_ok_and_0_298_by_the_spr_formula() {
     let text = page_text(b);
-    assert_in_order(&text, &["検定値", "0.297", "OK", "塑性理論の式（SPR）"]);
+    assert_in_order(&text, &["検定値", "0.298", "OK", "塑性理論の式（SPR）"]);
     assert!(!text.contains("NG"), "{text}");
 }
 
-/// 検定値 0.37522467369079826 → 0.375（受け入れの条件の値）
+/// 検定値 0.37522467369079826 → 小数 3 桁に +∞ の向きへ切り上げて 0.376（`rounding::RATIO`）
 #[test]
-fn c_with_ub1275_u13_at_75_shows_ok_and_0_375_by_the_ub_formula() {
+fn c_with_ub1275_u13_at_75_shows_ok_and_0_376_by_the_ub_formula() {
     let text = page_text(c);
-    assert_in_order(&text, &["検定値", "0.375", "OK", "塑性理論の式（UB）"]);
+    assert_in_order(&text, &["検定値", "0.376", "OK", "塑性理論の式（UB）"]);
     assert!(!text.contains("NG"), "{text}");
 }
 
