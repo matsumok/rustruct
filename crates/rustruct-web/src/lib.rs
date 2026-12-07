@@ -79,7 +79,8 @@ mod shell;
 mod page;
 
 pub use beam_shear::{
-    BeamField, BeamInputs, BeamOutcome, beam_bar_symbol, beam_ends_symbol, beam_kind_symbol,
+    BeamField, BeamInputs, BeamOutcome, InverseField, InverseInputs, InverseOutcome, InverseState,
+    beam_bar_symbol, beam_ends_symbol, beam_kind_symbol, take_candidate, unknown_symbol,
 };
 pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
