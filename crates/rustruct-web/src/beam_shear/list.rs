@@ -14,10 +14,9 @@ use rustruct_types::beam_shear::BeamInput;
 use rustruct_types::list::Item;
 #[cfg(not(target_arch = "wasm32"))]
 use rustruct_types::list::List;
-use rustruct_types::rounding_rules::BINARY_ERROR;
 
 use super::report::ReportBody;
-use super::{BeamField, BeamInputs, BeamOutcome, inputs_of, ratio_text};
+use super::{BeamField, BeamInputs, BeamOutcome, field_text as number, inputs_of, ratio_text};
 use crate::Route;
 use crate::list::view::{ListPage, RowCells, ToolRows, list_report, use_list_page};
 use crate::list::{ListChange, ListState, ListTool, use_list};
@@ -123,11 +122,6 @@ fn evaluation_of(input: &BeamInput) -> Option<Evaluation> {
     input.check().ok().map(|beam| evaluate(&beam))
 }
 
-/// 数の書き方。単位の換算の 2 進の誤差を落として f64 の最短の書き方（欄に入れる字と同じ）
-fn number(value: f64) -> String {
-    BINARY_ERROR.apply(value).to_string()
-}
-
 /// 主筋の字: 上端と下端の本数と呼び名（「上端 4+2-D25」。2 段目が 0 なら「上端 4-D25」）、改行して種類
 fn main_bars_text(input: &BeamInput) -> String {
     let main = &input.main_bars;
@@ -211,7 +205,7 @@ fn CaseTable(items: Vec<Item<BeamInput>>, report: bool) -> Element {
             .iter()
             .enumerate()
             .filter(|(_, item)| item.fields.detailed && evaluation_of(&item.input).is_none())
-            .map(|(at, _)| format!("{} 番は読めない欄があるので計算書を付けない", at + 1))
+            .map(|(at, _)| format!("{} 番は範囲の外の欄があるので計算書を付けない", at + 1))
             .collect()
     } else {
         Vec::new()
@@ -224,15 +218,11 @@ fn CaseTable(items: Vec<Item<BeamInput>>, report: bool) -> Element {
     rsx! {
         Block {
             Caption { "案の諸元と検定値" }
-            if report {
-                div { class: "print:**:text-label",
-                    Table { columns: case_columns(), rows }
-                }
-            } else {
+            div { class: if report { "print:**:text-label" } else { "" },
                 Table { columns: case_columns(), rows }
             }
             Notes {
-                li { "判定・検定値・適用式は開くたびに計算する。読めない欄のある案は「—」" }
+                li { "判定・検定値・適用式は開くたびに計算する。範囲の外の欄のある案は「—」" }
                 li { "主筋は 1 段目+2 段目の本数" }
                 for reason in unread {
                     li { class: "text-ng", {reason} }
@@ -289,7 +279,7 @@ fn RatioCell(input: BeamInput, onpick: EventHandler<()>) -> Element {
                 },
                 None => rsx! {
                     p { class: "font-mono text-num", {NO_VALUE} }
-                    p { class: "text-label text-ng", "読めない欄があるので計算できない" }
+                    p { class: "text-label text-ng", "範囲の外の欄があるので計算できない" }
                 },
             }
         }

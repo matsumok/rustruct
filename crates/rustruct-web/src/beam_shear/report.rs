@@ -59,14 +59,15 @@ pub(super) fn document_title(outcome: &BeamOutcome) -> String {
     }
 }
 
-/// 結果の下の枠のボタン「計算書」。読めない欄があれば使えない状態で、わけを添える
+/// 結果の下の枠のボタン「計算書」。結果を出せなければ使えない状態で、わけ `why_not`（`BeamOutcome::why_not`）を
+/// 添える
 #[component]
-pub(super) fn ReportOpener(layer: ReportLayerState, can_open: bool) -> Element {
+pub(super) fn ReportOpener(layer: ReportLayerState, why_not: Option<String>) -> Element {
     let state = layer;
     rsx! {
         ReportButton {
-            can_open,
-            why_not: "読めない欄があるので開けない".to_string(),
+            can_open: why_not.is_none(),
+            why_not: why_not.unwrap_or_default(),
             onopen: move |_| state.open(),
         }
     }

@@ -405,6 +405,20 @@ impl BeamOutcome {
         self.input.as_ref()
     }
 
+    /// 結果を出せないわけ（`done` は出せないこと、「開けない」など）。値に読めない字の欄があれば「読めない欄が
+    /// あるので…」、読めたが確かめの入口が範囲の外とした欄があれば「範囲の外の欄があるので…」。結果があれば無し
+    pub fn why_not(&self, done: &str) -> Option<String> {
+        if self.evaluation.is_some() {
+            return None;
+        }
+        let fields = if self.input.is_some() {
+            "範囲の外の欄"
+        } else {
+            "読めない欄"
+        };
+        Some(format!("{fields}があるので{done}"))
+    }
+
     /// 判定。計算核の判定（上限 1）をそのまま。結果が無ければ無し
     pub fn judgement(&self) -> Option<Judgement> {
         self.evaluation.as_ref().map(Evaluation::judgement)
@@ -474,7 +488,7 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
 /// 選択の欄の選択肢に無い種類・呼び名の入力は欄に入れられないので、その欄と値（[`CaseUnopenable`]）
 pub fn inputs_of(input: &BeamInput) -> Result<BeamInputs, CaseUnopenable> {
     use BeamField as F;
-    let number = |value: f64| BINARY_ERROR.apply(value).to_string();
+    let number = field_text;
     let optional = |value: Option<f64>| value.map_or_else(String::new, number);
     let main = &input.main_bars;
     let slab = &input.slab_bars;
@@ -549,6 +563,12 @@ pub fn inputs_of(input: &BeamInput) -> Result<BeamInputs, CaseUnopenable> {
         inputs.set(field, text);
     }
     Ok(inputs)
+}
+
+/// 数を欄に入れる字にする。単位の換算の 2 進の誤差を落として（[`BINARY_ERROR`]）f64 の最短の書き方。案の一覧の
+/// 表の数（b×D・Fc・本数・ピッチ）も同じ字で書く
+fn field_text(value: f64) -> String {
+    BINARY_ERROR.apply(value).to_string()
 }
 
 /// 選択の欄 `field` の選択肢に記号 `symbol` があるか
@@ -725,7 +745,7 @@ fn groups() -> Groups {
 /// 逆算の上。`docs/design/README.md`「ツール画面の約束」）。右の列は結果から導く節の列で、逆算はその最後に置く。
 /// 入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か逆算の欄が変わったときに計算し直す。
 ///
-/// 結果の下は「計算書」、その下に「一覧に足す」（[`list::CaseButtons`]）。一覧の「開く」で来たときは（アプリの
+/// 結果の下は「一覧に足す」（[`list::CaseButtons`]）、その下に「計算書」（継手の画面の「リストに足す」と同じ並び）。一覧の「開く」で来たときは（アプリの
 /// context の [`OpenSlot`] に案がある）、その案を [`open_case`] で欄に入れて始め、開いた案を覚えて、一覧にまだ
 /// あるあいだ「一覧の N 番を書き換える」を出す。開けない案（[`CaseUnopenable`]）は開かない。開いた案が無ければ、
 /// ブラウザに保存した今の入力で始める（[`saved`]）
@@ -776,8 +796,8 @@ pub(crate) fn BeamShearPage() -> Element {
                         layout: Layout::RowHeads(span.rows),
                         record,
                         ResultBlock { outcome: outcome() }
-                        report::ReportOpener { layer: report, can_open: outcome.read().evaluation.is_some() }
                         list::CaseButtons { outcome, opened, done }
+                        report::ReportOpener { layer: report, why_not: outcome.read().why_not("開けない") }
                     }
                 }
                 Divider {}

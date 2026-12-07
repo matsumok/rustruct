@@ -104,7 +104,7 @@ fn strings(rows: &[[&str; 4]]) -> Vec<[String; 4]> {
 
 /// A・B・E を足すと表に 3 行。A は 0.5228820632993377 で OK、E は −0.3291868995781202 で NG（Qsu ≦ Qo）。B は
 /// 0.2974029264351359 で OK。検定値の字は画面の検定値と同じ規則（`rounding::RATIO`、小数 3 桁に +∞ の向きへ
-/// 切り上げ）で、B は 0.298（Issue の受け入れの条件は 0.297。question.md で本人に確かめる）
+/// 切り上げ）で、B は 0.298
 #[test]
 fn adding_a_b_and_e_lists_three_rows_with_their_judgement_ratio_and_formula() {
     let html = render_path_with(PATH, three());
@@ -146,7 +146,8 @@ fn the_table_judgement_and_ratio_are_the_screen_ones_for_the_same_input() {
     }
 }
 
-/// 範囲の外の欄のある案（b が 0）も足せ、表の判定・検定値・適用式は「—」、行の検定値のセルは「—」と理由
+/// 範囲の外の欄のある案（b が 0）も足せ、表の判定・検定値・適用式は「—」、行の検定値のセルは「—」と理由。
+/// 値に読めない字の欄（「読めない欄」）とは言葉を分けて「範囲の外の欄」
 #[test]
 fn a_case_out_of_range_is_listed_with_dashes() {
     let mut list = three();
@@ -156,9 +157,46 @@ fn a_case_out_of_range_is_listed_with_dashes() {
     });
     assert!(zero.evaluation.is_none());
     assert_eq!(add_case(&mut list, &zero), Some(4));
-    let html = render_path_with(PATH, list);
+    let html = render_path_with(PATH, list.clone());
     assert_eq!(verdicts(&html)[3], ["Z", "—", "—", "—"].map(str::to_string));
-    assert_eq!(sheet_ratios(&html)[3], "—読めない欄があるので計算できない");
+    assert_eq!(
+        sheet_ratios(&html)[3],
+        "—範囲の外の欄があるので計算できない"
+    );
+    assert!(
+        text_of(&html).contains("範囲の外の欄のある案は「—」"),
+        "{html}"
+    );
+    list.change(ListChange::Detailed(4, true));
+    let report = render_case_list_report(list.list().clone(), "2026-12-08");
+    assert!(
+        text_of(&report).contains("4 番は範囲の外の欄があるので計算書を付けない"),
+        "{report}"
+    );
+}
+
+/// 画面の「計算書」が使えないわけは、値に読めない字の欄なら「読めない欄があるので開けない」、読めたが範囲の外の欄
+/// なら「範囲の外の欄があるので開けない」。範囲の外でも「一覧に足す」は使える
+#[test]
+fn the_screen_tells_an_unreadable_field_from_one_out_of_range() {
+    let text = |change: fn(&mut BeamInputs)| {
+        text_of(element(
+            &render_path_with(TOOL_PATH, inputs(change)),
+            "main",
+        ))
+    };
+    let unreadable = text(|i| i.set(BeamField::Width, "x"));
+    assert!(
+        unreadable.contains("読めない欄があるので開けない"),
+        "{unreadable}"
+    );
+    assert!(
+        unreadable.contains("読めない欄があるので足せない"),
+        "{unreadable}"
+    );
+    let zero = text(|i| i.set(BeamField::Width, "0"));
+    assert!(zero.contains("範囲の外の欄があるので開けない"), "{zero}");
+    assert!(!zero.contains("読めない欄"), "{zero}");
 }
 
 /// 行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、検定値のセル（名称のセルの次）の文字
@@ -206,7 +244,7 @@ fn the_ssg_html_has_the_heading_and_the_actions_only() {
     let html = render_path(PATH);
     let main = element(&html, "main");
     let text = text_of(main);
-    assert!(text.starts_with("案の一覧"), "{text}");
+    assert!(text.starts_with("梁のせん断保証設計の案の一覧"), "{text}");
     assert_in_order(&text, &["印刷", "書き出す", "読み込む", "上へ", "下へ"]);
     assert!(!text.contains(TABLE), "{text}");
     assert!(!text.contains("まだ無い"), "{text}");
@@ -253,7 +291,7 @@ fn the_screen_offers_adding_to_the_list_with_its_count() {
     let html = render_path_with(TOOL_PATH, three());
     assert_eq!(case_buttons(&html), [button("一覧に足す", true)]);
     let text = text_of(element(&html, "main"));
-    assert_in_order(&text, &["検定値", "計算書", "一覧に足す", "案の一覧（3）"]);
+    assert_in_order(&text, &["検定値", "一覧に足す", "案の一覧（3）", "計算書"]);
     assert!(html.contains("href=\"/tools/beam-shear/list\""), "{html}");
     let unreadable = render_path_with(TOOL_PATH, inputs(|i| i.set(BeamField::Width, "abc")));
     assert!(

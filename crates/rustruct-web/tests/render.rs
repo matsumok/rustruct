@@ -242,7 +242,10 @@ fn title_is_page_name_then_site_name() {
             "/tools/beam-shear",
             "梁のせん断保証設計 · rustruct.matsumok.com",
         ),
-        ("/tools/beam-shear/list", "案の一覧 · rustruct.matsumok.com"),
+        (
+            "/tools/beam-shear/list",
+            "梁のせん断保証設計の案の一覧 · rustruct.matsumok.com",
+        ),
         (
             "/tools/bolted-splice",
             "高力ボルト継手 · rustruct.matsumok.com",
