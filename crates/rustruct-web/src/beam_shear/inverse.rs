@@ -2,7 +2,7 @@
 //! の「逆算と案」、候補の並びと選び方と止める場合は ADR beam-shear-0002。
 //!
 //! 逆算は計算核の `invert` がする。ここで決めるのは、決めるものの切り替えと目標値の欄、候補の表の組み方、止めた
-//! わけの文言、選んだ候補を画面の入力に移すこと（[`take_candidate`]）だけ。候補の「満たす」と選んだ候補は計算核の
+//! わけの文言だけ。選んだ候補を画面の入力に移すのは、欄の読み取りと並べて `beam_shear.rs` の `take_candidate`。候補の「満たす」と選んだ候補は計算核の
 //! 結果をそのまま出し、画面で比べ直さない。1 段目の上限本数は梁の入力の欄（主筋の組の「1 段目上限」）を使う。
 
 use std::fmt;
@@ -10,7 +10,7 @@ use std::fmt;
 use dioxus::prelude::*;
 use rustruct_calc::beam_shear::{Candidate, Inverse, Stop, Unknown, invert};
 
-use super::{BeamField, BeamInputs, BeamOutcome, bar_symbol, beam_kind_symbol, ratio_text};
+use super::{BeamInputs, BeamOutcome, ratio_text, take_candidate};
 use crate::inputs::{
     Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Row, from_symbol,
 };
@@ -35,10 +35,7 @@ impl Field for InverseField {
             Self::Unknown => (
                 "決めるもの",
                 Kind::Choice {
-                    options: UNKNOWNS
-                        .iter()
-                        .map(|&(_, symbol, name)| (symbol, name))
-                        .collect(),
+                    options: UNKNOWNS.iter().map(|d| (d.symbol, d.name)).collect(),
                     initial: unknown_symbol(Unknown::Stirrups),
                 },
             ),
@@ -54,36 +51,81 @@ impl Field for InverseField {
 /// 逆算の欄の中身。読めるかは [`InverseOutcome`] が決める
 pub type InverseInputs = Inputs<InverseField>;
 
-/// 決めるものの選択肢と記号と名前。並びは選択肢の順
-const UNKNOWNS: [(Unknown, char, &str); 3] = [
-    (Unknown::Stirrups, 'S', "あばら筋"),
-    (Unknown::Fc, 'F', "Fc"),
-    (Unknown::MainBars, 'M', "主筋"),
+/// 決めるものの選択肢の 1 行。切り替えと候補の表に出すものはここから引き、決めるもので分ける match を持たない
+struct Deciding {
+    unknown: Unknown,
+    /// 欄の記号
+    symbol: char,
+    /// 切り替えの名前。候補の表の名前はこれに「の候補」を付ける（[`table_name`]）
+    name: &'static str,
+    /// 候補の表の注記。選び方と、候補の作り方
+    notes: &'static [&'static str],
+    /// 候補の名を改行する字（この字の後で改行する）。意味の切れ目に置く。無ければ 1 行
+    break_after: Option<char>,
+}
+
+/// 決めるものの選択肢。並びは切り替えの順
+const UNKNOWNS: [Deciding; 3] = [
+    Deciding {
+        unknown: Unknown::Stirrups,
+        symbol: 'S',
+        name: "あばら筋",
+        notes: &["上の行から順に見て、最初に満たす候補を選ぶ"],
+        break_after: Some(' '),
+    },
+    Deciding {
+        unknown: Unknown::Fc,
+        symbol: 'F',
+        name: "Fc",
+        notes: &["上の行から順に見て、最初に満たす候補を選ぶ"],
+        break_after: None,
+    },
+    Deciding {
+        unknown: Unknown::MainBars,
+        symbol: 'M',
+        name: "主筋",
+        notes: &[
+            "満たす候補のうち、本数の最も多いものを選ぶ",
+            "1 段目は上端・下端とも 1 段目上限の本数",
+        ],
+        break_after: Some('・'),
+    },
 ];
 
-/// 決めるものの欄の記号
-pub fn unknown_symbol(unknown: Unknown) -> char {
+/// 決めるものの選択肢の位置と行
+fn deciding(unknown: Unknown) -> (usize, &'static Deciding) {
     UNKNOWNS
         .iter()
-        .find(|(u, _, _)| *u == unknown)
-        .map(|(_, symbol, _)| *symbol)
+        .enumerate()
+        .find(|(_, d)| d.unknown == unknown)
         .expect("決めるものは選択肢に載る")
 }
 
-fn unknown_of(symbol: char) -> Unknown {
-    from_symbol(
-        &UNKNOWNS.map(|(unknown, _, _)| unknown),
-        unknown_symbol,
-        symbol,
-    )
+/// 決めるものの欄の記号
+pub fn unknown_symbol(unknown: Unknown) -> char {
+    deciding(unknown).1.symbol
 }
 
-/// 候補の表の名前。英字の名（Fc）と「の」の間は空ける
-fn table_name(unknown: Unknown) -> &'static str {
-    match unknown {
-        Unknown::Stirrups => "あばら筋の候補",
-        Unknown::Fc => "Fc の候補",
-        Unknown::MainBars => "主筋の候補",
+fn unknown_of(symbol: char) -> Unknown {
+    from_symbol(&UNKNOWNS.map(|d| d.unknown), unknown_symbol, symbol)
+}
+
+/// 候補の表の名前。決めるものの名に「の候補」を付け、英字の名（Fc）と「の」の間は空ける
+fn table_name(name: &str) -> String {
+    let space = if name.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+        " "
+    } else {
+        ""
+    };
+    format!("{name}{space}の候補")
+}
+
+/// 候補の名の表示。`break_after` の字の後で改行する（あばら筋は「4-D13 」「SD295@100」、主筋は「上端 6+4・」
+/// 「下端 6+2」）。表は列を等分する（`fixed`）ので、ブラウザ任せに割らせない
+fn candidate_name(name: &str, break_after: Option<char>) -> String {
+    match break_after.and_then(|c| name.find(c).map(|at| at + c.len_utf8())) {
+        Some(at) => format!("{}\n{}", &name[..at], &name[at..]),
+        None => name.to_string(),
     }
 }
 
@@ -164,35 +206,6 @@ impl fmt::Display for Stopped {
     }
 }
 
-/// 選んだ候補を画面の入力に移す（「この候補を入力にする」）。移すのは決めるものの欄（あばら筋は種類・径・脚数・
-/// ピッチ、Fc、主筋は上端と下端の 1 段目・2 段目の本数）だけで、名称もほかの欄も元のまま
-pub fn take_candidate(inputs: &mut BeamInputs, unknown: Unknown, candidate: &Candidate) {
-    let input = &candidate.input;
-    match unknown {
-        Unknown::Stirrups => {
-            let stirrups = &input.stirrups;
-            inputs.set(
-                BeamField::StirrupKind,
-                beam_kind_symbol(stirrups.kind).to_string(),
-            );
-            inputs.set(
-                BeamField::StirrupBar,
-                bar_symbol(stirrups.designation).to_string(),
-            );
-            inputs.set(BeamField::Legs, stirrups.legs.to_string());
-            inputs.set(BeamField::Pitch, stirrups.pitch.as_mm().to_string());
-        }
-        Unknown::Fc => inputs.set(BeamField::Fc, input.fc.as_n_per_mm2().to_string()),
-        Unknown::MainBars => {
-            let bars = &input.main_bars;
-            inputs.set(BeamField::TopFirst, bars.top.first.to_string());
-            inputs.set(BeamField::TopSecond, bars.top.second.to_string());
-            inputs.set(BeamField::BottomFirst, bars.bottom.first.to_string());
-            inputs.set(BeamField::BottomSecond, bars.bottom.second.to_string());
-        }
-    }
-}
-
 /// 逆算の節。見出し「逆算」の下に、決めるものの切り替えと目標値の Sheet、その下に候補の表か、逆算しないわけ
 /// （`body` の `muted`）を置く。決めるものは出す表を替えるので、分布図の量の切替と同じ切り替え（`Switch`）にする。
 /// 選択の欄は 1 単位を 4 つに割った幅で「あばら筋」が切れた
@@ -202,10 +215,7 @@ pub(super) fn InverseSection(
     inputs: Signal<InverseInputs>,
     outcome: InverseOutcome,
 ) -> Element {
-    let pressed = UNKNOWNS
-        .iter()
-        .position(|(u, _, _)| *u == outcome.unknown)
-        .expect("決めるものは選択肢に載る");
+    let (pressed, _) = deciding(outcome.unknown);
     rsx! {
         Block {
             Caption { "逆算" }
@@ -214,11 +224,11 @@ pub(super) fn InverseSection(
                 switch: rsx! {
                     Switch {
                         label: "決めるもの",
-                        names: UNKNOWNS.map(|(_, _, name)| name).to_vec(),
+                        names: UNKNOWNS.map(|d| d.name).to_vec(),
                         pressed,
                         symbols: false,
                         onpress: move |index: usize| {
-                            inputs.write().set(InverseField::Unknown, UNKNOWNS[index].1.to_string());
+                            inputs.write().set(InverseField::Unknown, UNKNOWNS[index].symbol.to_string());
                         },
                     }
                 },
@@ -242,28 +252,31 @@ pub(super) fn InverseSection(
 }
 
 /// 選んだ候補の行の「満たすか」の字
-const CHOSEN: &str = "満たす ← 選ぶ";
+const CHOSEN: &str = "満たす・採用";
 
 /// 候補の表（候補・検定値・満たすか）と選び方の注記、「この候補を入力にする」のボタン。満たすかは、満たせば
-/// 「満たす」、選んだ候補は「満たす ← 選ぶ」、満たさなければ計算核のわけ（`ng`）。満たす候補が無ければ、ボタンを
+/// 「満たす」、選んだ候補は「満たす・採用」、満たさなければ計算核のわけ（`ng`）。満たす候補が無ければ、ボタンを
 /// 使えない状態にして下に「満たす候補が無い」
 #[component]
 fn CandidateTable(beam_inputs: Signal<BeamInputs>, inverse: Inverse) -> Element {
     let unknown = inverse.unknown;
+    let (_, row) = deciding(unknown);
     let chosen = inverse.chosen().cloned();
     let rows: Vec<Vec<Cell>> = inverse
         .candidates()
         .iter()
-        .map(|candidate| candidate_row(candidate, chosen.as_ref() == Some(candidate)))
+        .map(|candidate| {
+            candidate_row(
+                candidate,
+                row.break_after,
+                chosen.as_ref() == Some(candidate),
+            )
+        })
         .collect();
-    let rule = match unknown {
-        Unknown::Stirrups | Unknown::Fc => "上の行から順に見て、最初に満たす候補を選ぶ",
-        Unknown::MainBars => "満たす候補のうち、本数の最も多いものを選ぶ",
-    };
     let can_take = chosen.is_some();
     rsx! {
         Block {
-            Caption { {table_name(unknown)} }
+            Caption { {table_name(row.name)} }
             Table {
                 fixed: true,
                 columns: vec![
@@ -274,9 +287,8 @@ fn CandidateTable(beam_inputs: Signal<BeamInputs>, inverse: Inverse) -> Element 
                 rows,
             }
             Notes {
-                li { {rule} }
-                if unknown == Unknown::MainBars {
-                    li { "1 段目は上端・下端とも 1 段目上限の本数" }
+                for note in row.notes {
+                    li { {*note} }
                 }
             }
             div { class: "flex flex-col items-start gap-1",
@@ -299,15 +311,15 @@ fn CandidateTable(beam_inputs: Signal<BeamInputs>, inverse: Inverse) -> Element 
     }
 }
 
-/// 候補の表の 1 行。主筋の候補の名（「上端 6+4・下端 6+2」）は「・」の後で改行する
-fn candidate_row(candidate: &Candidate, chosen: bool) -> Vec<Cell> {
+/// 候補の表の 1 行。名は `break_after` の字の後で改行する（[`candidate_name`]）
+fn candidate_row(candidate: &Candidate, break_after: Option<char>, chosen: bool) -> Vec<Cell> {
     let satisfied = match candidate.reason() {
         None if chosen => CHOSEN.into(),
         None => "満たす".into(),
         Some(failure) => Cell::Fails(failure.to_string()),
     };
     vec![
-        candidate.name.replacen('・', "・\n", 1).into(),
+        candidate_name(&candidate.name, break_after).into(),
         ratio_text(candidate.ratio).into(),
         satisfied,
     ]
@@ -320,8 +332,8 @@ mod tests {
     /// 決めるものの記号は選択肢の並びの位置から読み戻せる
     #[test]
     fn every_unknown_symbol_reads_back_to_its_unknown() {
-        for (unknown, _, _) in UNKNOWNS {
-            assert_eq!(unknown_of(unknown_symbol(unknown)), unknown);
+        for d in UNKNOWNS {
+            assert_eq!(unknown_of(unknown_symbol(d.unknown)), d.unknown);
         }
     }
 }

@@ -4,6 +4,9 @@
 @import "tailwindcss";
 @import "./theme.css";
 
+/* Rust のソースの語 invert（梁のせん断保証設計の逆算の関数名）をクラスと読まない */
+@source not inline("invert");
+
 @layer base {
   html {
     background-color: var(--color-paper);

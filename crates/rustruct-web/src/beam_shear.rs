@@ -11,13 +11,11 @@
 
 mod inverse;
 
-pub use inverse::{
-    InverseField, InverseInputs, InverseOutcome, InverseState, take_candidate, unknown_symbol,
-};
+pub use inverse::{InverseField, InverseInputs, InverseOutcome, InverseState, unknown_symbol};
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::beam_shear::{Evaluation, Judgement, evaluate, rounding};
+use rustruct_calc::beam_shear::{Candidate, Evaluation, Judgement, Unknown, evaluate, rounding};
 use rustruct_types::beam_shear::{
     BeamBarKind, BeamInput, CheckedBeam, Ends, Field as InputField, InvalidInput, Layers, MainBars,
     SlabBars, StirrupBar, Stirrups, Ulbon, table,
@@ -411,6 +409,35 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
         ends: ends_of(reading.choice(BeamField::Ends)),
         qo: Force::kn(reading.number(BeamField::Qo)),
         first_layer_limit: reading.optional_number(BeamField::FirstLayerLimit),
+    }
+}
+
+/// 逆算の選んだ候補を画面の入力に移す（「この候補を入力にする」）。[`read_input`] の逆向きで、移すのは決めるものの
+/// 欄（あばら筋は種類・径・脚数・ピッチ、Fc、主筋は上端と下端の 1 段目・2 段目の本数）だけ。名称もほかの欄も元のまま
+pub fn take_candidate(inputs: &mut BeamInputs, unknown: Unknown, candidate: &Candidate) {
+    let input = &candidate.input;
+    match unknown {
+        Unknown::Stirrups => {
+            let stirrups = &input.stirrups;
+            inputs.set(
+                BeamField::StirrupKind,
+                beam_kind_symbol(stirrups.kind).to_string(),
+            );
+            inputs.set(
+                BeamField::StirrupBar,
+                bar_symbol(stirrups.designation).to_string(),
+            );
+            inputs.set(BeamField::Legs, stirrups.legs.to_string());
+            inputs.set(BeamField::Pitch, stirrups.pitch.as_mm().to_string());
+        }
+        Unknown::Fc => inputs.set(BeamField::Fc, input.fc.as_n_per_mm2().to_string()),
+        Unknown::MainBars => {
+            let bars = &input.main_bars;
+            inputs.set(BeamField::TopFirst, bars.top.first.to_string());
+            inputs.set(BeamField::TopSecond, bars.top.second.to_string());
+            inputs.set(BeamField::BottomFirst, bars.bottom.first.to_string());
+            inputs.set(BeamField::BottomSecond, bars.bottom.second.to_string());
+        }
     }
 }
 

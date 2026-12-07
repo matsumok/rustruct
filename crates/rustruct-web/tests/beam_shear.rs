@@ -340,7 +340,7 @@ use rustruct_web::{
 const INVERSE_HEADING: &str = "逆算";
 
 /// 選んだ候補の行の「満たすか」の字
-const CHOSEN: &str = "満たす ← 選ぶ";
+const CHOSEN: &str = "満たす・採用";
 
 /// 決めるものを `unknown` にした逆算の入力
 fn deciding(unknown: Unknown) -> InverseInputs {
@@ -681,4 +681,47 @@ fn taking_the_chosen_candidate_writes_its_fields_and_the_result_matches_its_rati
         taken.value(BeamField::StirrupBar),
         beam_bar_symbol("U13").to_string()
     );
+}
+
+/// 候補の表の名の列の、セルごとの行（`br` で分けた文字。前後の空白は除く）
+fn candidate_name_lines(html: &str) -> Vec<Vec<String>> {
+    let tables: Vec<&str> = rustruct_web::markup::elements(element(html, "main"), "table")
+        .into_iter()
+        .filter(|table| !table.contains("aria-label=\""))
+        .collect();
+    rustruct_web::markup::elements(element(tables[0], "tbody"), "tr")
+        .into_iter()
+        .map(|row| {
+            let name = rustruct_web::markup::elements(row, "td")[0];
+            name.split("<br/>")
+                .map(|line| text_of(line).trim().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// 候補の名は意味の切れ目で改行する（表は列を等分するので、ブラウザ任せに割らせない）。あばら筋は本数と径の
+/// 「4-D13」と種類とピッチの「SD295@100」、主筋は上端と下端。Fc は 1 行
+#[test]
+fn candidate_names_break_at_their_meaningful_gap() {
+    let stirrups = candidate_name_lines(&inverse_page(Unknown::Stirrups, |i| {
+        i.set(BeamField::Qo, "1000");
+    }));
+    assert_eq!(
+        stirrups,
+        [
+            ["4-D13", "SD295@100"],
+            ["4-T13", "SPR785@100"],
+            ["4-U13", "UB1275@100"],
+            ["4-U13", "UB1275@75"],
+            ["6-U13", "UB1275@75"],
+        ]
+        .map(|lines| lines.map(String::from).to_vec())
+    );
+    let main_bars = candidate_name_lines(&inverse_page(Unknown::MainBars, |i| {
+        i.set(BeamField::FirstLayerLimit, "6");
+    }));
+    assert_eq!(main_bars[2], ["上端 6+4・", "下端 6+2"]);
+    let fc = candidate_name_lines(&inverse_page(Unknown::Fc, |_| {}));
+    assert_eq!(fc[1], ["Fc42"]);
 }
