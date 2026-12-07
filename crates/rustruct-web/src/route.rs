@@ -3,6 +3,7 @@
 
 use dioxus::prelude::*;
 
+use crate::beam_shear::BeamShearPage;
 use crate::bolted_splice::{BoltedSpliceListPage, BoltedSplicePage};
 use crate::data::{ConcretePage, DataIndex, HSectionsPage, RebarPage};
 use crate::kirchhoff_plate::KirchhoffPlatePage;
@@ -42,6 +43,8 @@ mod routes {
             Home {},
             #[route("/tools", ToolsIndex)]
             Tools {},
+            #[route("/tools/beam-shear", BeamShearPage)]
+            ToolsBeamShear {},
             #[route("/tools/bolted-splice", BoltedSplicePage)]
             ToolsBoltedSplice {},
             #[route("/tools/bolted-splice/manual", ProsePage)]
@@ -105,6 +108,10 @@ impl Route {
                 "構造設計者向けの計算ツールと、数学的な可視化・書きもの。",
             ),
             Route::Tools {} => ("Tools", "構造計算の入力・計算・判定。"),
+            Route::ToolsBeamShear {} => (
+                "梁のせん断保証設計",
+                "RC 造の梁の、曲げ終局時のせん断力に対するせん断終局強度の検定値と判定。",
+            ),
             Route::ToolsBoltedSplice {} => (
                 "高力ボルト継手",
                 "H 形鋼の梁継手と柱継手の、ボルト配列・添板と継手の耐力。",
@@ -160,7 +167,7 @@ impl Route {
             Route::Tools {} | Route::Data {} | Route::Studies {} | Route::Notes {} => Listing::Home,
             Route::ToolsBoltedSplice {} => Listing::Tools(Domain::Steel),
             Route::ToolsKirchhoffPlate {} => Listing::Tools(Domain::Mechanics),
-            Route::ToolsSlabThickness {} => Listing::Tools(Domain::Rc),
+            Route::ToolsBeamShear {} | Route::ToolsSlabThickness {} => Listing::Tools(Domain::Rc),
             Route::DataConcrete {} | Route::DataRebar {} | Route::DataHSections {} => Listing::Data,
             // 説明書は一覧に載せず、Tool のページの見出しの下とメニューの木から行く。継手リストは継手の画面の
             // 「継手」の組のリンクとメニューの木から行く
