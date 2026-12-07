@@ -25,6 +25,8 @@ use rustruct_types::report::{Expr, Row, Stage, Step, Verdict};
 pub use inverse::{Candidate, DEFAULT_TARGET, Inverse, Stop, Unknown, invert};
 pub use judge::{Failure, Judgement, RATIO_LIMIT, judge};
 pub use section::{BarCenter, Clearance, Layer, Section, StirrupOutline};
+/// 計算書の行の記号のうち、画面の途中の値にも出る量。画面は行の記号をこの定数で引く（字を写さない）
+pub use sym::{MU_BOTTOM, MU_TOP, QD_MU, QSU};
 
 /// 割増係数 n。Qd_Mu に掛けて、せん断終局強度に求める余裕を見る
 pub const AMPLIFICATION: f64 = 1.2;
