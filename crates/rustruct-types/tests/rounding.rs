@@ -121,3 +121,17 @@ fn non_finite_values_pass_through() {
     assert_eq!(sig(f64::INFINITY, 3, Mode::Up), f64::INFINITY);
     assert_eq!(dp(f64::NEG_INFINITY, 2, Mode::Down), f64::NEG_INFINITY);
 }
+
+/// +∞ の向きへの切り上げ: 正の数は切り上げと同じ、負の数は 0 の側（-0.3292 → -0.329）。幅より遥かに小さい値は
+/// 正なら 1 幅、負なら 0
+#[test]
+fn places_ceiling() {
+    assert_eq!(dp(0.5228820632993377, 3, Mode::Ceiling), 0.523);
+    assert_eq!(dp(1.0, 3, Mode::Ceiling), 1.0);
+    assert_eq!(dp(0.9991, 3, Mode::Ceiling), 1.0);
+    assert_eq!(dp(-0.3291868995781202, 3, Mode::Ceiling), -0.329);
+    assert_eq!(dp(-0.329, 3, Mode::Ceiling), -0.329);
+    assert_eq!(dp(1e-30, 2, Mode::Ceiling), 0.01);
+    assert_eq!(dp(-1e-30, 2, Mode::Ceiling), 0.0);
+    assert_eq!(sig(260.2726, 3, Mode::Ceiling), 261.0);
+}

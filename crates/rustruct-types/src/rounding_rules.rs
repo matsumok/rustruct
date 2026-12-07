@@ -42,3 +42,7 @@ pub fn saved_number(x: f64) -> f64 {
         .parse()
         .unwrap_or(x)
 }
+
+/// 計算書の式の中の値と途中の行の値の表示。有効 4 桁、規則 A（ADR site-0027）。高力ボルト継手と梁のせん断保証設計の
+/// 計算書が呼ぶ
+pub const REPORT_VALUE: Rounding = Rounding::significant(4, Mode::HalfEven);
