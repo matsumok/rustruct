@@ -308,8 +308,9 @@ impl Pen {
     }
 }
 
-/// 寸法の見た目。寸法補助線と寸法線は `muted`、端末は `ink`、数値は等幅の `ink` で `paper` の白抜き
-fn dimension_style() -> DimensionStyle {
+/// 寸法の見た目。寸法補助線と寸法線は `muted`、端末は `ink`、数値は等幅の `ink` で `paper` の白抜き。梁の断面図も
+/// 同じ見た目
+pub(crate) fn dimension_style() -> DimensionStyle {
     DimensionStyle {
         stroke: Stroke::new("muted", THIN),
         tick_stroke: Stroke::new("ink", THIN),
@@ -510,7 +511,7 @@ fn fitted(shape: &Shape, member: Member, height: f64) -> Scene {
 
 /// 物の全部を囲む矩形（左上、右下）。線は太さを見ず、文字は `Font::width` の見込みと白抜きの縁で、
 /// 回した文字（±90°）は幅と高さを入れ替える
-fn bounds(items: &[Item]) -> [Pt; 2] {
+pub(crate) fn bounds(items: &[Item]) -> [Pt; 2] {
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
     let mut cover = |a: Pt, b: Pt| {

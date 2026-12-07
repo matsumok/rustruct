@@ -528,3 +528,63 @@ fn the_input_section_notes_come_from_the_screen_groups() {
         "{notes:?}"
     );
 }
+
+/// 入力の節の断面図（Issue #259）: 配筋の文字の前に図の名「断面図（mm）」と図。主筋の円は A で 10、寸法は b と D
+/// だけ。A はどの段もあきが足りるので知らせは無い
+#[test]
+fn the_input_section_draws_the_section_before_the_bar_arrangement() {
+    let html = report(|_| {});
+    let input = section(&html, "入力");
+    let figure = element(input, "figure");
+    assert_eq!(count_tags(figure, "circle", &[]), 10, "{figure}");
+    assert_eq!(
+        elements(figure, "text")
+            .into_iter()
+            .map(text_of)
+            .collect::<Vec<_>>(),
+        ["800", "500"],
+        "{figure}"
+    );
+    assert!(
+        markup::tags(figure)
+            .first()
+            .and_then(|tag| tag.get("aria-label"))
+            .is_some_and(|label| label.starts_with("断面図。")),
+        "{figure}"
+    );
+    assert_in_order(
+        &text_of(input),
+        &[
+            "断面図（mm）",
+            "800",
+            "上端 6-D25",
+            "断面 500×800（b×D）Fc36",
+            "b（mm）",
+        ],
+    );
+    assert!(!text_of(input).contains("あき"), "{input}");
+}
+
+/// A の上端 1 段目を 9 本: その段だけあきが足りない知らせを、配筋の文字の後・値の表の前に「!」と文言で出す。
+/// 計算は止めない（計算の段も書く）
+#[test]
+fn nine_bars_in_the_top_first_layer_bring_the_clearance_notice() {
+    let html = report(|i| i.set(BeamField::TopFirst, "9"));
+    let input = section(&html, "入力");
+    let notice = "! 上端 1 段目: あきが足りない（9 本、あき 17.0 mm < 必要 37.5 mm）";
+    let lines = paragraphs(input);
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.contains("あき"))
+            .collect::<Vec<_>>(),
+        [notice],
+        "{lines:?}"
+    );
+    assert_in_order(
+        &text_of(input),
+        &["上端 11-D25", "断面 500×800（b×D）Fc36", notice, "b（mm）"],
+    );
+    assert_eq!(count_tags(element(input, "figure"), "circle", &[]), 15);
+    assert!(captions(&html).contains(&"検定値".to_string()));
+}

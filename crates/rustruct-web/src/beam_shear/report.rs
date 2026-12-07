@@ -3,29 +3,36 @@
 //! HTML には無い。層の枠・「印刷」「閉じる」・計算の段の表は継手の計算書と同じ部品。
 //!
 //! 頭に表題・名称・作成日と、画面の結果と同じ部品（検定値・判定・NG のわけ・適用式の名、Fc の適用範囲の外の注記）。
-//! 続けて入力の節（配筋の文字と入力の値の表）、計算核の `stages()` の段をそのまま順に書き、ページで計算し直さない。
+//! 続けて入力の節（断面図、配筋の文字、主筋のあきの足りない段の知らせ、入力の値の表。断面図とあきは計算核の
+//! `Evaluation::section`、ADR beam-shear-0004）、計算核の `stages()` の段をそのまま順に書き、ページで計算し直さない。
 //! 計算の行は名前（記号・単位）・式・値の 3 つの欄で、式は同じ式の木（`Expr`）から記号の式と数値の式を MathML に
 //! 書く。式の中の値と途中の行の値は有効 4 桁（`rounding::REPORT_VALUE`）で末尾の 0 を落とす。答えの行（検定値。
 //! 計算核が `Step::as_result` の印を付ける）は、値の欄に画面と同じ字（`rounding::RATIO`）を書き、有効 4 桁の値を式の
 //! 最後の行に書く。判定の行は計算核の判定の結論の行（`Row::Verdict`、`judge` の結果）を書き、比べ直さない。
 
 use dioxus::prelude::*;
+use numerus::fixed;
+use rustruct_calc::beam_shear::{Clearance, rounding};
 use rustruct_types::beam_shear::{CheckedBeam, LayerCounts};
-use rustruct_types::quantity::Area;
+use rustruct_types::quantity::{Area, Length};
 use rustruct_types::report::{Expr, Row, Stage, Step};
 
+use super::figure::SectionFigure;
 use super::{BeamField, BeamInputs, BeamOutcome, Group, Groups, ResultFigure, groups, ratio_text};
 use crate::bolted_splice::report::{
     CalcLine, ExcerptPart, ExcerptRow, ExcerptRows, Layer, Opened, ReportButton, StageTable, Value,
     entered, left,
 };
 use crate::inputs::{Field, Kind, Row as SheetRow};
-use crate::mathml;
 use crate::number::report_number;
 use crate::table::{Block, Caption, NO_VALUE, Notes};
+use crate::{chart, mathml};
 
 /// 計算書の表題
 const TITLE: &str = "梁のせん断保証設計の計算書";
+
+/// 入力の節の断面図の高さの上限。頭と入力の節を A4 縦の 1 頁目に収める高さ
+const SECTION_FIGURE_HEIGHT: f64 = 220.0;
 
 /// 計算書の層の開閉。開いた日と開く前の文書の名前・縦の位置（`opened`）と、閉じた直後に戻すもの（`closed`）
 #[derive(Clone, Copy, PartialEq)]
@@ -112,6 +119,9 @@ fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: String) -> Elem
         };
     };
     let lines = arrangement(beam, &inputs, evaluation.slab_area());
+    let section = evaluation.section();
+    let figure = SectionFigure::within(section, SECTION_FIGURE_HEIGHT);
+    let notices = section.short_clearances().map(clearance_notice).collect();
     let stages: Vec<(String, Vec<CalcLine>, Vec<String>)> =
         evaluation.stages().iter().map(stage_lines).collect();
     rsx! {
@@ -122,7 +132,7 @@ fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: String) -> Elem
                 ResultFigure { outcome: outcome.clone() }
             }
         }
-        InputSection { lines, inputs }
+        InputSection { figure, lines, notices, inputs }
         for (name , lines , notes) in stages {
             StageTable { name, lines, notes }
         }
@@ -167,15 +177,22 @@ fn answer_line(step: &Step) -> CalcLine {
     }
 }
 
-/// 「入力」の節: 配筋の文字（`lines`、1 行 1 部位）と、入力の値の表。表は画面の入力の組ごとに 1 つで、組の名を
-/// 見出し（`label` の `muted`）に、画面と同じ欄の名前と入れたとおりの字（空欄は「—」）を継手の抜粋の計算書と同じ
-/// 詰めた行（`label`）で並べ、その下に組の注記のうち計算書に出すもの（[`super::GroupNote`]）。名称は頭に書き、
-/// 逆算だけが使う 1 段目の上限本数は出さない。iPad・PC と紙は 1 単位の 2 列（左に断面と Fc・主筋、右にスラブ筋・
-/// あばら筋・長さと端の条件と Qo）、スマホは 1 列。
+/// 「入力」の節: 断面図（`figure`）、配筋の文字（`lines`、1 行 1 部位）、主筋のあきの知らせ（`notices`、足りない段
+/// だけ。「!」と文言）、入力の値の表。断面図と配筋の文字・知らせは、iPad・PC と紙で 1 単位の 2 列に並べる（左に
+/// 図の名「断面図（mm）」と図、右に文字）。値の表は画面の入力の組ごとに 1 つで、組の名を見出し（`label` の
+/// `muted`）に、画面と同じ欄の名前と入れたとおりの字（空欄は「—」）を継手の抜粋の計算書と同じ詰めた行（`label`）
+/// で並べ、その下に組の注記のうち計算書に出すもの（[`super::GroupNote`]）。名称は頭に書き、逆算だけが使う 1 段目の
+/// 上限本数は出さない。iPad・PC と紙は 1 単位の 2 列（左に断面と Fc・主筋、右にスラブ筋・あばら筋・長さと端の
+/// 条件と Qo）、スマホは 1 列。
 /// 行を詰めるのは、頭と入力の節を A4 縦の 1 頁目に収めるため（本文の大きさの表では入力の節が 1 頁に入らず、
 /// 1 頁目が頭だけになった）
 #[component]
-fn InputSection(lines: Vec<String>, inputs: BeamInputs) -> Element {
+fn InputSection(
+    figure: SectionFigure,
+    lines: Vec<String>,
+    notices: Vec<String>,
+    inputs: BeamInputs,
+) -> Element {
     let Groups {
         section,
         main,
@@ -195,9 +212,29 @@ fn InputSection(lines: Vec<String>, inputs: BeamInputs) -> Element {
     rsx! {
         Block {
             Caption { "入力" }
-            div { class: "flex flex-col gap-1",
-                for line in lines {
-                    p { class: "text-body", {line} }
+            div { class: "flex flex-col gap-4 md:flex-row print:flex-row",
+                div { class: "flex w-full min-w-0 flex-col gap-1 md:w-column print:w-column",
+                    h3 { class: "text-label text-muted", "断面図（mm）" }
+                    figure {
+                        class: "w-fit",
+                        role: "img",
+                        "aria-label": figure.label,
+                        dangerous_inner_html: chart::svg(&figure.scene),
+                    }
+                }
+                div { class: "flex w-full min-w-0 flex-col gap-3 md:w-column print:w-column",
+                    div { class: "flex flex-col gap-1",
+                        for line in lines {
+                            p { class: "text-body", {line} }
+                        }
+                    }
+                    if !notices.is_empty() {
+                        div { class: "flex flex-col gap-1",
+                            for notice in notices {
+                                p { class: "text-label", "! {notice}" }
+                            }
+                        }
+                    }
                 }
             }
             div { class: "flex flex-col gap-4 md:flex-row print:flex-row",
@@ -206,6 +243,19 @@ fn InputSection(lines: Vec<String>, inputs: BeamInputs) -> Element {
             }
         }
     }
+}
+
+/// あきの足りない段の知らせ。「上端 1 段目: あきが足りない（9 本、あき 17.0 mm < 必要 37.5 mm）」で、あきと必要な
+/// あきは `rounding::CLEARANCE` の小数 1 桁
+fn clearance_notice(clearance: &Clearance) -> String {
+    let mm = |length: Length| fixed(rounding::CLEARANCE.apply(length.as_mm()), 1);
+    format!(
+        "{}: あきが足りない（{} 本、あき {} mm < 必要 {} mm）",
+        clearance.layer.name(),
+        clearance.count,
+        mm(clearance.clear),
+        mm(clearance.required)
+    )
 }
 
 /// 入力の組 1 つの値の表: 見出し（組の名）、欄の名前と値の行、計算書に出す組の注記
