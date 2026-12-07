@@ -51,6 +51,9 @@ pub mod mathml;
 /// Tool の一覧のページの共通の仕組み（状態・保存・書き出しと読み込み・行の操作と行の Sheet・印刷の骨格）。
 mod list;
 
+/// Tool「梁のせん断保証設計」のページ。
+mod beam_shear;
+
 /// Tool「高力ボルト継手」のページ。
 mod bolted_splice;
 
@@ -75,6 +78,9 @@ mod shell;
 /// ページの中身: トップ、ページの一覧、下層ページの枠、まだ中身の無いページ。
 mod page;
 
+pub use beam_shear::{
+    BeamField, BeamInputs, BeamOutcome, beam_bar_symbol, beam_ends_symbol, beam_kind_symbol,
+};
 pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };

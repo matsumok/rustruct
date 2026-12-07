@@ -6,7 +6,7 @@ mod beam_shear_input;
 use beam_shear_input::input_a;
 use rustruct_types::beam_shear::table;
 use rustruct_types::beam_shear::{
-    BeamBarKind, BeamInput, Field, InvalidInput, LayerCounts, Reason,
+    BeamBarKind, BeamInput, Field, InvalidInput, LayerCounts, Reason, StirrupBar, Ulbon,
 };
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
@@ -65,10 +65,10 @@ fn optional_fields_pass_when_filled_in_range() {
 
 #[test]
 fn ulbon_stirrups_take_u10_and_u13() {
-    for size in [BarDesignation::D10, BarDesignation::D13] {
+    for size in [Ulbon::U10, Ulbon::U13] {
         let mut input = input_a();
         input.stirrups.kind = BeamBarKind::Ub1275;
-        input.stirrups.designation = size;
+        input.stirrups.designation = StirrupBar::Ulbon(size);
         assert!(input.check().is_ok(), "{size:?}");
     }
 }
@@ -118,7 +118,7 @@ fn ulbon_stirrups_reject_d16() {
     assert_eq!(
         invalid(|i| {
             i.stirrups.kind = BeamBarKind::Ub1275;
-            i.stirrups.designation = BarDesignation::D16;
+            i.stirrups.designation = StirrupBar::Deformed(BarDesignation::D16);
         }),
         one(Field::StirrupDesignation, Reason::NotInUlbonTable)
     );
@@ -263,14 +263,17 @@ fn bounds_against_an_invalid_field_are_not_compared() {
 #[test]
 fn switching_kind_moves_the_reason_to_the_size() {
     let mut input = input_a();
-    input.stirrups.designation = BarDesignation::D16;
+    input.stirrups.designation = StirrupBar::Deformed(BarDesignation::D16);
     assert!(input.check().is_ok());
     input.stirrups.kind = BeamBarKind::Ub785;
     assert_eq!(
         input.check().unwrap_err(),
         one(Field::StirrupDesignation, Reason::NotInUlbonTable)
     );
-    assert_eq!(input.stirrups.designation, BarDesignation::D16);
+    assert_eq!(
+        input.stirrups.designation,
+        StirrupBar::Deformed(BarDesignation::D16)
+    );
 }
 
 #[test]
@@ -330,16 +333,23 @@ fn bar_tables() {
     assert_eq!(table::bar(BarDesignation::D8), None);
     assert_eq!(table::bar_designations().count(), 12);
     assert_eq!(d25.db.as_mm(), 25.0);
-    let u13 = table::stirrup(BeamBarKind::Ub1275, BarDesignation::D13).unwrap();
+    let u13 = table::stirrup(BeamBarKind::Ub1275, StirrupBar::Ulbon(Ulbon::U13)).unwrap();
     assert_eq!(
         (u13.area.as_mm2(), u13.outer_diameter.as_mm()),
         (125.0, 13.1)
     );
     assert_eq!(
-        table::stirrup(BeamBarKind::Ub785, BarDesignation::D16),
+        table::stirrup(
+            BeamBarKind::Ub785,
+            StirrupBar::Deformed(BarDesignation::D16)
+        ),
         None
     );
-    let d13 = table::stirrup(BeamBarKind::Sd295, BarDesignation::D13).unwrap();
+    let d13 = table::stirrup(
+        BeamBarKind::Sd295,
+        StirrupBar::Deformed(BarDesignation::D13),
+    )
+    .unwrap();
     assert_eq!(
         (d13.area.as_mm2(), d13.outer_diameter.as_mm()),
         (127.0, 14.0)
@@ -382,4 +392,25 @@ fn kind_table() {
         .map(|k| k.symbol())
         .collect();
     assert_eq!(spr, ["SPR785", "SPR785N", "SPR685"]);
+}
+
+/// UB で始まる種類に異形棒鋼の D13 は組めない（ウルボンの U13 とは別の鉄筋）
+#[test]
+fn ulbon_stirrups_reject_a_deformed_d13() {
+    assert_eq!(
+        invalid(|i| {
+            i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Deformed(BarDesignation::D13);
+        }),
+        one(Field::StirrupDesignation, Reason::NotInUlbonTable)
+    );
+}
+
+/// UB で始まらない種類にウルボンの U13 は組めない
+#[test]
+fn deformed_stirrups_reject_an_ulbon_u13() {
+    assert_eq!(
+        invalid(|i| i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13)),
+        one(Field::StirrupDesignation, Reason::NotInBarTable)
+    );
 }

@@ -60,7 +60,7 @@ use crate::Route;
 use crate::chart;
 use crate::inputs::{
     Candidate, CandidateList, Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout,
-    Reading, Row,
+    Reading, Row, from_symbol,
 };
 use crate::list::{ListChange, OpenSlot};
 use crate::page::Page;
@@ -530,15 +530,6 @@ fn choice_symbol(size: BoltSize) -> char {
         .chars()
         .last()
         .expect("呼び径の記号は空でない")
-}
-
-/// 選択の欄の記号から選択肢。欄は選択肢の記号しか持たないので、必ず選択肢に戻る
-fn from_symbol<T: Copy>(options: &[T], symbol_of: impl Fn(T) -> char, symbol: char) -> T {
-    options
-        .iter()
-        .copied()
-        .find(|option| symbol_of(*option) == symbol)
-        .expect("選択の欄は選択肢の記号")
 }
 
 /// 初期の級・高力ボルト・クリアランス・断面（Issue #177）

@@ -6,7 +6,7 @@
 //! 1 段目の上限本数 空欄。
 
 use rustruct_types::beam_shear::{
-    BeamBarKind, BeamInput, Ends, Layers, MainBars, SlabBars, Stirrups,
+    BeamBarKind, BeamInput, Ends, Layers, MainBars, SlabBars, StirrupBar, Stirrups,
 };
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
@@ -42,7 +42,7 @@ pub fn input_a() -> BeamInput {
         },
         stirrups: Stirrups {
             kind: BeamBarKind::Sd295,
-            designation: BarDesignation::D13,
+            designation: StirrupBar::Deformed(BarDesignation::D13),
             legs: 2.0,
             pitch: Length::mm(100.0),
             sigma_wy: None,

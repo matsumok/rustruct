@@ -193,6 +193,7 @@ fn ssg_paths_are_the_static_routes_and_the_not_found_page() {
         [
             "/",
             "/tools",
+            "/tools/beam-shear",
             "/tools/bolted-splice",
             "/tools/bolted-splice/manual",
             "/tools/bolted-splice/list",
@@ -236,6 +237,10 @@ fn title_is_page_name_then_site_name() {
     for (path, want) in [
         ("/", "Home · rustruct.matsumok.com"),
         ("/tools", "Tools · rustruct.matsumok.com"),
+        (
+            "/tools/beam-shear",
+            "梁のせん断保証設計 · rustruct.matsumok.com",
+        ),
         (
             "/tools/bolted-splice",
             "高力ボルト継手 · rustruct.matsumok.com",
@@ -432,6 +437,7 @@ fn page_body_does_not_repeat_the_address() {
     // 一覧のページ（/tools、/data）は下のページの住所を並べるので、ここでは見ない
     for path in [
         "/studies",
+        "/tools/beam-shear",
         "/tools/bolted-splice",
         "/tools/bolted-splice/manual",
         "/tools/bolted-splice/list",

@@ -1,0 +1,595 @@
+//! Tool「梁のせん断保証設計」（`/tools/beam-shear`）。言葉は `docs/tools/beam-shear/GLOSSARY.md`、範囲・表・
+//! 適用式・判定の判断は ADR beam-shear-0001。
+//!
+//! 欄を読んで確かめる前の入力（`BeamInput`）を作り、確かめは `rustruct-types` の入口 `BeamInput::check`、計算と
+//! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
+//! 検定値の書き方（`rounding::RATIO`）だけで、判定は計算核の判定をそのまま出し、画面で比べ直さない。
+//!
+//! 入力の組は「断面と Fc」「主筋」「スラブ筋」「あばら筋」「長さと端の条件と Qo」の 5 つで、主筋・スラブ筋・
+//! あばら筋は同じ形の欄（種類・径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
+//! 判定、NG ならわけ、適用式の名だけを置く。逆算・計算書・案の保存はまだ無い（Issue #256 の外）。
+
+use dioxus::prelude::*;
+use numerus::fixed;
+use rustruct_calc::beam_shear::{Evaluation, Judgement, evaluate, rounding};
+use rustruct_types::beam_shear::{
+    BeamBarKind, BeamInput, Ends, Field as InputField, InvalidInput, Layers, MainBars, SlabBars,
+    StirrupBar, Stirrups, Ulbon, table,
+};
+use rustruct_types::quantity::{Force, Length, Stress};
+use rustruct_types::rebar::BarDesignation;
+
+use crate::Route;
+use crate::inputs::{
+    Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, from_symbol,
+    use_inputs,
+};
+use crate::page::Page;
+use crate::table::{Block, Caption, Column, Columns, FigureVerdict, NO_VALUE, Notes};
+
+/// 欄。並びは入力の組の順、組の中は Sheet の行の順
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeamField {
+    /// 名称
+    Name,
+    /// b
+    Width,
+    /// D
+    Depth,
+    Fc,
+    /// 主筋の種類
+    MainKind,
+    /// 主筋の径
+    MainBar,
+    TopFirst,
+    TopSecond,
+    BottomFirst,
+    BottomSecond,
+    Dt1Top,
+    Dt1Bottom,
+    Dcs,
+    /// 1 段目の上限本数。逆算だけが使う
+    FirstLayerLimit,
+    /// スラブ筋の種類
+    SlabKind,
+    /// スラブ筋の径
+    SlabBar,
+    SlabLayers,
+    SlabSpacing,
+    SlabWidth,
+    SlabSd,
+    /// あばら筋の種類
+    StirrupKind,
+    /// あばら筋の径
+    StirrupBar,
+    Legs,
+    Pitch,
+    /// σwy の上書き
+    SigmaWy,
+    /// 内法長さ L
+    Span,
+    Ends,
+    Qo,
+}
+
+impl Field for BeamField {
+    const ALL: &'static [Self] = &[
+        Self::Name,
+        Self::Width,
+        Self::Depth,
+        Self::Fc,
+        Self::MainKind,
+        Self::MainBar,
+        Self::TopFirst,
+        Self::TopSecond,
+        Self::BottomFirst,
+        Self::BottomSecond,
+        Self::Dt1Top,
+        Self::Dt1Bottom,
+        Self::Dcs,
+        Self::FirstLayerLimit,
+        Self::SlabKind,
+        Self::SlabBar,
+        Self::SlabLayers,
+        Self::SlabSpacing,
+        Self::SlabWidth,
+        Self::SlabSd,
+        Self::StirrupKind,
+        Self::StirrupBar,
+        Self::Legs,
+        Self::Pitch,
+        Self::SigmaWy,
+        Self::Span,
+        Self::Ends,
+        Self::Qo,
+    ];
+
+    /// 名前と種類と初期値。初期値は仕様 #253 の受け入れの条件の作った入力 A（名称だけは梁の符号の形の「G1」）。
+    /// dcs・σwy の上書き・1 段目の上限本数は空欄を受け、空欄で始める。値の規則は `BeamInput::check` が見る
+    fn definition(self) -> Definition {
+        let number = Kind::number;
+        let (name, kind) = match self {
+            Self::Name => ("名称", Kind::Text { initial: "G1" }),
+            Self::Width => ("b（mm）", number(false, "500")),
+            Self::Depth => ("D（mm）", number(false, "800")),
+            Self::Fc => ("Fc（N/mm²）", number(false, "36")),
+            Self::MainKind => ("種類", main_kind_choice(BeamBarKind::Sd390)),
+            Self::MainBar => ("径", deformed_bar_choice(BarDesignation::D25)),
+            Self::TopFirst => ("上端 1 段目", number(false, "4")),
+            Self::TopSecond => ("上端 2 段目", number(false, "2")),
+            Self::BottomFirst => ("下端 1 段目", number(false, "4")),
+            Self::BottomSecond => ("下端 2 段目", number(false, "0")),
+            Self::Dt1Top => ("dt1上（mm）", number(false, "70")),
+            Self::Dt1Bottom => ("dt1下（mm）", number(false, "70")),
+            Self::Dcs => ("dcs（mm）", number(true, "")),
+            Self::FirstLayerLimit => ("1 段目上限", number(true, "")),
+            Self::SlabKind => ("種類", main_kind_choice(BeamBarKind::Sd295)),
+            Self::SlabBar => ("径", deformed_bar_choice(BarDesignation::D13)),
+            Self::SlabLayers => ("段数", number(false, "2")),
+            Self::SlabSpacing => ("間隔（mm）", number(false, "200")),
+            Self::SlabWidth => ("有効幅（mm）", number(false, "1000")),
+            Self::SlabSd => ("sd（mm）", number(false, "60")),
+            Self::StirrupKind => ("種類", stirrup_kind_choice(BeamBarKind::Sd295)),
+            Self::StirrupBar => (
+                "径",
+                stirrup_bar_choice(StirrupBar::Deformed(BarDesignation::D13)),
+            ),
+            Self::Legs => ("脚数", number(false, "2")),
+            Self::Pitch => ("ピッチ（mm）", number(false, "100")),
+            Self::SigmaWy => ("σwy（N/mm²）", number(true, "")),
+            Self::Span => ("L（mm）", number(false, "6000")),
+            Self::Ends => (
+                "端の条件",
+                Kind::Choice {
+                    options: ENDS
+                        .iter()
+                        .map(|&(_, symbol, name)| (symbol, name))
+                        .collect(),
+                    initial: beam_ends_symbol(Ends::Both),
+                },
+            ),
+            Self::Qo => ("Qo（kN）", number(false, "100")),
+        };
+        Definition {
+            name: name.into(),
+            kind,
+        }
+    }
+}
+
+/// 入力の中身。読めるかは [`BeamOutcome`] が決める
+pub type BeamInputs = Inputs<BeamField>;
+
+/// 主筋とスラブ筋の種類の選択の欄。選択肢は上限強度の倍率のある 8 種（ADR beam-shear-0001）で、表の順
+fn main_kind_choice(initial: BeamBarKind) -> Kind {
+    kind_choice(
+        BeamBarKind::ALL
+            .iter()
+            .filter(|kind| kind.has_upper_factor()),
+        initial,
+    )
+}
+
+/// あばら筋の種類の選択の欄。選択肢は鉄筋の種類の表の 21 種
+fn stirrup_kind_choice(initial: BeamBarKind) -> Kind {
+    kind_choice(BeamBarKind::ALL.iter(), initial)
+}
+
+fn kind_choice<'a>(kinds: impl Iterator<Item = &'a BeamBarKind>, initial: BeamBarKind) -> Kind {
+    Kind::Choice {
+        options: kinds
+            .map(|&kind| (beam_kind_symbol(kind), kind.symbol()))
+            .collect(),
+        initial: beam_kind_symbol(initial),
+    }
+}
+
+/// 種類の欄の記号。鉄筋の種類の表の並びの位置を `a` からの字にしたもの
+pub fn beam_kind_symbol(kind: BeamBarKind) -> char {
+    let index = BeamBarKind::ALL
+        .iter()
+        .position(|k| *k == kind)
+        .expect("種類は表に載る");
+    symbol_at(index)
+}
+
+/// 記号の種類
+fn kind_of(symbol: char) -> BeamBarKind {
+    from_symbol(BeamBarKind::ALL, beam_kind_symbol, symbol)
+}
+
+/// 径の選択肢の並び。異形棒鋼の呼び名の表の順（D10〜D51）に、ウルボンの呼び名の表の順（U10・U13）を続ける。
+/// 記号はこの並びの位置から作る
+fn bars() -> Vec<StirrupBar> {
+    table::bar_designations()
+        .map(StirrupBar::Deformed)
+        .chain(Ulbon::all().map(StirrupBar::Ulbon))
+        .collect()
+}
+
+/// 主筋とスラブ筋の径の選択の欄。選択肢は異形棒鋼の呼び名（D10〜D51）
+fn deformed_bar_choice(initial: BarDesignation) -> Kind {
+    bar_choice(
+        table::bar_designations().map(StirrupBar::Deformed),
+        StirrupBar::Deformed(initial),
+    )
+}
+
+/// あばら筋の径の選択の欄。選択肢は異形棒鋼の呼び名とウルボンの呼び名（U10・U13）。種類と合わない表の呼び名は
+/// 入口が理由を返す
+fn stirrup_bar_choice(initial: StirrupBar) -> Kind {
+    bar_choice(bars().into_iter(), initial)
+}
+
+fn bar_choice(options: impl Iterator<Item = StirrupBar>, initial: StirrupBar) -> Kind {
+    Kind::Choice {
+        options: options.map(|bar| (bar_symbol(bar), bar.name())).collect(),
+        initial: bar_symbol(initial),
+    }
+}
+
+/// 径の欄の記号
+fn bar_symbol(bar: StirrupBar) -> char {
+    let index = bars()
+        .iter()
+        .position(|b| *b == bar)
+        .expect("径は選択肢の並びに載る");
+    symbol_at(index)
+}
+
+/// 名（D13、U13 など）の径の欄の記号。並びに無い名は panic
+pub fn beam_bar_symbol(name: &str) -> char {
+    let bar = bars()
+        .into_iter()
+        .find(|bar| bar.name() == name)
+        .unwrap_or_else(|| panic!("{name} は径の選択肢に無い"));
+    bar_symbol(bar)
+}
+
+/// 記号のあばら筋の径
+fn stirrup_bar_of(symbol: char) -> StirrupBar {
+    from_symbol(&bars(), bar_symbol, symbol)
+}
+
+/// 記号の主筋とスラブ筋の径
+fn deformed_bar_of(symbol: char) -> BarDesignation {
+    let designations: Vec<BarDesignation> = table::bar_designations().collect();
+    from_symbol(
+        &designations,
+        |designation| bar_symbol(StirrupBar::Deformed(designation)),
+        symbol,
+    )
+}
+
+/// 端の条件の選択肢と記号と名前
+const ENDS: [(Ends, char, &str); 2] = [(Ends::Both, 'B', "両端"), (Ends::Pinned, 'P', "ピン")];
+
+/// 端の条件の欄の記号
+pub fn beam_ends_symbol(ends: Ends) -> char {
+    ENDS.iter()
+        .find(|(e, _, _)| *e == ends)
+        .map(|(_, symbol, _)| *symbol)
+        .expect("端の条件は選択肢に載る")
+}
+
+fn ends_of(symbol: char) -> Ends {
+    from_symbol(&ENDS.map(|(ends, _, _)| ends), beam_ends_symbol, symbol)
+}
+
+/// 並びの位置の記号（`a` から）
+fn symbol_at(index: usize) -> char {
+    char::from(b'a' + u8::try_from(index).expect("選択肢は 26 より少ない"))
+}
+
+/// 入口の欄を画面の欄へ。どの欄も画面に 1 つずつある
+fn field_of(invalid: InvalidInput) -> Option<BeamField> {
+    Some(match invalid.field {
+        InputField::Width => BeamField::Width,
+        InputField::Depth => BeamField::Depth,
+        InputField::Fc => BeamField::Fc,
+        InputField::MainKind => BeamField::MainKind,
+        InputField::MainDesignation => BeamField::MainBar,
+        InputField::TopFirst => BeamField::TopFirst,
+        InputField::TopSecond => BeamField::TopSecond,
+        InputField::BottomFirst => BeamField::BottomFirst,
+        InputField::BottomSecond => BeamField::BottomSecond,
+        InputField::Dt1Top => BeamField::Dt1Top,
+        InputField::Dt1Bottom => BeamField::Dt1Bottom,
+        InputField::Dcs => BeamField::Dcs,
+        InputField::SlabLayers => BeamField::SlabLayers,
+        InputField::SlabDesignation => BeamField::SlabBar,
+        InputField::SlabSpacing => BeamField::SlabSpacing,
+        InputField::SlabWidth => BeamField::SlabWidth,
+        InputField::SlabKind => BeamField::SlabKind,
+        InputField::SlabSd => BeamField::SlabSd,
+        InputField::StirrupKind => BeamField::StirrupKind,
+        InputField::StirrupDesignation => BeamField::StirrupBar,
+        InputField::Legs => BeamField::Legs,
+        InputField::Pitch => BeamField::Pitch,
+        InputField::SigmaWy => BeamField::SigmaWy,
+        InputField::Span => BeamField::Span,
+        InputField::Ends => BeamField::Ends,
+        InputField::Qo => BeamField::Qo,
+        InputField::FirstLayerLimit => BeamField::FirstLayerLimit,
+    })
+}
+
+/// 計算の結果。入力を 1 回読んで入口と計算核を呼んだもの。この Tool の画面の入口はここだけ
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeamOutcome {
+    /// 入力の組の記録
+    pub record: InputRecord<BeamField>,
+    /// 計算核の結果。理由が 1 つも無いときだけ
+    pub evaluation: Option<Evaluation>,
+}
+
+impl BeamOutcome {
+    /// 読めない欄は理由を集めて初期値で埋め（`Reading`）、確かめる前の入力を作って入口 `BeamInput::check` の理由を
+    /// 欄に写す。Fc も入口が見る（0 より大きい）。この Tool は γ を使わないので、コンクリートのページの想定の範囲の
+    /// 警告は出さない
+    pub fn from_inputs(inputs: &BeamInputs) -> Self {
+        let mut reading = inputs.reading();
+        let checked = read_input(&mut reading).check();
+        if let Err(invalid) = &checked {
+            reading.invalid(invalid, field_of, &[]);
+        }
+        let record = reading.finish();
+        let evaluation = checked
+            .ok()
+            .filter(|_| !record.has_reasons())
+            .map(|beam| evaluate(&beam));
+        Self { record, evaluation }
+    }
+
+    /// 判定。計算核の判定（上限 1）をそのまま。結果が無ければ無し
+    pub fn judgement(&self) -> Option<Judgement> {
+        self.evaluation.as_ref().map(Evaluation::judgement)
+    }
+
+    /// 検定値の表示。結果が無ければ「—」
+    pub fn ratio_text(&self) -> String {
+        self.evaluation
+            .as_ref()
+            .map_or_else(|| NO_VALUE.to_string(), |ev| ratio_text(ev.ratio()))
+    }
+}
+
+/// 欄をすべて読み、確かめる前の入力にする
+fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
+    let mm = |reading: &mut Reading<'_, BeamField>, field| Length::mm(reading.number(field));
+    let layers = |reading: &mut Reading<'_, BeamField>, first, second| Layers {
+        first: reading.number(first),
+        second: reading.number(second),
+    };
+    BeamInput {
+        name: reading.text(BeamField::Name).trim().to_string(),
+        b: mm(reading, BeamField::Width),
+        depth: mm(reading, BeamField::Depth),
+        fc: Stress::n_per_mm2(reading.number(BeamField::Fc)),
+        main_bars: MainBars {
+            kind: kind_of(reading.choice(BeamField::MainKind)),
+            designation: deformed_bar_of(reading.choice(BeamField::MainBar)),
+            top: layers(reading, BeamField::TopFirst, BeamField::TopSecond),
+            bottom: layers(reading, BeamField::BottomFirst, BeamField::BottomSecond),
+            dt1_top: mm(reading, BeamField::Dt1Top),
+            dt1_bottom: mm(reading, BeamField::Dt1Bottom),
+            dcs: reading.optional_number(BeamField::Dcs).map(Length::mm),
+        },
+        slab_bars: SlabBars {
+            layers: reading.number(BeamField::SlabLayers),
+            designation: deformed_bar_of(reading.choice(BeamField::SlabBar)),
+            spacing: mm(reading, BeamField::SlabSpacing),
+            effective_width: mm(reading, BeamField::SlabWidth),
+            kind: kind_of(reading.choice(BeamField::SlabKind)),
+            sd: mm(reading, BeamField::SlabSd),
+        },
+        stirrups: Stirrups {
+            kind: kind_of(reading.choice(BeamField::StirrupKind)),
+            designation: stirrup_bar_of(reading.choice(BeamField::StirrupBar)),
+            legs: reading.number(BeamField::Legs),
+            pitch: mm(reading, BeamField::Pitch),
+            sigma_wy: reading
+                .optional_number(BeamField::SigmaWy)
+                .map(Stress::n_per_mm2),
+        },
+        span: mm(reading, BeamField::Span),
+        ends: ends_of(reading.choice(BeamField::Ends)),
+        qo: Force::kn(reading.number(BeamField::Qo)),
+        first_layer_limit: reading.optional_number(BeamField::FirstLayerLimit),
+    }
+}
+
+/// 検定値の書き方。丸めは `rounding::RATIO`（小数 3 桁に +∞ の向きへ切り上げ）で、Qsu = Qo の +∞ は「∞」
+fn ratio_text(ratio: f64) -> String {
+    if ratio == f64::INFINITY {
+        "∞".into()
+    } else {
+        fixed(rounding::RATIO.apply(ratio), 3)
+    }
+}
+
+/// 入力の組。見出し（部位の名）と Sheet の行と注記
+#[derive(Clone, PartialEq)]
+struct Group {
+    heading: Option<&'static str>,
+    rows: Vec<Row<BeamField>>,
+    notes: Vec<String>,
+}
+
+/// 入力の組の並び
+fn groups() -> [Group; 5] {
+    use BeamField as F;
+    let pair = |a, b| Row::Fields(vec![a, b]);
+    let one = |a| Row::Fields(vec![a]);
+    let notes = |lines: &[&str]| lines.iter().map(|&line| line.into()).collect();
+    [
+        Group {
+            heading: None,
+            rows: vec![Row::Wide(F::Name), pair(F::Width, F::Depth), one(F::Fc)],
+            notes: Vec::new(),
+        },
+        Group {
+            heading: Some("主筋"),
+            rows: vec![
+                pair(F::MainKind, F::MainBar),
+                pair(F::TopFirst, F::TopSecond),
+                pair(F::BottomFirst, F::BottomSecond),
+                pair(F::Dt1Top, F::Dt1Bottom),
+                pair(F::Dcs, F::FirstLayerLimit),
+            ],
+            notes: notes(&[
+                "種類と径は上端と下端で同じ",
+                "dt1 は縁から 1 段目の主筋の中心まで",
+                "dcs は側面の縁から主筋の中心まで。空欄は dt1",
+                "1 段目上限は主筋の逆算で使う 1 段目の上限本数。空欄可",
+            ]),
+        },
+        Group {
+            heading: Some("スラブ筋"),
+            rows: vec![
+                pair(F::SlabKind, F::SlabBar),
+                pair(F::SlabLayers, F::SlabSpacing),
+                pair(F::SlabWidth, F::SlabSd),
+            ],
+            notes: notes(&[
+                "有効幅は梁の両側の合計",
+                "sd は上端の縁からスラブ筋の重心まで",
+            ]),
+        },
+        Group {
+            heading: Some("あばら筋"),
+            rows: vec![
+                pair(F::StirrupKind, F::StirrupBar),
+                pair(F::Legs, F::Pitch),
+                one(F::SigmaWy),
+            ],
+            notes: notes(&[
+                "種類が UB で始まれば塑性理論の式（UB）、SPR で始まれば塑性理論の式（SPR）、ほかはトラス・アーチの式",
+                "種類が UB で始まれば径は U10・U13",
+                "σwy は空欄なら種類の F。塑性理論の式のときだけ使う",
+            ]),
+        },
+        Group {
+            heading: None,
+            rows: vec![pair(F::Span, F::Ends), one(F::Qo)],
+            notes: notes(&["L は内法長さ", "ピンは片端がピン", "Qo は常時のせん断力"]),
+        },
+    ]
+}
+
+/// `/tools/beam-shear`。入力の組を並べ、最後の組の下に結果（検定値と判定）を置く 1 列。入力を読むのは入力が
+/// 変わったときの 1 回だけ
+#[component]
+pub(crate) fn BeamShearPage() -> Element {
+    let inputs = use_inputs::<BeamField>();
+    let outcome = use_memo(move || BeamOutcome::from_inputs(&inputs.read()));
+    let record = outcome.read().record.clone();
+    let [section, main, slab, stirrups, span] = groups();
+    rsx! {
+        Page { route: Route::ToolsBeamShear {},
+            Columns {
+                Column {
+                    for group in [section, main, slab, stirrups] {
+                        PartGroup { inputs, group, record: record.clone() }
+                    }
+                    InputGroup {
+                        inputs,
+                        layout: Layout::RowHeads(span.rows),
+                        notes: span.notes,
+                        record,
+                        ResultBlock { outcome: outcome() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 入力の組 1 つ。部位の名があれば組の上に見出しで置く（`docs/design/README.md`「ツール画面の約束」）
+#[component]
+fn PartGroup(inputs: Signal<BeamInputs>, group: Group, record: InputRecord<BeamField>) -> Element {
+    let sheet = rsx! {
+        InputGroup {
+            inputs,
+            layout: Layout::RowHeads(group.rows),
+            notes: group.notes,
+            record,
+        }
+    };
+    match group.heading {
+        Some(heading) => rsx! {
+            Block {
+                Caption { {heading} }
+                {sheet}
+            }
+        },
+        None => sheet,
+    }
+}
+
+/// 結果。検定値を `figure` で 1 つだけ大きく置き、右に判定（OK・NG）、下に NG のわけ（`ng`）と適用式の名
+/// （`label` の `muted`）。Fc が塑性理論の式の適用範囲の外なら注記を添える。読めない欄があれば検定値は「—」で、
+/// ほかは出さない
+#[component]
+fn ResultBlock(outcome: BeamOutcome) -> Element {
+    let value = outcome.ratio_text();
+    let judgement = outcome.judgement();
+    let failure = match judgement {
+        Some(Judgement::Fail(failure)) => Some(failure.to_string()),
+        _ => None,
+    };
+    let formula = outcome.evaluation.as_ref().map(|ev| ev.formula().name());
+    let fc_note = outcome
+        .evaluation
+        .as_ref()
+        .and_then(Evaluation::fc_outside_range)
+        .map(|note| note.to_string());
+    rsx! {
+        Block {
+            Caption { "検定値" }
+            FigureVerdict { value, passes: judgement.map(Judgement::passes),
+                if let Some(failure) = failure {
+                    p { class: "text-label text-ng", {failure} }
+                }
+                if let Some(formula) = formula {
+                    p { class: "text-label text-muted", {formula} }
+                }
+            }
+            if let Some(note) = fc_note {
+                Notes {
+                    li { {note} }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Qsu = Qo ちょうどの検定値（計算核の +∞）は「∞」
+    #[test]
+    fn an_infinite_ratio_is_written_as_infinity() {
+        assert_eq!(ratio_text(f64::INFINITY), "∞");
+    }
+
+    /// 選択の欄の記号は選択肢の並びの位置から読み戻せる
+    #[test]
+    fn every_choice_symbol_reads_back_to_its_choice() {
+        for &kind in BeamBarKind::ALL {
+            assert_eq!(kind_of(beam_kind_symbol(kind)), kind);
+        }
+        for bar in bars() {
+            assert_eq!(stirrup_bar_of(bar_symbol(bar)), bar);
+        }
+        assert_eq!(
+            stirrup_bar_of(beam_bar_symbol("U13")),
+            StirrupBar::Ulbon(Ulbon::U13)
+        );
+        assert_eq!(deformed_bar_of(beam_bar_symbol("D25")), BarDesignation::D25);
+        for (ends, _, _) in ENDS {
+            assert_eq!(ends_of(beam_ends_symbol(ends)), ends);
+        }
+    }
+}
