@@ -171,13 +171,21 @@ $$\Delta = d_{\mathrm{b,max}} + 1.5 \, d_{\mathrm{b}}$$
 
 上端と下端のそれぞれで、主筋の断面積 $a_{\mathrm{t}}$、縁から主筋の重心まで $d_{\mathrm{t}}$、有効せい $d$ を求める。$a_1$ は主筋 1 本の断面積。
 
-$$a_{\mathrm{t}} = \left(n_1 + n_2\right) a_1, \quad d_{\mathrm{t}} = \frac{n_1 d_{\mathrm{t1}} + n_2 \left(d_{\mathrm{t1}} + \Delta\right)}{n_1 + n_2}, \quad d = D - d_{\mathrm{t}}$$
+$$a_{\mathrm{t}} = \left(n_1 + n_2\right) a_1$$
+
+$$d_{\mathrm{t}} = \frac{n_1 d_{\mathrm{t1}} + n_2 \left(d_{\mathrm{t1}} + \Delta\right)}{n_1 + n_2}$$
+
+$$d = D - d_{\mathrm{t}}$$
 
 ### 曲げ終局モーメント
 
 主筋の上限強度 $\sigma_{\mathrm{y}}$ とスラブ筋の上限強度 $\mathrm{s}\sigma_{\mathrm{y}}$ は、種類の F に上限強度の倍率 $\alpha$ を掛けた値。
 
-$$\sigma_{\mathrm{y}} = F \alpha, \quad \mathrm{s}\sigma_{\mathrm{y}} = F_{\mathrm{s}} \alpha_{\mathrm{s}}, \quad d_{\mathrm{s}} = D - s_{\mathrm{d}}$$
+$$\sigma_{\mathrm{y}} = F \alpha$$
+
+$$\mathrm{s}\sigma_{\mathrm{y}} = F_{\mathrm{s}} \alpha_{\mathrm{s}}$$
+
+$$d_{\mathrm{s}} = D - s_{\mathrm{d}}$$
 
 $$M_{\mathrm{u}\text{上}} = 0.9 \left(a_{\mathrm{t},\text{上}} \, \sigma_{\mathrm{y}} \, d_{\text{上}} + a_{\mathrm{s}} \, \mathrm{s}\sigma_{\mathrm{y}} \, d_{\mathrm{s}}\right)$$
 
@@ -189,7 +197,9 @@ $$M_{\mathrm{u}\text{下}} = 0.9 \, a_{\mathrm{t},\text{下}} \, \sigma_{\mathrm
 
 ### 曲げ終局時のせん断力
 
-$$\text{両端} \quad Q_{\mathrm{d,Mu}} = \frac{M_{\mathrm{u}\text{上}} + M_{\mathrm{u}\text{下}}}{L}, \qquad \text{ピン} \quad Q_{\mathrm{d,Mu}} = \frac{\max\left(M_{\mathrm{u}\text{上}}, M_{\mathrm{u}\text{下}}\right)}{L}$$
+$$\text{両端} \quad Q_{\mathrm{d,Mu}} = \frac{M_{\mathrm{u}\text{上}} + M_{\mathrm{u}\text{下}}}{L}$$
+
+$$\text{ピン} \quad Q_{\mathrm{d,Mu}} = \frac{\max\left(M_{\mathrm{u}\text{上}}, M_{\mathrm{u}\text{下}}\right)}{L}$$
 
 ## 5 せん断終局強度
 
@@ -214,39 +224,71 @@ $$\text{両端} \quad Q_{\mathrm{d,Mu}} = \frac{M_{\mathrm{u}\text{上}} + M_{\m
 
 $a_{\mathrm{w}}$ はあばら筋 1 本の断面積、$d_{\mathrm{w,max}}$ はあばら筋の最外径、$\varphi_1$ は主筋の周長。
 
-$$\Sigma a_{\mathrm{w}} = n_{\mathrm{w}} a_{\mathrm{w}}, \quad p_{\mathrm{w}} = \frac{\Sigma a_{\mathrm{w}}}{b x}, \quad \Sigma\varphi_1 = N_1 \varphi_1, \quad \Sigma\varphi_2 = N_2 \varphi_1$$
+$$\Sigma a_{\mathrm{w}} = n_{\mathrm{w}} a_{\mathrm{w}}$$
+
+$$p_{\mathrm{w}} = \frac{\Sigma a_{\mathrm{w}}}{b x}$$
+
+$$\Sigma\varphi_1 = N_1 \varphi_1$$
+
+$$\Sigma\varphi_2 = N_2 \varphi_1$$
 
 ### トラス・アーチの式
 
 $\sigma_{\mathrm{wy}}$ はあばら筋の種類の F。$R_{\mathrm{p}} = 0.02$ は部材角。
 
-$$b_{\mathrm{e}} = b - 2 d_{\mathrm{cs}} + d_{\mathrm{b,max}} + d_{\mathrm{w,max}}, \quad j_{\mathrm{e}} = D - d_{\mathrm{t1},\text{上}} - d_{\mathrm{t1},\text{下}} + d_{\mathrm{b,max}} + d_{\mathrm{w,max}}, \quad p_{\mathrm{we}} = \frac{\Sigma a_{\mathrm{w}}}{b_{\mathrm{e}} x}$$
+$$b_{\mathrm{e}} = b - 2 d_{\mathrm{cs}} + d_{\mathrm{b,max}} + d_{\mathrm{w,max}}$$
 
-$$\mu = 2 - 20 R_{\mathrm{p}}, \quad \nu = \left(1 - 20 R_{\mathrm{p}}\right)\left(0.7 - \frac{F_{\mathrm{c}}}{200}\right)$$
+$$j_{\mathrm{e}} = D - d_{\mathrm{t1},\text{上}} - d_{\mathrm{t1},\text{下}} + d_{\mathrm{b,max}} + d_{\mathrm{w,max}}$$
 
-$$N_{\mathrm{s}} = n_{\mathrm{w}} - 2, \quad b_{\mathrm{s}} = \frac{b_{\mathrm{e}}}{N_{\mathrm{s}} + 1}, \quad \lambda = 1 - \frac{x}{2 j_{\mathrm{e}}} - \frac{b_{\mathrm{s}}}{4 j_{\mathrm{e}}}$$
+$$p_{\mathrm{we}} = \frac{\Sigma a_{\mathrm{w}}}{b_{\mathrm{e}} x}$$
+
+$$\mu = 2 - 20 R_{\mathrm{p}}$$
+
+$$\nu = \left(1 - 20 R_{\mathrm{p}}\right)\left(0.7 - \frac{F_{\mathrm{c}}}{200}\right)$$
+
+$$N_{\mathrm{s}} = n_{\mathrm{w}} - 2$$
+
+$$b_{\mathrm{s}} = \frac{b_{\mathrm{e}}}{N_{\mathrm{s}} + 1}$$
+
+$$\lambda = 1 - \frac{x}{2 j_{\mathrm{e}}} - \frac{b_{\mathrm{s}}}{4 j_{\mathrm{e}}}$$
 
 1 段目の付着強度 $\tau_{\mathrm{bu1}}$ は、割裂線長さ比 $b_{\mathrm{i}}$ とあばら筋の効き $k_{\mathrm{st1}}$ から求める。
 
-$$b_{\mathrm{si1}} = \frac{b - N_1 d_{\mathrm{b}}}{N_1 d_{\mathrm{b}}}, \quad b_{\mathrm{ci1}} = \frac{\sqrt{2} \left(d_{\mathrm{cs}} + d_{\mathrm{t1}} - d_{\mathrm{b}}\right)}{d_{\mathrm{b}}}, \quad b_{\mathrm{i}} = \min\left(b_{\mathrm{si1}}, b_{\mathrm{ci1}}\right)$$
+$$b_{\mathrm{si1}} = \frac{b - N_1 d_{\mathrm{b}}}{N_1 d_{\mathrm{b}}}$$
 
-$$k_{\mathrm{st1}} = \begin{cases} \left(56 + 47 \dfrac{n_{\mathrm{w}}}{N_1}\right)\left(b_{\mathrm{si1}} + 1\right) p_{\mathrm{w}} & b_{\mathrm{ci1}} \geqq b_{\mathrm{si1}} \\[1ex] \dfrac{146 \, a_{\mathrm{w}}}{d_{\mathrm{b}} x} & b_{\mathrm{ci1}} < b_{\mathrm{si1}} \end{cases}$$
+$$b_{\mathrm{ci1}} = \frac{\sqrt{2} \left(d_{\mathrm{cs}} + d_{\mathrm{t1}} - d_{\mathrm{b}}\right)}{d_{\mathrm{b}}}$$
+
+$$b_{\mathrm{i}} = \min\left(b_{\mathrm{si1}}, b_{\mathrm{ci1}}\right)$$
+
+$$k_{\mathrm{st1}} = \left(56 + 47 \frac{n_{\mathrm{w}}}{N_1}\right)\left(b_{\mathrm{si1}} + 1\right) p_{\mathrm{w}} \qquad \left(b_{\mathrm{ci1}} \geqq b_{\mathrm{si1}}\right)$$
+
+$$k_{\mathrm{st1}} = \frac{146 \, a_{\mathrm{w}}}{d_{\mathrm{b}} x} \qquad \left(b_{\mathrm{ci1}} < b_{\mathrm{si1}}\right)$$
 
 $$\tau_{\mathrm{bu1}} = \left(0.086 \, b_{\mathrm{i}} + 0.11\right) \sqrt{F_{\mathrm{c}}} + k_{\mathrm{st1}}$$
 
 2 段目があれば（$N_2 > 0$）2 段目の付着強度 $\tau_{\mathrm{bu2}}$ を足す。$N_2 = 0$ なら $\tau_{\mathrm{bu2}} = 0$。
 
-$$b_{\mathrm{si2}} = \frac{b - N_2 d_{\mathrm{b}}}{N_2 d_{\mathrm{b}}}, \quad k_{\mathrm{st2}} = 103 \left(b_{\mathrm{si2}} + 1\right) p_{\mathrm{w}}, \quad \tau_{\mathrm{bu2}} = 0.6 \left\{\left(0.086 \, b_{\mathrm{si2}} + 0.11\right) \sqrt{F_{\mathrm{c}}} + k_{\mathrm{st2}}\right\}$$
+$$b_{\mathrm{si2}} = \frac{b - N_2 d_{\mathrm{b}}}{N_2 d_{\mathrm{b}}}$$
+
+$$k_{\mathrm{st2}} = 103 \left(b_{\mathrm{si2}} + 1\right) p_{\mathrm{w}}$$
+
+$$\tau_{\mathrm{bu2}} = 0.6 \left\{\left(0.086 \, b_{\mathrm{si2}} + 0.11\right) \sqrt{F_{\mathrm{c}}} + k_{\mathrm{st2}}\right\}$$
 
 $$T_{\mathrm{x}} = \left(1 - 10 R_{\mathrm{p}}\right)\left(\tau_{\mathrm{bu1}} \Sigma\varphi_1 + \tau_{\mathrm{bu2}} \Sigma\varphi_2\right)$$
 
 アーチ機構の圧縮束の角度 $\tan\theta$ は、$L/D$ で式が分かれる。
 
-$$\tan\theta = \begin{cases} \dfrac{0.9 D}{2 L} & L/D \geqq 1.5 \\[1ex] \dfrac{\sqrt{L^2 + D^2} - L}{D} & L/D < 1.5 \end{cases}$$
+$$\tan\theta = \frac{0.9 D}{2 L} \qquad \left(L/D \geqq 1.5\right)$$
+
+$$\tan\theta = \frac{\sqrt{L^2 + D^2} - L}{D} \qquad \left(L/D < 1.5\right)$$
 
 $$V_{\mathrm{u1}} = \mu \, p_{\mathrm{we}} \sigma_{\mathrm{wy}} b_{\mathrm{e}} j_{\mathrm{e}} + \left(\nu F_{\mathrm{c}} - \frac{5 \, p_{\mathrm{we}} \sigma_{\mathrm{wy}}}{\lambda}\right) \frac{b D}{2} \tan\theta$$
 
-$$V_{\mathrm{u2}} = \frac{\lambda \nu F_{\mathrm{c}} + p_{\mathrm{we}} \sigma_{\mathrm{wy}}}{3} b_{\mathrm{e}} j_{\mathrm{e}}, \quad V_{\mathrm{u3}} = \frac{\lambda \nu F_{\mathrm{c}}}{2} b_{\mathrm{e}} j_{\mathrm{e}}, \quad V_{\mathrm{u}} = \min\left(V_{\mathrm{u1}}, V_{\mathrm{u2}}, V_{\mathrm{u3}}\right)$$
+$$V_{\mathrm{u2}} = \frac{\lambda \nu F_{\mathrm{c}} + p_{\mathrm{we}} \sigma_{\mathrm{wy}}}{3} b_{\mathrm{e}} j_{\mathrm{e}}$$
+
+$$V_{\mathrm{u3}} = \frac{\lambda \nu F_{\mathrm{c}}}{2} b_{\mathrm{e}} j_{\mathrm{e}}$$
+
+$$V_{\mathrm{u}} = \min\left(V_{\mathrm{u1}}, V_{\mathrm{u2}}, V_{\mathrm{u3}}\right)$$
 
 $$V_{\mathrm{bu}} = T_{\mathrm{x}} j_{\mathrm{e}} + \left(\nu F_{\mathrm{c}} - \frac{2.5 \, T_{\mathrm{x}}}{\lambda b_{\mathrm{e}}}\right) \frac{b D}{2} \tan\theta$$
 
@@ -258,23 +300,47 @@ $$Q_{\mathrm{su}} = \min\left(V_{\mathrm{u}}, V_{\mathrm{bu}}\right)$$
 
 $\sigma_{\mathrm{wy}}$ は、σwy の上書きがあればその値、無ければあばら筋の種類の F（SPR785 は 785、UB1275 は 1275）を $25 F_{\mathrm{c}}$ で頭打ちした値。$p_{\mathrm{w}}$ は 0.2%〜1.2% に収めて $p_{\mathrm{w}}'$ にする。
 
-$$\sigma_{\mathrm{wy}} = \min\left(\sigma_{\mathrm{wy0}}, 25 F_{\mathrm{c}}\right), \quad p_{\mathrm{w}}' = \min\left(\max\left(p_{\mathrm{w}}, 0.002\right), 0.012\right)$$
+$$\sigma_{\mathrm{wy}} = \min\left(\sigma_{\mathrm{wy0}}, 25 F_{\mathrm{c}}\right)$$
 
-$$\nu = \nu_{\mathrm{a}} \left(1 - \frac{F_{\mathrm{c}}}{140}\right), \quad p_{\mathrm{w}}\sigma_{\mathrm{wy}} = \min\left(p_{\mathrm{w}}' \sigma_{\mathrm{wy}}, \frac{\nu F_{\mathrm{c}}}{2}\right), \quad k_2 = \min\left(\frac{2 \, p_{\mathrm{w}}\sigma_{\mathrm{wy}}}{\nu F_{\mathrm{c}}}, 1\right)$$
+$$p_{\mathrm{w}}' = \min\left(\max\left(p_{\mathrm{w}}, 0.002\right), 0.012\right)$$
 
-$$j_{\mathrm{t}} = D - d_{\mathrm{t}} - d_{\mathrm{t}}', \quad C_{\mathrm{s}} = d_{\mathrm{cs}} - \frac{d_{\mathrm{b}}}{2}, \quad C_{\mathrm{b}} = d_{\mathrm{t1}} - \frac{d_{\mathrm{b}}}{2}$$
+$$\nu = \nu_{\mathrm{a}} \left(1 - \frac{F_{\mathrm{c}}}{140}\right)$$
+
+$$p_{\mathrm{w}}\sigma_{\mathrm{wy}} = \min\left(p_{\mathrm{w}}' \sigma_{\mathrm{wy}}, \frac{\nu F_{\mathrm{c}}}{2}\right)$$
+
+$$k_2 = \min\left(\frac{2 \, p_{\mathrm{w}}\sigma_{\mathrm{wy}}}{\nu F_{\mathrm{c}}}, 1\right)$$
+
+$$j_{\mathrm{t}} = D - d_{\mathrm{t}} - d_{\mathrm{t}}'$$
+
+$$C_{\mathrm{s}} = d_{\mathrm{cs}} - \frac{d_{\mathrm{b}}}{2}$$
+
+$$C_{\mathrm{b}} = d_{\mathrm{t1}} - \frac{d_{\mathrm{b}}}{2}$$
 
 割裂線長さ比は並び $b_{\mathrm{si}}$、隅 $b_{\mathrm{ci}}$、V 字 $b_{\mathrm{vi}}$ の最小。同じ値なら $b_{\mathrm{ci}}$、$b_{\mathrm{si}}$、$b_{\mathrm{vi}}$ の順に当てる。
 
-$$b_{\mathrm{si}} = \frac{b}{N_1 d_{\mathrm{b}}} - 1, \quad b_{\mathrm{ci}} = \sqrt{2} \left(\frac{C_{\mathrm{s}} + C_{\mathrm{b}}}{d_{\mathrm{b}}} + 1\right) - 1, \quad b_{\mathrm{vi}} = \sqrt{3} \left(\frac{2 \min\left(C_{\mathrm{s}}, C_{\mathrm{b}}\right)}{d_{\mathrm{b}}} + 1\right)$$
+$$b_{\mathrm{si}} = \frac{b}{N_1 d_{\mathrm{b}}} - 1$$
+
+$$b_{\mathrm{ci}} = \sqrt{2} \left(\frac{C_{\mathrm{s}} + C_{\mathrm{b}}}{d_{\mathrm{b}}} + 1\right) - 1$$
+
+$$b_{\mathrm{vi}} = \sqrt{3} \left(\frac{2 \min\left(C_{\mathrm{s}}, C_{\mathrm{b}}\right)}{d_{\mathrm{b}}} + 1\right)$$
 
 $$b_{\mathrm{i}} = \min\left(b_{\mathrm{ci}}, b_{\mathrm{si}}, b_{\mathrm{vi}}\right)$$
 
-$$h = \begin{cases} \sqrt{2} & b_{\mathrm{i}} = b_{\mathrm{ci}} \\[1ex] 1 + \dfrac{0.85 \left(\min\left(n_{\mathrm{w}}, 4\right) - 2\right)}{N_1} & b_{\mathrm{i}} = b_{\mathrm{si}} \\[1ex] 0 & b_{\mathrm{i}} = b_{\mathrm{vi}} \end{cases}$$
+付着の横補強の係数 $h$ は、$b_{\mathrm{i}}$ に当たった割裂線長さ比で決まる。
 
-$$\tau_{\mathrm{b}} = k_0 \left(0.0961 \, b_{\mathrm{i}} + 0.134 + 7.8 \, h \frac{b}{N d_{\mathrm{b}}} p_{\mathrm{w,b}}\right) \sqrt{F_{\mathrm{c}}}, \quad k_0 = 1$$
+$$h = \sqrt{2} \quad \left(b_{\mathrm{i}} = b_{\mathrm{ci}}\right)$$
 
-$$k_3 = \frac{2 \tau_{\mathrm{b}} \Sigma\psi}{b \nu F_{\mathrm{c}}}, \quad k_1 = \frac{1}{2} \left(\sqrt{\left(\frac{L}{D}\right)^2 + 1} - \frac{L}{D}\right)$$
+$$h = 1 + \frac{0.85 \left(\min\left(n_{\mathrm{w}}, 4\right) - 2\right)}{N_1} \quad \left(b_{\mathrm{i}} = b_{\mathrm{si}}\right)$$
+
+$$h = 0 \quad \left(b_{\mathrm{i}} = b_{\mathrm{vi}}\right)$$
+
+$$\tau_{\mathrm{b}} = k_0 \left(0.0961 \, b_{\mathrm{i}} + 0.134 + 7.8 \, h \frac{b}{N d_{\mathrm{b}}} p_{\mathrm{w,b}}\right) \sqrt{F_{\mathrm{c}}}$$
+
+- 付着強度の係数 $k_0 = 1$
+
+$$k_3 = \frac{2 \tau_{\mathrm{b}} \Sigma\psi}{b \nu F_{\mathrm{c}}}$$
+
+$$k_1 = \frac{1}{2} \left(\sqrt{\left(\frac{L}{D}\right)^2 + 1} - \frac{L}{D}\right)$$
 
 $$Q_{\mathrm{SU}} = b j_{\mathrm{t}} \, p_{\mathrm{w}}\sigma_{\mathrm{wy}} + k_1 \left(1 - k_2\right) b D \nu F_{\mathrm{c}}$$
 
@@ -305,8 +371,9 @@ UB と SPR で違うのは次の 5 つ。
 
 ### 検定値
 
-$$\text{検定値} = \frac{n \, Q_{\mathrm{d,Mu}}}{Q_{\mathrm{su}} - Q_{\mathrm{o}}}, \quad n = 1.2$$
+$$\text{検定値} = \frac{n \, Q_{\mathrm{d,Mu}}}{Q_{\mathrm{su}} - Q_{\mathrm{o}}}$$
 
+- 割増係数 $n = 1.2$
 - 計算書には、必要な Qsu $Q_{\mathrm{su},\text{必要}} = n \, Q_{\mathrm{d,Mu}} + Q_{\mathrm{o}}$ も書く
 - $Q_{\mathrm{su}} = Q_{\mathrm{o}}$ ちょうどなら検定値は ∞
 - $Q_{\mathrm{su}} < Q_{\mathrm{o}}$ なら検定値は負
@@ -334,14 +401,15 @@ $$\text{検定値} = \frac{n \, Q_{\mathrm{d,Mu}}}{Q_{\mathrm{su}} - Q_{\mathrm{
 
 梁 A は、$a_{\mathrm{s}} = 2 \times 127 \times 1000/200 = 1270$ mm²、Mu上 1270 kN·m、Mu下 649.5 kN·m、Qd_Mu 319.8 kN、側は下端（主筋の少ない側）、pw 0.508%。
 
-| 梁 | A から替えた欄 | 適用式 | 2 つの強度（kN） | Qsu（kN） | 決定 | 検定値 | 判定 |
-|---|---|---|---|---:|---|---:|---|
-| A | — | トラス・アーチの式 | Vu 834、Vbu 871.9 | 834 | Vu | 0.523 | OK |
-| B | あばら筋 SPR785、脚数 4 | 塑性理論の式（SPR） | Q_SU 2091、Q_BU 1391 | 1391 | Q_BU | 0.298 | OK |
-| C | あばら筋 UB1275 U13、ピッチ 75 | 塑性理論の式（UB） | Q_SU 2004、Q_BU 1123 | 1123 | Q_BU | 0.376 | OK |
-| D | ピン、L 1000 | トラス・アーチの式 | Vu 797.4、Vbu 966.1 | 797.4 | Vu | 2.185 | NG（検定値 > 1） |
-| E | Qo 2000 | トラス・アーチの式 | Vu 834、Vbu 871.9 | 834 | Vu | -0.329 | NG（Qsu ≦ Qo） |
+| 梁 | A から替えた欄 | 2 つの強度（kN） | Qsu（kN） | 決定 | 検定値 | 判定 |
+|---|---|---|---:|---|---:|---|
+| A | — | Vu 834、Vbu 871.9 | 834 | Vu | 0.523 | OK |
+| B | あばら筋 SPR785、脚数 4 | Q_SU 2091、Q_BU 1391 | 1391 | Q_BU | 0.298 | OK |
+| C | あばら筋 UB1275 U13、ピッチ 75 | Q_SU 2004、Q_BU 1123 | 1123 | Q_BU | 0.376 | OK |
+| D | ピン、L 1000 | Vu 797.4、Vbu 966.1 | 797.4 | Vu | 2.185 | NG（検定値 > 1） |
+| E | Qo 2000 | Vu 834、Vbu 871.9 | 834 | Vu | -0.329 | NG（Qsu ≦ Qo） |
 
+- 適用式は B が塑性理論の式（SPR）、C が塑性理論の式（UB）、ほかはトラス・アーチの式
 - C の $\sigma_{\mathrm{wy}}$ は UB1275 の F 1275 が $25 F_{\mathrm{c}} = 900$ で頭打ちになる
 - D はピンなので Qd_Mu = Mu上/L = 1270 kN で、$L/D = 1.25 < 1.5$
 
@@ -384,7 +452,7 @@ $$\text{検定値} = \frac{n \, Q_{\mathrm{d,Mu}}}{Q_{\mathrm{su}} - Q_{\mathrm{
 1 段目の上限本数（1 段目上限）で、上端と下端の 1 段目を満杯にする。
 
 - 2 段目は上端と下端の本数の差を保ち、少ない方が 0 の組から、両方を 1 本ずつ増やす。どちらかが上限本数を超える手前まで
-- 満たす候補のうち、本数の最も多い候補を選ぶ。主筋を増やすと Qd_Mu が上がり検定値が増えるので、満たす候補は並びの先にまとまる
+- 満たす候補のうち、本数の最も多い候補を選ぶ。主筋を増やすと Qd_Mu が上がり、検定値が増えるため
 - 候補の名は「上端 6+4・下端 6+2」（1 段目+2 段目）
 
 ### 止める場合
@@ -393,7 +461,7 @@ $$\text{検定値} = \frac{n \, Q_{\mathrm{d,Mu}}}{Q_{\mathrm{su}} - Q_{\mathrm{
 
 | 決めるもの | 止める入力 |
 |---|---|
-| どれも | 目標値が 0 以下か、数でない（目標値の欄にわけを出す） |
+| どれも | 目標値が 0 以下か、有限の数でない（目標値の欄にわけを出す） |
 | あばら筋 | 上端と下端の 1 段目の本数が違う |
 | あばら筋 | 1 段目の本数が 2 より少ない |
 | 主筋 | 1 段目上限が空欄 |
@@ -460,7 +528,9 @@ $$\text{検定値} = \frac{n \, Q_{\mathrm{d,Mu}}}{Q_{\mathrm{su}} - Q_{\mathrm{
 
 主筋のあきは 2 本以上の段ごとに求める。$d_{\mathrm{b,max}}$ は主筋の最外径、粗骨材の最大寸法は 20 mm とする。
 
-$$\text{あき} = \frac{b - 2 d_{\mathrm{cs}}}{\text{本数} - 1} - d_{\mathrm{b,max}}, \quad \text{必要なあき} = \max\left(1.5 \, d_{\mathrm{b}}, 1.25 \times 20, 25\right)$$
+$$\text{あき} = \frac{b - 2 d_{\mathrm{cs}}}{\text{本数} - 1} - d_{\mathrm{b,max}}$$
+
+$$\text{必要なあき} = \max\left(1.5 \, d_{\mathrm{b}}, 1.25 \times 20, 25\right)$$
 
 ### 計算の段
 
