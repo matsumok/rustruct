@@ -1,6 +1,6 @@
 //! 計算書の式の木（`report`）。期待値は手で解いた値と、手で書いた式の文字。
 
-use rustruct_types::report::{Check, Expr, Relation, Row, Stage, Step, Symbol};
+use rustruct_types::report::{Check, Expr, Relation, Row, Stage, Step, Symbol, Verdict};
 use rustruct_types::rounding::{Mode, Rounding};
 
 /// 数をそのまま書く（Rust の `{}`。2 は「2」、0.5 は「0.5」）
@@ -231,4 +231,27 @@ fn stage_keeps_its_rows_in_order() {
         stage.rows.as_slice(),
         [Row::Step(_), Row::Check(_), Row::Note(_)]
     ));
+}
+
+/// 判定の結論の行は、名前と可否と否のわけを持つ。可否は渡したまま（両辺から求めない）
+#[test]
+fn a_verdict_keeps_its_name_outcome_and_reason() {
+    let pass = Verdict::pass("判定");
+    assert_eq!(pass.name(), "判定");
+    assert!(pass.passes());
+    assert_eq!(pass.reason(), None);
+    let fail = Verdict::fail("判定", "検定値 > 1");
+    assert!(!fail.passes());
+    assert_eq!(fail.reason(), Some("検定値 > 1"));
+}
+
+/// 答えの行の印は、付けた行だけが持つ。値と式は変わらない
+#[test]
+fn a_step_is_a_result_only_when_marked() {
+    let step = Step::new("検定値", Expr::num(0.5));
+    assert!(!step.is_result());
+    let result = step.clone().as_result();
+    assert!(result.is_result());
+    assert_eq!(result.value(), step.value());
+    assert_eq!(result.expr(), step.expr());
 }

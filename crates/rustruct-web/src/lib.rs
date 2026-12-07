@@ -82,6 +82,9 @@ mod shell;
 /// ページの中身: トップ、ページの一覧、下層ページの枠、まだ中身の無いページ。
 mod page;
 
+/// 梁のせん断保証設計の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use beam_shear::render_beam_report;
 pub use beam_shear::{
     BeamField, BeamInputs, BeamOutcome, InverseField, InverseInputs, InverseOutcome, InverseState,
     beam_bar_symbol, beam_ends_symbol, beam_kind_symbol, take_candidate, unknown_symbol,

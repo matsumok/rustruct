@@ -14,7 +14,7 @@ use rustruct_calc::beam_shear::{
 };
 use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, StirrupBar, Ulbon};
 use rustruct_types::quantity::{Force, Length, Stress};
-use rustruct_types::report::Row;
+use rustruct_types::report::{Row, Step, Verdict};
 
 /// 元の計算との相対の許容
 const TOLERANCE: f64 = 1e-12;
@@ -86,7 +86,8 @@ fn assert_case(actual: Evaluation, expected: Expected) {
     assert_report_agrees(&actual);
 }
 
-/// 計算書の段は 5 つで仕様の順。判定の行は判定の結果を書き、Qsu と Qd_Mu と検定値の行は返す値と同じ
+/// 計算書の段は 5 つで仕様の順。判定の行は検定値の段の最後の 1 つで判定の結果を書き（注記には書かない）、答えの行は
+/// 検定値の行だけ。スラブ筋の断面積・Qsu・Qd_Mu・検定値の行は返す値と同じ
 fn assert_report_agrees(evaluation: &Evaluation) {
     let names: Vec<&str> = evaluation
         .stages()
@@ -106,10 +107,49 @@ fn assert_report_agrees(evaluation: &Evaluation) {
             _ => None,
         })
         .collect();
+    let verdicts: Vec<&Verdict> = evaluation
+        .stages()
+        .iter()
+        .flat_map(|s| &s.rows)
+        .filter_map(|row| match row {
+            Row::Verdict(verdict) => Some(verdict),
+            _ => None,
+        })
+        .collect();
+    let judgement = evaluation.judgement();
+    let reason = match judgement {
+        Judgement::Pass => None,
+        Judgement::Fail(failure) => Some(failure.to_string()),
+    };
+    assert_eq!(verdicts.len(), 1, "判定の行は 1 つ");
+    assert_eq!(verdicts[0].passes(), judgement.passes());
+    assert_eq!(verdicts[0].reason(), reason.as_deref());
     assert!(
-        notes.contains(&format!("判定: {}", evaluation.judgement()).as_str()),
-        "{notes:?}"
+        matches!(
+            evaluation.stages().last().and_then(|s| s.rows.last()),
+            Some(Row::Verdict(_))
+        ),
+        "判定の行は検定値の段の最後"
     );
+    assert!(
+        !notes.iter().any(|note| note.starts_with("判定")),
+        "判定は注記に書かない: {notes:?}"
+    );
+    let results: Vec<&Step> = evaluation
+        .stages()
+        .iter()
+        .flat_map(|s| &s.rows)
+        .filter_map(|row| match row {
+            Row::Step(step) if step.is_result() => Some(step),
+            _ => None,
+        })
+        .collect();
+    if evaluation.ratio().is_finite() {
+        assert_eq!(results.len(), 1, "答えの行は検定値の 1 つ");
+        assert_eq!(results[0].value(), evaluation.ratio());
+    } else {
+        assert!(results.is_empty(), "検定値が ∞ なら答えの行は無い");
+    }
     assert!(
         !evaluation
             .stages()
@@ -146,6 +186,11 @@ fn assert_report_agrees(evaluation: &Evaluation) {
     if evaluation.ratio().is_finite() {
         assert_eq!(value("検定値", "検定値"), evaluation.ratio());
     }
+    assert_eq!(
+        value("スラブ筋の断面積", "スラブ筋の断面積"),
+        evaluation.slab_area().as_mm2(),
+        "計算書のスラブ筋の断面積"
+    );
     assert_eq!(
         notes.contains(&"Fc が塑性理論の式の適用範囲（21〜60 N/mm²）の外。その Fc のまま式を使う"),
         evaluation.fc_outside_range().is_some()
