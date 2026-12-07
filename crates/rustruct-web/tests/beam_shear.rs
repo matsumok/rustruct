@@ -203,12 +203,12 @@ fn a_field_out_of_range_names_its_reason_in_its_group_and_hides_the_result() {
     }
 }
 
-/// 本文のうち結果（見出し「検定値」から逆算の見出しの手前まで）。入力の組の注記にも適用式の名があり、逆算の
-/// 候補の表にも検定値の列があるので、結果だけを見る
+/// 本文のうち結果（見出し「検定値」から、次の途中の値の見出しの手前まで）。入力の組の注記にも適用式の名があり、
+/// 逆算の候補の表にも検定値の列があるので、結果だけを見る
 fn result_of(text: &str) -> &str {
     let start = text.find("検定値").expect("結果の見出しが無い");
     let end = text[start..]
-        .find(INVERSE_HEADING)
+        .find(INTERMEDIATE_HEADING)
         .map_or(text.len(), |at| start + at);
     &text[start..end]
 }
@@ -826,4 +826,230 @@ fn adopting_a_repicked_candidate_writes_its_fields_and_ratio() {
             candidate.name
         );
     }
+}
+
+// 途中の値（Issue #268）。期待値は仕様 #253 の受け入れの条件の A〜C の値（元の計算の値）と、pw は Tool の表の断面積
+// から手で求めた値。表示は有効 4 桁（`rounding::REPORT_VALUE`、計算書の途中の行と同じ）
+
+use numerus::significant;
+use rustruct_calc::beam_shear::{Evaluation, Governing, Side, Strength, rounding};
+
+/// 途中の値の表の見出し
+const INTERMEDIATE_HEADING: &str = "途中の値";
+
+/// 途中の値の表の 1 行の見え方: 行の名、値の字（小数点を揃える数字幅の空白は除く）、印の字
+#[derive(Debug, PartialEq)]
+struct Line {
+    name: String,
+    value: String,
+    mark: String,
+}
+
+fn line(name: &str, value: &str, mark: &str) -> Line {
+    Line {
+        name: name.into(),
+        value: value.into(),
+        mark: mark.into(),
+    }
+}
+
+/// 途中の値の一まとまり（見出しが「途中の値」の `section`）
+fn intermediate_block(html: &str) -> &str {
+    let blocks: Vec<&str> = rustruct_web::markup::elements(element(html, "main"), "section")
+        .into_iter()
+        .filter(|block| text_of(element(block, "h2")) == INTERMEDIATE_HEADING)
+        .collect();
+    assert_eq!(blocks.len(), 1, "途中の値の一まとまりが 1 つでない: {html}");
+    blocks[0]
+}
+
+/// 途中の値の表の本体の行。列は名・値・印
+fn intermediate_lines(change: impl FnOnce(&mut BeamInputs)) -> Vec<Line> {
+    let html = render_path_with("/tools/beam-shear", inputs(change));
+    rustruct_web::markup::elements(element(intermediate_block(&html), "tbody"), "tr")
+        .into_iter()
+        .map(|row| {
+            let cells = rustruct_web::markup::elements(row, "td");
+            assert_eq!(cells.len(), 3, "列が名・値・印でない: {row}");
+            Line {
+                name: text_of(cells[0]),
+                value: text_of(cells[1]).replace('\u{2007}', ""),
+                mark: text_of(cells[2]),
+            }
+        })
+        .collect()
+}
+
+/// A（トラス・アーチの式）: Mu上 1269.54608625 → 1,270、Mu下 649.54305 → 649.5、Qd_Mu 319.848189375 → 319.8、
+/// 側 下端、pw 2·127/(500·100) = 0.00508 → 0.005080、Vu 834.0428256959989 → 834.0 が Vbu 871.8646501856482 → 871.9
+/// 以下なので Vu に「決定」、Qsu 834.0、Qo 100.0
+#[test]
+fn a_shows_the_values_on_the_way_with_vu_governing() {
+    assert_eq!(
+        intermediate_lines(|_| {}),
+        [
+            line("Mu上（kN·m）", "1,270", ""),
+            line("Mu下（kN·m）", "649.5", ""),
+            line("Qd_Mu（kN）", "319.8", ""),
+            line("側", "下端", ""),
+            line("pw", "0.005080", ""),
+            line("Vu（kN）", "834.0", "決定"),
+            line("Vbu（kN）", "871.9", ""),
+            line("Qsu（kN）", "834.0", ""),
+            line("Qo（kN）", "100.0", ""),
+        ]
+    );
+}
+
+/// B（SPR785 4 本）: Q_SU 2090.6339999999996 → 2,091、Q_BU 1390.565065551604 → 1,391 で小さい Q_BU に「決定」。
+/// pw 4·127/(500·100) = 0.01016
+#[test]
+fn b_shows_q_su_and_q_bu_with_q_bu_governing() {
+    assert_eq!(
+        intermediate_lines(b)[4..8],
+        [
+            line("pw", "0.01016", ""),
+            line("Q_SU（kN）", "2,091", ""),
+            line("Q_BU（kN）", "1,391", "決定"),
+            line("Qsu（kN）", "1,391", ""),
+        ]
+    );
+}
+
+/// C（UB1275 U13 @75）: Q_SU 2003.705278683286 → 2,004、Q_BU 1122.9013552725023 → 1,123 で小さい Q_BU に「決定」。
+/// pw 2·125/(500·75) = 0.0066666… → 0.006667
+#[test]
+fn c_shows_q_su_and_q_bu_with_q_bu_governing() {
+    assert_eq!(
+        intermediate_lines(c)[4..8],
+        [
+            line("pw", "0.006667", ""),
+            line("Q_SU（kN）", "2,004", ""),
+            line("Q_BU（kN）", "1,123", "決定"),
+            line("Qsu（kN）", "1,123", ""),
+        ]
+    );
+}
+
+/// 計算核の値を有効 4 桁で書いた字
+fn shown_value(value: f64) -> String {
+    significant(rounding::REPORT_VALUE.apply(value), 4)
+}
+
+/// 表の値と印は、同じ入力の計算核の `Evaluation` の値と決定のまま。計算核には作った入力 A を同じように変えて渡す
+/// （名称はページの初期値の「G1」）
+#[test]
+fn the_values_on_the_way_are_the_evaluation_values() {
+    type Change = fn(&mut BeamInputs);
+    type Same = fn(&mut BeamInput);
+    let cases: [(&str, Change, Same); 4] = [
+        ("A", |_| {}, |_| {}),
+        ("B", b, |a| {
+            a.stirrups.kind = BeamBarKind::Spr785;
+            a.stirrups.legs = 4.0;
+        }),
+        ("C", c, |a| {
+            a.stirrups.kind = BeamBarKind::Ub1275;
+            a.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
+            a.stirrups.pitch = Length::mm(75.0);
+        }),
+        ("D", d, |a| {
+            a.ends = Ends::Pinned;
+            a.span = Length::mm(1000.0);
+        }),
+    ];
+    for (name, change, same) in cases {
+        let mut beam = input::input_a();
+        beam.name = "G1".into();
+        same(&mut beam);
+        let core = evaluate(&beam.check().expect("作った入力は範囲の中"));
+        let page = BeamOutcome::from_inputs(&inputs(change));
+        assert_eq!(page.evaluation.as_ref(), Some(&core), "{name}");
+        assert_eq!(intermediate_lines(change), expected_lines(&core), "{name}");
+    }
+}
+
+/// `Evaluation` から組んだ、表に出るはずの行
+fn expected_lines(core: &Evaluation) -> Vec<Line> {
+    let side = match core.side() {
+        Side::Top => "上端",
+        Side::Bottom => "下端",
+    };
+    let strengths = match core.strength() {
+        Strength::TrussArch { vu, vbu } => [(Governing::Vu, vu), (Governing::Vbu, vbu)],
+        Strength::Plastic { q_su, q_bu } => [(Governing::QSu, q_su), (Governing::QBu, q_bu)],
+    };
+    let mut lines = vec![
+        line("Mu上（kN·m）", &shown_value(core.mu_top().as_knm()), ""),
+        line("Mu下（kN·m）", &shown_value(core.mu_bottom().as_knm()), ""),
+        line("Qd_Mu（kN）", &shown_value(core.qd_mu().as_kn()), ""),
+        line("側", side, ""),
+        line("pw", &shown_value(core.pw()), ""),
+    ];
+    for (governing, force) in strengths {
+        let mark = if core.governing() == governing {
+            "決定"
+        } else {
+            ""
+        };
+        lines.push(line(
+            &format!("{}（kN）", governing.name()),
+            &shown_value(force.as_kn()),
+            mark,
+        ));
+    }
+    lines.push(line("Qsu（kN）", &shown_value(core.qsu().as_kn()), ""));
+    lines.push(line("Qo（kN）", &shown_value(core.qo().as_kn()), ""));
+    lines
+}
+
+/// 読めない欄があるときは、どの値も「—」で印は無い。行の名はそのまま（強度の名はあばら筋の種類の適用式のもの）
+#[test]
+fn an_unreadable_field_shows_a_dash_for_every_value_on_the_way() {
+    let dashes = |strengths: [&str; 2]| {
+        [
+            "Mu上（kN·m）",
+            "Mu下（kN·m）",
+            "Qd_Mu（kN）",
+            "側",
+            "pw",
+            strengths[0],
+            strengths[1],
+            "Qsu（kN）",
+            "Qo（kN）",
+        ]
+        .map(|name| line(name, "—", ""))
+    };
+    assert_eq!(
+        intermediate_lines(|i| i.set(BeamField::Width, "0")),
+        dashes(["Vu（kN）", "Vbu（kN）"])
+    );
+    assert_eq!(
+        intermediate_lines(|i| {
+            b(i);
+            i.set(BeamField::Qo, "abc");
+        }),
+        dashes(["Q_SU（kN）", "Q_BU（kN）"])
+    );
+}
+
+/// 途中の値は結果の後、逆算の前（スマホは結果の下、iPad・PC は右の列の逆算の上）。計算書の式は出さない
+#[test]
+fn the_values_on_the_way_come_after_the_result_and_before_the_inverse() {
+    let text = text_of(element(&render_path("/tools/beam-shear"), "main"));
+    assert_in_order(
+        &text,
+        &[
+            "検定値",
+            "0.523",
+            INTERMEDIATE_HEADING,
+            "Qo（kN）",
+            INVERSE_HEADING,
+        ],
+    );
+    let html = render_path("/tools/beam-shear");
+    assert!(
+        !intermediate_block(&html).contains("<math"),
+        "途中の値に式がある"
+    );
 }

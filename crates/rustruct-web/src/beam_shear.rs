@@ -7,15 +7,19 @@
 //!
 //! 入力の組は「断面と Fc」「主筋」「スラブ筋」「あばら筋」「長さと端の条件と Qo」の 5 つで、主筋・スラブ筋・
 //! あばら筋は同じ形の欄（種類・径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
-//! 判定、NG ならわけ、適用式の名だけを置く。逆算の節（[`inverse`]）は区切りの右の列に置く。計算書・案の保存はまだ無い。
+//! 判定、NG ならわけ、適用式の名だけを置く。区切りの右の列に、検定値に至る途中の値の表（[`intermediate`]）と逆算の節
+//! （[`inverse`]）を置く。計算書・案の保存はまだ無い。
 
+mod intermediate;
 mod inverse;
 
 pub use inverse::{InverseField, InverseInputs, InverseOutcome, InverseState, unknown_symbol};
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::beam_shear::{Candidate, Evaluation, Judgement, Unknown, evaluate, rounding};
+use rustruct_calc::beam_shear::{
+    Candidate, Evaluation, Formula, Judgement, Unknown, evaluate, rounding,
+};
 use rustruct_types::beam_shear::{
     BeamBarKind, BeamInput, CheckedBeam, Ends, Field as InputField, InvalidInput, Layers, MainBars,
     SlabBars, StirrupBar, Stirrups, Ulbon, table,
@@ -327,6 +331,8 @@ pub struct BeamOutcome {
     pub evaluation: Option<Evaluation>,
     /// 確かめた入力。理由が 1 つも無いときだけ。逆算はこれを候補に替えて計算する
     beam: Option<CheckedBeam>,
+    /// あばら筋の種類の適用式。読めない欄があっても決まる
+    formula: Formula,
 }
 
 impl BeamOutcome {
@@ -335,7 +341,9 @@ impl BeamOutcome {
     /// 警告は出さない
     pub fn from_inputs(inputs: &BeamInputs) -> Self {
         let mut reading = inputs.reading();
-        let checked = read_input(&mut reading).check();
+        let input = read_input(&mut reading);
+        let formula = Formula::of(input.stirrups.kind);
+        let checked = input.check();
         if let Err(invalid) = &checked {
             reading.invalid(invalid, field_of, &[]);
         }
@@ -346,7 +354,14 @@ impl BeamOutcome {
             record,
             evaluation,
             beam,
+            formula,
         }
+    }
+
+    /// 適用式。あばら筋の種類から計算核の `Formula::of` が決め、結果が無くても（読めない欄があっても）ある。途中の値の
+    /// 表が、強度の行の名（Vu・Vbu か Q_SU・Q_BU）に使う
+    pub fn formula(&self) -> Formula {
+        self.formula
     }
 
     /// 確かめた入力。読めない欄があれば無し
@@ -519,10 +534,10 @@ fn groups() -> [Group; 5] {
     ]
 }
 
-/// `/tools/beam-shear`。左の列に入力の組を並べて最後の組の下に結果（検定値と判定）を置き、区切りの右の列に逆算の
-/// 節を置く（iPad・PC は 2 列、スマホは縦に積んで区切りは横の線。`docs/design/README.md`「ツール画面の約束」）。
-/// 右の列は結果から導く節の列で、逆算はその最後に置く。入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か
-/// 逆算の欄が変わったときに計算し直す
+/// `/tools/beam-shear`。左の列に入力の組を並べて最後の組の下に結果（検定値と判定）を置き、区切りの右の列に途中の
+/// 値の表と逆算の節をこの順に置く（iPad・PC は 2 列、スマホは縦に積んで区切りは横の線なので、途中の値は結果の下、
+/// 逆算の上。`docs/design/README.md`「ツール画面の約束」）。右の列は結果から導く節の列で、逆算はその最後に置く。
+/// 入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か逆算の欄が変わったときに計算し直す
 #[component]
 pub(crate) fn BeamShearPage() -> Element {
     let inputs = use_inputs::<BeamField>();
@@ -549,6 +564,7 @@ pub(crate) fn BeamShearPage() -> Element {
                 }
                 Divider {}
                 Column {
+                    intermediate::IntermediateBlock { outcome: outcome() }
                     inverse::InverseSection { beam_inputs: inputs, inputs: inverse_inputs, outcome: inverse() }
                 }
             }
