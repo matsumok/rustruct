@@ -134,8 +134,9 @@ pub(crate) enum Cell {
     Formula(Formula),
     /// 判定。可（`true`）は「OK」を `ink` で、否は「NG」を `ng` で、判定できない（`None`）ときは「—」。名前の列に置く
     Verdict(Option<bool>),
-    /// 否の判定を「NG」でなく理由の文言で（柱継手の「軸力で超過」）。`ng` で、名前の列に置く。`\n` は名前と同じく改行
-    Fails(&'static str),
+    /// 否の判定を「NG」でなく理由の文言で（柱継手の「軸力で超過」、逆算の候補の「検定値 > 0.9」）。`ng` で、名前の
+    /// 列に置く。`\n` は名前と同じく改行
+    Fails(String),
     /// 判定の印。`true` なら「NG」を `ng` で描き、`false` なら空。括弧書きの列（`paren`）に置いて、前の数値の
     /// 列の値の後ろに添える（数値の列は数だけにして、小数点を揃える）
     Ng(bool),
@@ -831,7 +832,7 @@ mod tests {
             vec![TableColumn::name(""), TableColumn::name("判定")],
             vec![
                 vec!["長期".into(), Cell::Verdict(Some(true))],
-                vec!["短期".into(), Cell::Fails("軸力で超過")],
+                vec!["短期".into(), Cell::Fails("軸力で超過".into())],
             ],
             true,
         );

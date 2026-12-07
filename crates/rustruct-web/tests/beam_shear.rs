@@ -66,15 +66,15 @@ fn page_text(change: impl FnOnce(&mut BeamInputs)) -> String {
     ))
 }
 
-/// 入力を打った後のページの、入力の組ごとの段落（理由・警告と、最後の組は結果）。組は断面と Fc、主筋、
-/// スラブ筋、あばら筋、長さと端の条件と Qo の順
+/// 入力を打った後のページの、入力の組ごとの段落（理由・警告と、組の下の結果や逆算）。組は断面と Fc、主筋、
+/// スラブ筋、あばら筋、長さと端の条件と Qo、逆算の順
 fn group_paragraphs(change: impl FnOnce(&mut BeamInputs)) -> Vec<Vec<String>> {
     let html = render_path_with("/tools/beam-shear", inputs(change));
     let groups: Vec<Vec<String>> = input_groups(element(&html, "main"))
         .into_iter()
         .map(paragraphs)
         .collect();
-    assert_eq!(groups.len(), 5, "入力の組が 5 つでない: {html}");
+    assert_eq!(groups.len(), 6, "入力の組が 6 つでない: {html}");
     groups
 }
 
@@ -203,9 +203,14 @@ fn a_field_out_of_range_names_its_reason_in_its_group_and_hides_the_result() {
     }
 }
 
-/// 本文のうち結果（見出し「検定値」から終わりまで）。入力の組の注記にも適用式の名があるので、結果だけを見る
+/// 本文のうち結果（見出し「検定値」から逆算の見出しの手前まで）。入力の組の注記にも適用式の名があり、逆算の
+/// 候補の表にも検定値の列があるので、結果だけを見る
 fn result_of(text: &str) -> &str {
-    &text[text.rfind("検定値").expect("結果の見出しが無い")..]
+    let start = text.find("検定値").expect("結果の見出しが無い");
+    let end = text[start..]
+        .find(INVERSE_HEADING)
+        .map_or(text.len(), |at| start + at);
+    &text[start..end]
 }
 
 /// あばら筋の径は種類で呼び名の表が決まる。UB なら U10・U13、ほかは D10〜D51。種類を替えても径の値は消さず、
@@ -321,4 +326,359 @@ fn a_zero_fc_names_the_entry_reason() {
         [(BeamField::Fc, "0 より大きい値を入れる")]
     );
     assert_eq!(outcome.evaluation, None);
+}
+
+// 逆算（Issue #257）。期待値は仕様 #253 の受け入れの条件の逆算の行（作った入力 A を元の計算に入れた値）。
+// 検定値の表示は小数 3 桁に +∞ の向きへ切り上げ（`rounding::RATIO`）
+
+use rustruct_calc::beam_shear::{Candidate, DEFAULT_TARGET, Unknown, invert};
+use rustruct_web::{
+    InverseField, InverseInputs, InverseOutcome, InverseState, take_candidate, unknown_symbol,
+};
+
+/// 逆算の節の見出し
+const INVERSE_HEADING: &str = "逆算";
+
+/// 選んだ候補の行の「満たすか」の字
+const CHOSEN: &str = "満たす ← 選ぶ";
+
+/// 決めるものを `unknown` にした逆算の入力
+fn deciding(unknown: Unknown) -> InverseInputs {
+    let mut inverse = InverseInputs::default();
+    inverse.set(InverseField::Unknown, unknown_symbol(unknown).to_string());
+    inverse
+}
+
+/// 梁の入力を打ち、決めるものを `unknown` にしたページの HTML
+fn inverse_page(unknown: Unknown, change: impl FnOnce(&mut BeamInputs)) -> String {
+    render_path_with("/tools/beam-shear", (inputs(change), deciding(unknown)))
+}
+
+/// 本文のうち逆算の節（見出し「逆算」から終わりまで）
+fn inverse_text(html: &str) -> String {
+    let text = text_of(element(html, "main"));
+    let start = text.find("検定値").expect("結果の見出しが無い");
+    let at = start
+        + text[start..]
+            .find(INVERSE_HEADING)
+            .expect("逆算の見出しが無い");
+    text[at..].to_string()
+}
+
+/// 候補の表（ページで欄を持たない表は候補の表だけ）の本体の行ごとのセルの文字。小数点を揃える数字幅の空白は除く
+fn candidate_rows(html: &str) -> Vec<Vec<String>> {
+    let tables: Vec<&str> = rustruct_web::markup::elements(element(html, "main"), "table")
+        .into_iter()
+        .filter(|table| !table.contains("aria-label=\""))
+        .collect();
+    assert_eq!(tables.len(), 1, "候補の表が 1 つでない: {html}");
+    rustruct_web::markup::elements(element(tables[0], "tbody"), "tr")
+        .into_iter()
+        .map(|row| {
+            rustruct_web::markup::elements(row, "td")
+                .into_iter()
+                .map(|cell| text_of(cell).replace('\u{2007}', ""))
+                .collect()
+        })
+        .collect()
+}
+
+fn row(cells: [&str; 3]) -> Vec<String> {
+    cells.map(String::from).to_vec()
+}
+
+/// あばら筋の逆算（A の Qo 1000、目標値 0.9）: 4-D13 SD295@100 1.3631379169608995、4-T13 SPR785@100
+/// 0.9827244193177526 は満たさない。4-U13 UB1275@100 0.843321144872126（切り上げて 0.844）を選ぶ。
+/// 4-U13 UB1275@75 0.578715558565111、6-U13 UB1275@75 0.5002368724081252 も満たす
+#[test]
+fn the_stirrup_inverse_with_qo_1000_lists_five_rows_and_picks_the_third() {
+    let html = inverse_page(Unknown::Stirrups, |i| i.set(BeamField::Qo, "1000"));
+    assert_eq!(
+        candidate_rows(&html),
+        [
+            row(["4-D13 SD295@100", "1.364", "検定値 > 0.9"]),
+            row(["4-T13 SPR785@100", "0.983", "検定値 > 0.9"]),
+            row(["4-U13 UB1275@100", "0.844", CHOSEN]),
+            row(["4-U13 UB1275@75", "0.579", "満たす"]),
+            row(["6-U13 UB1275@75", "0.501", "満たす"]),
+        ]
+    );
+    assert_in_order(
+        &inverse_text(&html),
+        &["逆算", "目標値", "あばら筋の候補", "この候補を入力にする"],
+    );
+}
+
+/// Fc の逆算（A の Qo 420）: Fc36 0.9270003087357179 は満たさず、Fc42 0.8979563764487917 を選ぶ
+#[test]
+fn the_fc_inverse_with_qo_420_picks_fc42() {
+    let rows = candidate_rows(&inverse_page(Unknown::Fc, |i| i.set(BeamField::Qo, "420")));
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    assert_eq!(rows[0], row(["Fc36", "0.928", "検定値 > 0.9"]));
+    assert_eq!(rows[1], row(["Fc42", "0.898", CHOSEN]));
+    assert_eq!(
+        rows.iter().filter(|r| r[2] == CHOSEN).count(),
+        1,
+        "{rows:?}"
+    );
+}
+
+/// Fc の逆算（A の Qo 450）: どの Fc も満たさないので、選ぶ候補が無いと書き、入力にするボタンは使えない
+#[test]
+fn the_fc_inverse_with_qo_450_says_no_candidate_satisfies() {
+    let html = inverse_page(Unknown::Fc, |i| i.set(BeamField::Qo, "450"));
+    let rows = candidate_rows(&html);
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    assert!(
+        rows.iter().all(|r| r[2] != CHOSEN && r[2] != "満たす"),
+        "{rows:?}"
+    );
+    assert_in_order(
+        &inverse_text(&html),
+        &["この候補を入力にする", "満たす候補が無い"],
+    );
+    let main = element(&html, "main");
+    let button = rustruct_web::markup::tags(main)
+        .into_iter()
+        .find(|tag| tag.name == "button" && tag.get("disabled").is_some())
+        .is_some();
+    assert!(
+        button,
+        "満たす候補が無いのに入力にするボタンが使える: {main}"
+    );
+}
+
+/// 主筋の逆算（A、1 段目上限 6）: 上端 6+2・下端 6+0 0.699858944555311 から 1 本ずつ増やし、上端 6+4・下端 6+2
+/// 0.8609563933150294（0.861）を選ぶ。6+5・6+3 0.9415051176948883、6+6・6+4 1.0220538420747478 は満たさない
+#[test]
+fn the_main_bar_inverse_with_a_limit_of_6_picks_6_4_and_6_2() {
+    let html = inverse_page(Unknown::MainBars, |i| {
+        i.set(BeamField::FirstLayerLimit, "6")
+    });
+    assert_eq!(
+        candidate_rows(&html),
+        [
+            row(["上端 6+2・下端 6+0", "0.700", "満たす"]),
+            row(["上端 6+3・下端 6+1", "0.781", "満たす"]),
+            row(["上端 6+4・下端 6+2", "0.861", CHOSEN]),
+            row(["上端 6+5・下端 6+3", "0.942", "検定値 > 0.9"]),
+            row(["上端 6+6・下端 6+4", "1.023", "検定値 > 0.9"]),
+        ]
+    );
+}
+
+/// 主筋の逆算は 1 段目上限が要る。空欄（初期値）なら候補の表を出さずにわけを書く
+#[test]
+fn the_main_bar_inverse_without_a_limit_says_why_it_stops() {
+    let html = inverse_page(Unknown::MainBars, |_| {});
+    let text = inverse_text(&html);
+    assert_in_order(
+        &text,
+        &[
+            "逆算",
+            "主筋の 1 段目上限が空欄なので、主筋の逆算はできない",
+        ],
+    );
+    assert!(!text.contains("主筋の候補"), "{text}");
+    assert!(!text.contains("この候補を入力にする"), "{text}");
+}
+
+/// あばら筋の逆算は上端と下端の 1 段目の本数が同じときだけ。上端 4・下端 3 ならわけを書く
+#[test]
+fn the_stirrup_inverse_with_different_first_layers_says_why_it_stops() {
+    let html = inverse_page(Unknown::Stirrups, |i| i.set(BeamField::BottomFirst, "3"));
+    let text = inverse_text(&html);
+    assert_in_order(
+        &text,
+        &["上端 1 段目 4 本と下端 1 段目 3 本が違うので、あばら筋の逆算はできない"],
+    );
+    assert!(!text.contains("あばら筋の候補"), "{text}");
+}
+
+/// 目標値は 0 より大きい数。0 なら計算核が止め、目標値の欄にわけを出す
+#[test]
+fn a_zero_target_names_the_reason_on_the_target_field() {
+    let mut inverse = InverseInputs::default();
+    inverse.set(InverseField::Target, "0");
+    let html = render_path_with("/tools/beam-shear", (BeamInputs::default(), inverse));
+    let groups: Vec<Vec<String>> = input_groups(element(&html, "main"))
+        .into_iter()
+        .map(paragraphs)
+        .collect();
+    assert!(
+        groups[5]
+            .iter()
+            .any(|p| p == "目標値: 0 より大きい値を入れる"),
+        "{groups:?}"
+    );
+    assert!(!inverse_text(&html).contains("あばら筋の候補"));
+}
+
+/// 梁の入力に読めない欄があれば逆算しない
+#[test]
+fn an_unreadable_beam_field_stops_the_inverse() {
+    let html = inverse_page(Unknown::Stirrups, |i| i.set(BeamField::Width, "0"));
+    assert_in_order(
+        &inverse_text(&html),
+        &["読めない欄があるので、逆算はできない"],
+    );
+}
+
+/// 目標値の欄の初期値は計算核の既定（0.9）
+#[test]
+fn the_target_starts_at_the_core_default() {
+    let inverse = InverseInputs::default();
+    assert_eq!(inverse.number(InverseField::Target), Ok(DEFAULT_TARGET));
+}
+
+type BeamChange = fn(&mut BeamInputs);
+type CoreChange = fn(&mut BeamInput);
+/// 候補を入力にした後の欄と、その欄の文字
+type Written = &'static [(BeamField, &'static str)];
+
+/// 受け入れの条件の 3 つの逆算。ページの入力の変え方と、計算核に渡す同じ入力 A の変え方
+fn scenarios() -> [(Unknown, BeamChange, CoreChange); 4] {
+    [
+        (
+            Unknown::Stirrups,
+            |i| i.set(BeamField::Qo, "1000"),
+            |a| a.qo = Force::kn(1000.0),
+        ),
+        (
+            Unknown::Fc,
+            |i| i.set(BeamField::Qo, "420"),
+            |a| a.qo = Force::kn(420.0),
+        ),
+        (
+            Unknown::Fc,
+            |i| i.set(BeamField::Qo, "450"),
+            |a| a.qo = Force::kn(450.0),
+        ),
+        (
+            Unknown::MainBars,
+            |i| i.set(BeamField::FirstLayerLimit, "6"),
+            |a| a.first_layer_limit = Some(6.0),
+        ),
+    ]
+}
+
+fn page_inverse(unknown: Unknown, change: BeamChange) -> InverseOutcome {
+    InverseOutcome::from_inputs(
+        &BeamOutcome::from_inputs(&inputs(change)),
+        &deciding(unknown),
+    )
+}
+
+/// 逆算の候補と「満たす」は計算核の `invert`（「満たす」は `judge` の上限 = 目標値）のまま。ページの表の
+/// 「満たすか」の字も候補ごとの計算核の判定から出る。計算核に渡す入力 A の名称はページの初期値の「G1」にする
+#[test]
+fn the_inverse_candidates_and_satisfied_are_the_calculation_core_ones() {
+    for (unknown, change, same) in scenarios() {
+        let mut beam = input::input_a();
+        beam.name = "G1".into();
+        same(&mut beam);
+        let core = invert(
+            &beam.check().expect("作った入力は範囲の中"),
+            unknown,
+            DEFAULT_TARGET,
+        )
+        .expect("受け入れの条件の逆算は止まらない");
+        let page = page_inverse(unknown, change);
+        let InverseState::Listed(listed) = &page.state else {
+            panic!("{unknown:?} の候補の表が無い: {:?}", page.state);
+        };
+        assert_eq!(listed, &core, "{unknown:?}");
+        let rows = candidate_rows(&inverse_page(unknown, change));
+        assert_eq!(rows.len(), core.candidates().len(), "{unknown:?}");
+        for (row, candidate) in rows.iter().zip(core.candidates()) {
+            let expected = match candidate.reason() {
+                None if core.chosen() == Some(candidate) => CHOSEN.to_string(),
+                None => "満たす".to_string(),
+                Some(failure) => failure.to_string(),
+            };
+            assert_eq!(row[2], expected, "{unknown:?} {}", candidate.name);
+            assert_eq!(
+                candidate.satisfied(),
+                judge(
+                    evaluate(&candidate.input.check().expect("候補は範囲の中")).qsu(),
+                    candidate.input.qo,
+                    candidate.ratio,
+                    DEFAULT_TARGET
+                )
+                .passes(),
+                "{unknown:?} {}",
+                candidate.name
+            );
+        }
+    }
+}
+
+/// 「この候補を入力にする」で、決めるものの欄が選んだ候補の値になり（名称はそのまま）、結果の検定値が候補の
+/// 検定値と同じ字になる
+#[test]
+fn taking_the_chosen_candidate_writes_its_fields_and_the_result_matches_its_ratio() {
+    let cases: [(Unknown, BeamChange, Written, &str); 3] = [
+        (
+            Unknown::Stirrups,
+            |i| i.set(BeamField::Qo, "1000"),
+            &[(BeamField::Legs, "4"), (BeamField::Pitch, "100")],
+            "0.844",
+        ),
+        (
+            Unknown::Fc,
+            |i| i.set(BeamField::Qo, "420"),
+            &[(BeamField::Fc, "42")],
+            "0.898",
+        ),
+        (
+            Unknown::MainBars,
+            |i| i.set(BeamField::FirstLayerLimit, "6"),
+            &[
+                (BeamField::TopFirst, "6"),
+                (BeamField::TopSecond, "4"),
+                (BeamField::BottomFirst, "6"),
+                (BeamField::BottomSecond, "2"),
+            ],
+            "0.861",
+        ),
+    ];
+    for (unknown, change, fields, ratio) in cases {
+        let page = page_inverse(unknown, change);
+        let InverseState::Listed(listed) = &page.state else {
+            panic!("{unknown:?} の候補の表が無い");
+        };
+        let chosen: &Candidate = listed.chosen().expect("選んだ候補がある");
+        let mut taken = inputs(change);
+        take_candidate(&mut taken, unknown, chosen);
+        for (field, value) in fields {
+            assert_eq!(taken.value(*field), *value, "{unknown:?} {field:?}");
+        }
+        assert_eq!(taken.value(BeamField::Name), "G1", "{unknown:?}");
+        let outcome = BeamOutcome::from_inputs(&taken);
+        assert_eq!(outcome.ratio_text(), ratio, "{unknown:?}");
+        let html = render_path_with("/tools/beam-shear", (taken, deciding(unknown)));
+        let text = text_of(element(&html, "main"));
+        assert_eq!(
+            &result_of(&text)[..("検定値".len() + ratio.len())],
+            format!("検定値{ratio}")
+        );
+    }
+    let page = page_inverse(Unknown::Stirrups, |i| i.set(BeamField::Qo, "1000"));
+    let InverseState::Listed(listed) = &page.state else {
+        panic!("あばら筋の候補の表が無い");
+    };
+    let mut taken = inputs(|i| i.set(BeamField::Qo, "1000"));
+    take_candidate(
+        &mut taken,
+        Unknown::Stirrups,
+        listed.chosen().expect("選んだ候補"),
+    );
+    assert_eq!(
+        taken.value(BeamField::StirrupKind),
+        beam_kind_symbol(BeamBarKind::Ub1275).to_string()
+    );
+    assert_eq!(
+        taken.value(BeamField::StirrupBar),
+        beam_bar_symbol("U13").to_string()
+    );
 }
