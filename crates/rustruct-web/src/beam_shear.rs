@@ -181,9 +181,9 @@ fn main_kind_choice(initial: BeamBarKind) -> Kind {
     )
 }
 
-/// あばら筋の種類の選択の欄。選択肢は鉄筋の種類の表の 21 種
+/// あばら筋の種類の選択の欄。選択肢は入口が許す 3 種（[`table::STIRRUP_KINDS`]）
 fn stirrup_kind_choice(initial: BeamBarKind) -> Kind {
-    kind_choice(BeamBarKind::ALL.iter(), initial)
+    kind_choice(table::STIRRUP_KINDS.iter(), initial)
 }
 
 fn kind_choice<'a>(kinds: impl Iterator<Item = &'a BeamBarKind>, initial: BeamBarKind) -> Kind {
@@ -567,9 +567,9 @@ fn groups() -> Groups {
             ],
             notes: vec![
                 both(
-                    "種類が UB で始まれば塑性理論の式（UB）、SPR で始まれば塑性理論の式（SPR）、ほかはトラス・アーチの式",
+                    "SD295 はトラス・アーチの式、SPR785 は塑性理論の式（SPR）、UB1275 は塑性理論の式（UB）",
                 ),
-                screen_only("種類が UB で始まれば径は U10・U13"),
+                screen_only("UB1275 の径は U10・U13"),
                 both("σwy は空欄なら種類の F。塑性理論の式のときだけ使う"),
             ],
         },
@@ -730,5 +730,18 @@ mod tests {
         for (ends, _, _) in ENDS {
             assert_eq!(ends_of(beam_ends_symbol(ends)), ends);
         }
+    }
+
+    /// あばら筋の種類の選択肢は SD295・SPR785・UB1275 の 3 つ。主筋とスラブ筋の選択肢は上限強度の倍率のある 8 種
+    #[test]
+    fn the_stirrup_kind_offers_only_the_three_kinds() {
+        let names = |field: BeamField| match field.definition().kind {
+            Kind::Choice { options, .. } => options.into_iter().map(|(_, name)| name).collect(),
+            other => panic!("選択の欄でない: {other:?}"),
+        };
+        let stirrup: Vec<&str> = names(BeamField::StirrupKind);
+        assert_eq!(stirrup, ["SD295", "SPR785", "UB1275"]);
+        assert_eq!(names(BeamField::MainKind).len(), 8);
+        assert_eq!(names(BeamField::SlabKind).len(), 8);
     }
 }

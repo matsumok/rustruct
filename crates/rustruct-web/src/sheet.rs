@@ -323,11 +323,11 @@ pub(crate) fn SheetSelect(
                 }
             },
             SelectTrigger {
-                class: "flex h-6 w-full items-center justify-between gap-1 bg-paper px-2 text-body focus:outline-2 focus:-outline-offset-2 focus:outline-ink",
+                class: "flex h-6 w-full items-center justify-between bg-paper pl-2 pr-0 text-body focus:outline-2 focus:-outline-offset-2 focus:outline-ink",
                 aria_label: label,
                 // 収まらない名前は素の select と同じく折り返さずに切る
                 span { class: "min-w-0 overflow-hidden whitespace-nowrap", {name} }
-                ChevronIcon { class: "size-4 text-muted" }
+                ChevronIcon { class: "size-3 text-muted" }
             }
             SelectList { class: "absolute z-10 border border-line bg-paper focus:outline-2 focus:-outline-offset-2 focus:outline-ink",
                 for (index , (symbol , name)) in options.into_iter().enumerate() {
