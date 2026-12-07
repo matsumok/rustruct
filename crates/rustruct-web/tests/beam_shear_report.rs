@@ -289,7 +289,8 @@ fn the_qsu_section_has_the_strengths_of_its_formula() {
     }
 }
 
-/// 計算の行の式は計算核の段の 1 つの木から書いた記号の式と数値の式で、値は有効 4 桁
+/// 計算の行の式は計算核の段の 1 つの木から書いた記号の式と数値の式で、値は有効 4 桁。画面の途中の値に出る量
+/// （Mu上・Mu下・Qd_Mu・Qsu）の行は、式の最後の行に有効 4 桁の値も書く
 #[test]
 fn calc_rows_write_both_expressions_from_the_core_tree() {
     let html = report(|_| {});
@@ -299,10 +300,12 @@ fn calc_rows_write_both_expressions_from_the_core_tree() {
         let row = calc_row(&html, &format!("{} {symbol}", step.name()));
         let cells = elements(row, "td");
         assert_eq!(cells.len(), 3, "{row}");
-        assert!(
-            cells[1].contains(&mathml::expression(step, &four)),
-            "{symbol}: {row}"
-        );
+        let formula = if ["Mu上", "Mu下", "Qd,Mu", "Qsu"].contains(&symbol) {
+            mathml::step(step, &four)
+        } else {
+            mathml::expression(step, &four)
+        };
+        assert!(cells[1].contains(&formula), "{symbol}: {row}");
         assert_eq!(
             text_of(cells[2]).replace('\u{2007}', ""),
             four(step.value()),
@@ -321,6 +324,70 @@ fn the_ratio_row_writes_the_screen_figure_and_the_core_value() {
     assert_eq!(text_of(cells[2]).replace('\u{2007}', ""), "0.523");
     assert!(text_of(cells[1]).contains("0.5229"), "{row}");
     assert_eq!(count_tags(cells[1], "mtr", &[]), 3, "{row}");
+}
+
+/// 画面の途中の値に出る量の計算の行（Mu上・Mu下・Qd_Mu・Qsu）。画面の欄の名前と、計算書の行の名前の欄の始まり
+const ON_SCREEN: [(&str, &str); 4] = [
+    ("Mu上（kN·m）", "上端引張の曲げ終局モーメント"),
+    ("Mu下（kN·m）", "下端引張の曲げ終局モーメント"),
+    ("Qd_Mu（kN）", "曲げ終局時のせん断力"),
+    ("Qsu（kN）", "せん断終局強度"),
+];
+
+/// 画面の途中の値の読むだけの欄（`output`）の、欄の名前（`aria-label`）と値の字
+fn screen_values(change: impl FnOnce(&mut BeamInputs)) -> Vec<(String, String)> {
+    let html = render_path_with("/tools/beam-shear", inputs(change));
+    markup::elements(element(&html, "main"), "output")
+        .into_iter()
+        .map(|output| {
+            let label = rustruct_web::markup::tags(output)[0]
+                .get("aria-label")
+                .expect("読むだけの欄の名前")
+                .trim_matches('"')
+                .to_string();
+            (label, text_of(output))
+        })
+        .collect()
+}
+
+/// 画面の途中の値に出る量の行は、値の欄に画面の途中の値と同じ字（画面を書く関数から取る）、式の最後の行に有効 4 桁の値
+#[test]
+fn the_rows_shown_on_screen_write_the_screen_figure_and_the_core_value() {
+    type Change = fn(&mut BeamInputs);
+    for (case, change) in [("A", (|_| {}) as Change), ("B", b), ("C", c), ("D", d)] {
+        let screen = screen_values(change);
+        let html = report(change);
+        for (label, row_name) in ON_SCREEN {
+            let shown = &screen
+                .iter()
+                .find(|(name, _)| name == label)
+                .unwrap_or_else(|| panic!("{case}: 画面に「{label}」が無い: {screen:?}"))
+                .1;
+            let row = calc_row(&html, row_name);
+            let cells = elements(row, "td");
+            assert_eq!(
+                &text_of(cells[2]).replace('\u{2007}', ""),
+                shown,
+                "{case} {label}"
+            );
+            let value = BeamOutcome::from_inputs(&inputs(change))
+                .evaluation
+                .expect("作った入力は読める");
+            let core = match label {
+                "Mu上（kN·m）" => value.mu_top().as_knm(),
+                "Mu下（kN·m）" => value.mu_bottom().as_knm(),
+                "Qd_Mu（kN）" => value.qd_mu().as_kn(),
+                _ => value.qsu().as_kn(),
+            };
+            let lines = elements(cells[1], "mtr");
+            assert_eq!(lines.len(), 3, "{case} {label}: {row}");
+            assert!(
+                text_of(lines[2]).ends_with(&four(core)),
+                "{case} {label}: {}",
+                text_of(lines[2])
+            );
+        }
+    }
 }
 
 /// 計算書の判定は画面の判定と同じ（判定の 1 つの関数 `judge` の結果）。頭の結果は画面の結果と同じ字で、

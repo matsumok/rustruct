@@ -8,6 +8,7 @@
 
 use dioxus::prelude::*;
 use rustruct_calc::beam_shear::{Evaluation, Formula, Governing, rounding};
+use rustruct_types::report::{Step, Symbol};
 
 use super::BeamOutcome;
 use crate::inputs::{
@@ -93,6 +94,45 @@ fn percent(ratio: f64) -> f64 {
     ratio * 100.0
 }
 
+/// 欄に出す字。画面の途中の値と計算書の同じ量の行は、この 1 か所から書く。評価に無い欄（適用式に無い強度）は None
+pub(super) fn screen_text(field: Intermediate, evaluation: &Evaluation) -> Option<String> {
+    use Intermediate as I;
+    Some(match field {
+        I::MuTop => report_number(evaluation.mu_top().as_knm()),
+        I::MuBottom => report_number(evaluation.mu_bottom().as_knm()),
+        I::QdMu => report_number(evaluation.qd_mu().as_kn()),
+        I::Side => evaluation.side().name().into(),
+        I::Pw => trimmed_number(rounding::PW_PERCENT, percent(evaluation.pw())),
+        I::Qo => report_number(evaluation.qo().as_kn()),
+        I::Strength(symbol) => {
+            let (_, force) = evaluation
+                .strength()
+                .values()
+                .into_iter()
+                .find(|(own, _)| *own == symbol)?;
+            report_number(force.as_kn())
+        }
+        I::Qsu => report_number(evaluation.qsu().as_kn()),
+        I::Governing => evaluation.governing().name().into(),
+    })
+}
+
+/// 計算書の計算の行 `step` が画面の途中の値の欄（Mu上・Mu下・Qd_Mu・Qsu）に当たるなら、その欄の字（[`screen_text`]）。
+/// 当たる欄は行の記号で決める
+pub(super) fn screen_text_of_step(step: &Step, evaluation: &Evaluation) -> Option<String> {
+    use Intermediate as I;
+    let symbol = step.symbol()?;
+    let field = [
+        (Symbol::with_sub("M", "u上"), I::MuTop),
+        (Symbol::with_sub("M", "u下"), I::MuBottom),
+        (Symbol::with_sub("Q", "d,Mu"), I::QdMu),
+        (Symbol::with_sub("Q", "su"), I::Qsu),
+    ]
+    .into_iter()
+    .find_map(|(own, field)| (own == symbol).then_some(field))?;
+    screen_text(field, evaluation)
+}
+
 /// 欄に出す字の記録。結果が無ければどの欄も決めず、Sheet が「—」を出す
 fn record(
     inputs: &Inputs<Intermediate>,
@@ -100,21 +140,11 @@ fn record(
 ) -> InputRecord<Intermediate> {
     let mut reading = inputs.reading();
     if let Some(ev) = evaluation {
-        use Intermediate as I;
-        reading.show(I::MuTop, report_number(ev.mu_top().as_knm()));
-        reading.show(I::MuBottom, report_number(ev.mu_bottom().as_knm()));
-        reading.show(I::QdMu, report_number(ev.qd_mu().as_kn()));
-        reading.show(I::Side, ev.side().name());
-        reading.show(
-            I::Pw,
-            trimmed_number(rounding::PW_PERCENT, percent(ev.pw())),
-        );
-        reading.show(I::Qo, report_number(ev.qo().as_kn()));
-        for (symbol, force) in ev.strength().values() {
-            reading.show(I::Strength(symbol), report_number(force.as_kn()));
+        for &field in Intermediate::ALL {
+            if let Some(text) = screen_text(field, ev) {
+                reading.show(field, text);
+            }
         }
-        reading.show(I::Qsu, report_number(ev.qsu().as_kn()));
-        reading.show(I::Governing, ev.governing().name());
     }
     reading.finish()
 }

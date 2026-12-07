@@ -8,16 +8,18 @@
 //! 計算の行は名前（記号・単位）・式・値の 3 つの欄で、式は同じ式の木（`Expr`）から記号の式と数値の式を MathML に
 //! 書く。式の中の値と途中の行の値は有効 4 桁（`rounding::REPORT_VALUE`）で末尾の 0 を落とす。答えの行（検定値。
 //! 計算核が `Step::as_result` の印を付ける）は、値の欄に画面と同じ字（`rounding::RATIO`）を書き、有効 4 桁の値を式の
-//! 最後の行に書く。判定の行は計算核の判定の結論の行（`Row::Verdict`、`judge` の結果）を書き、比べ直さない。
+//! 最後の行に書く。画面の途中の値に出る量（Mu上・Mu下・Qd_Mu・Qsu）の行も同じで、値の欄の字は途中の値を書く関数
+//! （`intermediate::screen_text`）から取る。判定の行は計算核の判定の結論の行（`Row::Verdict`、`judge` の結果）を書き、比べ直さない。
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::beam_shear::Clearance;
+use rustruct_calc::beam_shear::{Clearance, Evaluation};
 use rustruct_types::beam_shear::{CheckedBeam, LayerCounts};
 use rustruct_types::quantity::Area;
 use rustruct_types::report::{Expr, Row, Stage, Step};
 
 use super::figure::SectionFigure;
+use super::intermediate::screen_text_of_step;
 use super::{BeamField, BeamInputs, BeamOutcome, Group, Groups, ResultFigure, groups, ratio_text};
 use crate::inputs::{Field, Kind, Row as SheetRow};
 use crate::number::report_number;
@@ -97,8 +99,11 @@ fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: String) -> Elem
     let section = evaluation.section();
     let figure = SectionFigure::within(section, SECTION_FIGURE_HEIGHT);
     let notices = section.short_clearances().copied().collect();
-    let stages: Vec<(String, Vec<CalcLine>, Vec<String>)> =
-        evaluation.stages().iter().map(stage_lines).collect();
+    let stages: Vec<(String, Vec<CalcLine>, Vec<String>)> = evaluation
+        .stages()
+        .iter()
+        .map(|stage| stage_lines(stage, evaluation))
+        .collect();
     rsx! {
         div { class: "flex flex-col gap-3",
             {title}
@@ -114,15 +119,20 @@ fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: String) -> Elem
     }
 }
 
-/// 計算核の段 1 つを計算の行と段の注記に。答えの行（`Step::is_result`）は [`answer_line`]、判定の結論の行
-/// （`Row::Verdict`）は値の欄に OK・NG の行
-fn stage_lines(stage: &Stage) -> (String, Vec<CalcLine>, Vec<String>) {
+/// 計算核の段 1 つを計算の行と段の注記に。答えの行（`Step::is_result`）と画面の途中の値に出る量の行
+/// （[`screen_text_of_step`]）は [`shown_line`]、判定の結論の行（`Row::Verdict`）は値の欄に OK・NG の行
+fn stage_lines(stage: &Stage, evaluation: &Evaluation) -> (String, Vec<CalcLine>, Vec<String>) {
     let mut lines = Vec::new();
     let mut notes = Vec::new();
     for row in &stage.rows {
         match row {
-            Row::Step(step) if step.is_result() => lines.push(answer_line(step)),
-            Row::Step(step) => lines.push(step_line(step)),
+            Row::Step(step) if step.is_result() => {
+                lines.push(shown_line(step, ratio_text(step.value())));
+            }
+            Row::Step(step) => lines.push(match screen_text_of_step(step, evaluation) {
+                Some(shown) => shown_line(step, shown),
+                None => step_line(step),
+            }),
             Row::Check(check) => lines.push(CalcLine::check(check)),
             Row::Verdict(verdict) => lines.push(CalcLine::verdict(verdict)),
             Row::Note(note) => notes.push(note.clone()),
@@ -143,11 +153,12 @@ fn step_line(step: &Step) -> CalcLine {
     }
 }
 
-/// 答えの行（検定値）: 式の欄の最後の行に有効 4 桁の値、値の欄に画面と同じ字
-fn answer_line(step: &Step) -> CalcLine {
+/// 画面と同じ字（`shown`）を値の欄に書く行: 式の欄の最後の行に有効 4 桁の値。答えの行（検定値）と、画面の途中の値に
+/// 出る量の行
+fn shown_line(step: &Step, shown: String) -> CalcLine {
     CalcLine {
         formula: Some(mathml::step(step, &report_number)),
-        value: Value::Number(ratio_text(step.value())),
+        value: Value::Number(shown),
         ..step_line(step)
     }
 }
@@ -434,7 +445,10 @@ mod tests {
                 Row::Verdict(Verdict::fail("結論", "別のわけ")),
             ],
         );
-        let (_, lines, notes) = stage_lines(&stage);
+        let evaluation = BeamOutcome::from_inputs(&BeamInputs::default())
+            .evaluation
+            .expect("ページの初期値は読める");
+        let (_, lines, notes) = stage_lines(&stage, &evaluation);
         assert_eq!(notes, ["注記"]);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].name, "結論（別のわけ）");
