@@ -182,8 +182,9 @@ fn answer_line(step: &Step) -> CalcLine {
 /// 図の名「断面図（mm）」と図、右に文字）。値の表は画面の入力の組ごとに 1 つで、組の名を見出し（`label` の
 /// `muted`）に、画面と同じ欄の名前と入れたとおりの字（空欄は「—」）を継手の抜粋の計算書と同じ詰めた行（`label`）
 /// で並べ、その下に組の注記のうち計算書に出すもの（[`super::GroupNote`]）。名称は頭に書き、逆算だけが使う 1 段目の
-/// 上限本数は出さない。iPad・PC と紙は 1 単位の 2 列（左に断面と Fc・主筋、右にスラブ筋・あばら筋・長さと端の
-/// 条件と Qo）、スマホは 1 列。
+/// 上限本数と、配筋の文字に書いた欄（径・本数・種類・間隔・寸法・Fc など）は繰り返さない。行も注記も残らない組は
+/// 書かない。iPad・PC と紙は 1 単位の 2 列（左に断面と Fc・主筋・スラブ筋、右にあばら筋・長さと端の条件と Qo）、
+/// スマホは 1 列。
 /// 行を詰めるのは、頭と入力の節を A4 縦の 1 頁目に収めるため（本文の大きさの表では入力の節が 1 頁に入らず、
 /// 1 頁目が頭だけになった）
 #[component]
@@ -201,10 +202,16 @@ fn InputSection(
         span,
     } = groups();
     let column = |groups: Vec<Group>| {
+        let groups: Vec<(Group, Vec<ExcerptRow>)> = groups
+            .into_iter()
+            .map(|group| (value_rows(&group, &inputs), group))
+            .filter(|(rows, group)| !rows.is_empty() || group.notes.iter().any(|n| n.in_report))
+            .map(|(rows, group)| (group, rows))
+            .collect();
         rsx! {
             div { class: "flex w-full min-w-0 flex-col gap-3 md:w-column print:w-column",
-                for group in groups {
-                    ValueTable { rows: value_rows(&group, &inputs), group }
+                for (group , rows) in groups {
+                    ValueTable { group, rows }
                 }
             }
         }
@@ -238,8 +245,8 @@ fn InputSection(
                 }
             }
             div { class: "flex flex-col gap-4 md:flex-row print:flex-row",
-                {column(vec![section, main])}
-                {column(vec![slab, stirrups, span])}
+                {column(vec![section, main, slab])}
+                {column(vec![stirrups, span])}
             }
         }
     }
@@ -265,7 +272,7 @@ fn ClearanceNotice(clearance: Clearance) -> Element {
     }
 }
 
-/// 入力の組 1 つの値の表: 見出し（組の名）、欄の名前と値の行、計算書に出す組の注記
+/// 入力の組 1 つの値の表: 見出し（組の名）、欄の名前と値の行（無ければ書かない）、計算書に出す組の注記
 #[component]
 fn ValueTable(group: Group, rows: Vec<ExcerptRow>) -> Element {
     let notes: Vec<&str> = group
@@ -276,7 +283,9 @@ fn ValueTable(group: Group, rows: Vec<ExcerptRow>) -> Element {
         .collect();
     rsx! {
         ExcerptPart { caption: group.name,
-            ExcerptRows { rows }
+            if !rows.is_empty() {
+                ExcerptRows { rows }
+            }
             if !notes.is_empty() {
                 Notes {
                     for note in notes {
@@ -288,7 +297,8 @@ fn ValueTable(group: Group, rows: Vec<ExcerptRow>) -> Element {
     }
 }
 
-/// 入力の組 1 つの値の表の行: 欄の名前と入れたとおりの字（[`entered_text`]）。名称と 1 段目の上限本数は出さない
+/// 入力の組 1 つの値の表の行: 欄の名前と入れたとおりの字（[`entered_text`]）。名称（頭に書く）、1 段目の上限本数
+/// （逆算だけが使う）、配筋の文字に書いた欄（[`IN_ARRANGEMENT`]）は出さない
 fn value_rows(group: &Group, inputs: &BeamInputs) -> Vec<ExcerptRow> {
     group
         .rows
@@ -297,7 +307,10 @@ fn value_rows(group: &Group, inputs: &BeamInputs) -> Vec<ExcerptRow> {
             SheetRow::Fields(fields) => fields.clone(),
             SheetRow::Wide(field) => vec![*field],
         })
-        .filter(|field| !matches!(field, BeamField::Name | BeamField::FirstLayerLimit))
+        .filter(|field| {
+            !matches!(field, BeamField::Name | BeamField::FirstLayerLimit)
+                && !IN_ARRANGEMENT.contains(field)
+        })
         .map(|field| {
             ExcerptRow::new(
                 field.definition().name,
@@ -307,6 +320,29 @@ fn value_rows(group: &Group, inputs: &BeamInputs) -> Vec<ExcerptRow> {
         })
         .collect()
 }
+
+/// 配筋の文字（[`arrangement`]）が書く欄。値の表に繰り返さない
+const IN_ARRANGEMENT: [BeamField; 19] = [
+    BeamField::Width,
+    BeamField::Depth,
+    BeamField::Fc,
+    BeamField::MainKind,
+    BeamField::MainBar,
+    BeamField::TopFirst,
+    BeamField::TopSecond,
+    BeamField::BottomFirst,
+    BeamField::BottomSecond,
+    BeamField::SlabLayers,
+    BeamField::SlabBar,
+    BeamField::SlabSpacing,
+    BeamField::SlabWidth,
+    BeamField::SlabKind,
+    BeamField::StirrupKind,
+    BeamField::StirrupBar,
+    BeamField::Legs,
+    BeamField::Pitch,
+    BeamField::SigmaWy,
+];
 
 /// 欄に入れたとおりの字（画面の欄と同じ字。丸めない）。選択の欄は選んだものの名。空欄は無し
 fn entered_text(inputs: &BeamInputs, field: BeamField) -> Option<String> {

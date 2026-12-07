@@ -203,21 +203,23 @@ fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
         ]
     );
     let values = entered_values(input);
+    let names: Vec<&str> = values.iter().map(|row| row[0].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "dt1上（mm）",
+            "dt1下（mm）",
+            "dcs（mm）",
+            "sd（mm）",
+            "L（mm）",
+            "端の条件",
+            "Qo（kN）"
+        ],
+        "名称・1 段目上限と、配筋の文字に書いた欄は表に出さない"
+    );
     for expected in [
-        ["b（mm）", "500"],
-        ["D（mm）", "800"],
-        ["Fc（N/mm²）", "36"],
-        ["種類", "SD390"],
-        ["径", "D25"],
-        ["上端 1 段目", "4"],
-        ["上端 2 段目", "2"],
-        ["下端 2 段目", "0"],
         ["dcs（mm）", "—"],
-        ["間隔（mm）", "200"],
-        ["有効幅（mm）", "1000"],
         ["sd（mm）", "60"],
-        ["ピッチ（mm）", "100"],
-        ["σwy（N/mm²）", "—"],
         ["L（mm）", "6000"],
         ["端の条件", "両端"],
         ["Qo（kN）", "100"],
@@ -227,12 +229,6 @@ fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
             "{expected:?} が無い: {values:?}"
         );
     }
-    assert!(
-        !values
-            .iter()
-            .any(|row| row[0] == "名称" || row[0] == "1 段目上限"),
-        "名称と 1 段目上限は表に出さない: {values:?}"
-    );
 }
 
 /// C のあばら筋はウルボンの呼び名とピッチ 75、D は端の条件がピン
@@ -479,16 +475,10 @@ fn the_input_section_writes_the_values_as_entered() {
     });
     let input = section(&html, "入力");
     let values = entered_values(input);
-    for expected in [
-        ["L（mm）", "12345"],
-        ["b（mm）", "500.0"],
-        ["ピッチ（mm）", "102.5"],
-    ] {
-        assert!(
-            values.iter().any(|row| *row == expected),
-            "{expected:?} が無い: {values:?}"
-        );
-    }
+    assert!(
+        values.iter().any(|row| *row == ["L（mm）", "12345"]),
+        "{values:?}"
+    );
     let lines = paragraphs(input);
     assert!(
         lines.contains(&"断面 500.0×800（b×D）Fc36".to_string()),
@@ -559,7 +549,7 @@ fn the_input_section_draws_the_section_before_the_bar_arrangement() {
             "800",
             "上端 6-D25",
             "断面 500×800（b×D）Fc36",
-            "b（mm）",
+            "dt1上（mm）",
         ],
     );
     assert!(!text_of(input).contains("あき"), "{input}");
@@ -583,7 +573,12 @@ fn nine_bars_in_the_top_first_layer_bring_the_clearance_notice() {
     );
     assert_in_order(
         &text_of(input),
-        &["上端 11-D25", "断面 500×800（b×D）Fc36", notice, "b（mm）"],
+        &[
+            "上端 11-D25",
+            "断面 500×800（b×D）Fc36",
+            notice,
+            "dt1上（mm）",
+        ],
     );
     assert_eq!(count_tags(element(input, "figure"), "circle", &[]), 15);
     assert!(captions(&html).contains(&"検定値".to_string()));

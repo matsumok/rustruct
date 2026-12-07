@@ -5,9 +5,11 @@
 //!
 //! 使う要素は MathML Core の `math`・`mrow`・`mi`・`mn`・`mo`・`msub`・`msup`・`mfrac`・`msqrt` と、行を分ける
 //! `mtable`・`mtr`・`mtd`。記号の添字は `msub`、商は `mfrac`、平方根は `msqrt`、冪は `msup`、min・max は
-//! `mi` の関数名と括弧と「,」。積は記号の式で「·」、数値の式で「×」。括弧は結びの順が要る所にだけ付く
-//! （差の右の和と差、積の中の和と差、冪の底、数値の式の負の数）。分数は形で組が分かるので括弧に入れない。
-//! 括弧は中に分数があるときだけ伸ばす（伸びる括弧は Chrome で中身との間が空く）。
+//! `mi` の関数名と括弧と「,」。積は記号の式で「·」、数値の式で「×」。商は記号の式で `mfrac`、数値の式で
+//! 「/」の 1 行（代入した式を分子・分母に積むと縦に長くなるので）。括弧は結びの順が要る所にだけ付く
+//! （差の右の和と差、積の中の和と差、冪の底、数値の式の負の数、数値の式の「/」の左の和と差と右の積と商）。
+//! `mfrac` の分数は形で組が分かるので括弧に入れない。括弧は中に `mfrac` があるときだけ伸ばす（伸びる括弧は
+//! Chrome で中身との間が空く）。
 //!
 //! 長い式の行は `mtable` で分ける（[`step`]・[`check`]）。「=」・「≧」・「≦」の前で行を分けて向きの字を 1 つの
 //! 列に揃え、式の全体の min・max は、葉でない項があれば「,」の後で分けて項を 1 行ずつ書く。`mo` の `linebreak`
@@ -25,7 +27,7 @@ pub fn symbolic(expr: &Expr) -> String {
     math(&Writer::symbolic().write(expr))
 }
 
-/// 記号に数値を入れた式（`(200 − 2 × 22) × 13`）を 1 行の `math` に。記号の値と定数は `number` で書く
+/// 記号に数値を入れた式（`(200 − 2 × 22) × 13`、商は `60 / 80`）を 1 行の `math` に。記号の値と定数は `number` で書く
 pub fn numeric(expr: &Expr, number: &dyn Fn(f64) -> String) -> String {
     math(&Writer::numeric(number).write(expr))
 }
@@ -140,7 +142,7 @@ enum Precedence {
     Negative,
     Additive,
     Multiplicative,
-    /// 冪と分数。積の項には括弧なしで置け、冪の底になれば括弧に入る
+    /// 冪と `mfrac` の分数。積の項には括弧なしで置け、冪の底になれば括弧に入る
     Script,
     /// 葉、括弧、平方根、min・max
     Atom,
@@ -150,7 +152,7 @@ enum Precedence {
 struct Writer<'a> {
     times: &'static str,
     number: &'a dyn Fn(f64) -> String,
-    /// 記号の葉を値で書く（数値の式）
+    /// 記号の葉を値で書き、商を「/」で 1 行に書く（数値の式）
     substitute: bool,
 }
 
@@ -176,12 +178,18 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// 括弧を伸ばすか: 中に `mfrac` があるとき（数値の式の商は「/」の 1 行なので伸ばさない）
+    fn tall(&self, e: &Expr) -> bool {
+        !self.substitute && has_fraction(e)
+    }
+
     fn precedence(&self, e: &Expr) -> Precedence {
         match e {
             Expr::Sym { value, .. } if self.substitute && *value < 0.0 => Precedence::Negative,
             Expr::Num(value) if *value < 0.0 => Precedence::Negative,
             Expr::Add(..) | Expr::Sub(..) => Precedence::Additive,
             Expr::Mul(..) => Precedence::Multiplicative,
+            Expr::Div(..) if self.substitute => Precedence::Multiplicative,
             Expr::Div(..) | Expr::Pow(..) => Precedence::Script,
             Expr::Sym { .. }
             | Expr::Num(_)
@@ -214,6 +222,9 @@ impl<'a> Writer<'a> {
                 Precedence::Multiplicative,
                 Precedence::Multiplicative,
             ),
+            Expr::Div(l, r) if self.substitute => {
+                self.infix(l, "/", r, Precedence::Multiplicative, Precedence::Script)
+            }
             Expr::Div(l, r) => format!(
                 "<mfrac>{}{}</mfrac>",
                 self.element(l, Precedence::Negative),
@@ -227,7 +238,7 @@ impl<'a> Writer<'a> {
             Expr::Sqrt(e) => format!("<msqrt>{}</msqrt>", self.write(e)),
             Expr::Min(args) => self.call("min", args),
             Expr::Max(args) => self.call("max", args),
-            Expr::Paren(e) => bracket(&self.write(e), has_fraction(e)),
+            Expr::Paren(e) => bracket(&self.write(e), self.tall(e)),
         }
     }
 
@@ -235,7 +246,7 @@ impl<'a> Writer<'a> {
     /// 並びは `mrow` に入れる
     fn element(&self, e: &Expr, needs: Precedence) -> String {
         match e {
-            _ if self.precedence(e) < needs => bracket(&self.write(e), has_fraction(e)),
+            _ if self.precedence(e) < needs => bracket(&self.write(e), self.tall(e)),
             Expr::Add(..) | Expr::Sub(..) | Expr::Mul(..) | Expr::Min(_) | Expr::Max(_) => {
                 format!("<mrow>{}</mrow>", self.write(e))
             }
@@ -262,7 +273,7 @@ impl<'a> Writer<'a> {
     /// 求める強さより弱ければ括弧に入れる
     fn operand(&self, e: &Expr, needs: Precedence) -> String {
         if self.precedence(e) < needs {
-            bracket(&self.write(e), has_fraction(e))
+            bracket(&self.write(e), self.tall(e))
         } else {
             self.write(e)
         }
@@ -277,7 +288,7 @@ impl<'a> Writer<'a> {
         format!(
             "{}{}",
             leaf("mi", name),
-            bracket(&inner, args.iter().any(has_fraction))
+            bracket(&inner, args.iter().any(|a| self.tall(a)))
         )
     }
 
@@ -295,7 +306,7 @@ impl<'a> Writer<'a> {
         args.iter()
             .enumerate()
             .map(|(i, arg)| {
-                let tall = has_fraction(arg);
+                let tall = self.tall(arg);
                 let mut row = String::new();
                 if i == 0 {
                     row.push_str(&leaf("mi", name));
