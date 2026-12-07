@@ -202,7 +202,7 @@ fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
             "断面 500×800（b×D）Fc36",
         ]
     );
-    let values = rows(input);
+    let values = entered_values(input);
     for expected in [
         ["b（mm）", "500"],
         ["D（mm）", "800"],
@@ -223,7 +223,7 @@ fn the_input_section_writes_the_bar_arrangement_and_the_entered_values() {
         ["Qo（kN）", "100"],
     ] {
         assert!(
-            values.iter().any(|row| row == &expected),
+            values.iter().any(|row| *row == expected),
             "{expected:?} が無い: {values:?}"
         );
     }
@@ -248,7 +248,7 @@ fn the_input_section_follows_the_entered_stirrups_and_ends() {
         "{input}"
     );
     assert!(
-        rows(input).contains(&vec!["端の条件".to_string(), "ピン".to_string()]),
+        entered_values(input).contains(&["端の条件".to_string(), "ピン".to_string()]),
         "{input}"
     );
 }
@@ -459,4 +459,12 @@ fn disabled(button: &str) -> bool {
     markup::tags(button)
         .first()
         .is_some_and(|tag| tag.get("disabled").is_some())
+}
+
+/// 入力の節の値の表の行ごとの、欄の名前と値
+fn entered_values(input: &str) -> Vec<[String; 2]> {
+    rows(input)
+        .into_iter()
+        .map(|row| [row[0].clone(), row[1].clone()])
+        .collect()
 }

@@ -16,11 +16,12 @@ use rustruct_types::report::{Expr, Row, Stage, Step};
 
 use super::{BeamField, BeamOutcome, ENDS, Group, ResultFigure, groups, ratio_text};
 use crate::bolted_splice::report::{
-    CalcLine, Layer, Opened, ReportButton, StageTable, Value, entered, left, report_number,
+    CalcLine, ExcerptPart, ExcerptRow, ExcerptRows, Layer, Opened, ReportButton, StageTable, Value,
+    entered, left, report_number,
 };
 use crate::inputs::{Field, Row as SheetRow};
 use crate::mathml;
-use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
+use crate::table::{Block, Caption, NO_VALUE, Notes};
 
 /// 計算書の表題
 const TITLE: &str = "梁のせん断保証設計の計算書";
@@ -202,25 +203,33 @@ fn slab_area(evaluation: &Evaluation) -> f64 {
 }
 
 /// 「入力」の節: 配筋の文字（[`arrangement`]、1 行 1 部位）と、入力の値の表。表は画面の入力の組ごとに 1 つで、
-/// 部位の名を最初の列の見出しにし、画面と同じ欄の名前と入れた値（空欄は「—」）を並べる。名称は頭に書き、逆算だけが
-/// 使う 1 段目の上限本数は出さない。iPad・PC と紙は 1 単位の 2 列（左に断面と Fc・主筋、右にスラブ筋・あばら筋・
-/// 長さと端の条件と Qo）、スマホは 1 列
+/// 組の名を見出し（`label` の `muted`）に、画面と同じ欄の名前と入れた値（空欄は「—」）を継手の抜粋の計算書と同じ
+/// 詰めた行（`label`）で並べる。名称は頭に書き、逆算だけが使う 1 段目の上限本数は出さない。iPad・PC と紙は
+/// 1 単位の 2 列（左に断面と Fc・主筋、右にスラブ筋・あばら筋・長さと端の条件と Qo）、スマホは 1 列。
+/// 行を詰めるのは、頭と入力の節を A4 縦の 1 頁目に収めるため（本文の大きさの表では入力の節が 1 頁に入らず、
+/// 1 頁目が頭だけになった）
 #[component]
 fn InputSection(beam: CheckedBeam, slab_area: f64) -> Element {
     let input = beam.input();
     let lines = arrangement(&beam, slab_area);
-    let tables: Vec<(&'static str, Vec<Vec<Cell>>)> = groups()
+    let mut untitled = UNTITLED_GROUPS.into_iter();
+    let tables: Vec<(&'static str, Vec<ExcerptRow>)> = groups()
         .into_iter()
-        .map(|group| value_table(group, input))
+        .map(|group| {
+            let caption = group
+                .heading
+                .or_else(|| untitled.next())
+                .expect("見出しの無い組は UNTITLED_GROUPS に名がある");
+            (caption, value_rows(&group, input))
+        })
         .collect();
     let (left, right) = tables.split_at(2);
-    let column = |tables: &[(&'static str, Vec<Vec<Cell>>)]| {
+    let column = |tables: &[(&'static str, Vec<ExcerptRow>)]| {
         rsx! {
-            div { class: "flex w-full min-w-0 flex-col gap-4 md:w-column print:w-column",
-                for (heading , rows) in tables.iter().cloned() {
-                    Table {
-                        columns: vec![TableColumn::name(heading), TableColumn::name("値")],
-                        rows,
+            div { class: "flex w-full min-w-0 flex-col gap-3 md:w-column print:w-column",
+                for (caption , rows) in tables.iter().cloned() {
+                    ExcerptPart { caption,
+                        ExcerptRows { rows }
                     }
                 }
             }
@@ -247,6 +256,9 @@ fn InputSection(beam: CheckedBeam, slab_area: f64) -> Element {
         }
     }
 }
+
+/// 画面で見出しの無い入力の組（最初と最後）の、入力の値の表の見出し。並びは組の順
+const UNTITLED_GROUPS: [&str; 2] = ["断面と Fc", "長さと端の条件と Qo"];
 
 /// 配筋の文字: 上端・下端（「上端 6-D25（1 段目 4・2 段目 2）SD390」。2 段目が無ければ段の内訳を書かない）、
 /// あばら筋（「あばら筋 2-D13@100 SD295」。σwy を入れたら添える）、スラブ筋（「スラブ筋 2-D13@200（有効幅 1000、
@@ -311,9 +323,9 @@ fn prose_number(value: f64) -> String {
     report_number(value).replace(',', "")
 }
 
-/// 入力の組 1 つの値の表: 見出し（部位の名。無ければ空）と、欄の名前と値の行
-fn value_table(group: Group, input: &BeamInput) -> (&'static str, Vec<Vec<Cell>>) {
-    let rows = group
+/// 入力の組 1 つの値の表の行: 欄の名前と入れた値（空欄は「—」）
+fn value_rows(group: &Group, input: &BeamInput) -> Vec<ExcerptRow> {
+    group
         .rows
         .iter()
         .flat_map(|row| match row {
@@ -322,13 +334,13 @@ fn value_table(group: Group, input: &BeamInput) -> (&'static str, Vec<Vec<Cell>>
         })
         .filter(|field| !matches!(field, BeamField::Name | BeamField::FirstLayerLimit))
         .map(|field| {
-            vec![
-                field.definition().name.into(),
-                Cell::Value(entered_value(field, input)),
-            ]
+            ExcerptRow::new(
+                field.definition().name,
+                entered_value(field, input).unwrap_or_else(|| NO_VALUE.to_string()),
+                None,
+            )
         })
-        .collect();
-    (group.heading.unwrap_or(""), rows)
+        .collect()
 }
 
 /// 欄に入れた値の字。数は有効 4 桁（入れた値は入れたとおり）、選択の欄は選んだものの名。空欄は無し

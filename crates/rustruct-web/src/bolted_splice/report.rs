@@ -913,7 +913,7 @@ fn JointNotes(notes: Vec<String>) -> Element {
 
 /// 抜粋の計算書の 1 つの組: 見出し（`label` の `muted`）と中身
 #[component]
-fn ExcerptPart(caption: &'static str, children: Element) -> Element {
+pub(crate) fn ExcerptPart(caption: &'static str, children: Element) -> Element {
     rsx! {
         div { class: "flex flex-col gap-1",
             h3 { class: "text-label text-muted", {caption} }
@@ -924,14 +924,18 @@ fn ExcerptPart(caption: &'static str, children: Element) -> Element {
 
 /// 抜粋の計算書の表の 1 行: 名前、値、判定（無ければ空）
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct ExcerptRow {
+pub(crate) struct ExcerptRow {
     name: String,
     value: String,
     verdict: Option<bool>,
 }
 
 impl ExcerptRow {
-    fn new(name: impl Into<String>, value: impl Into<String>, verdict: Option<bool>) -> Self {
+    pub(crate) fn new(
+        name: impl Into<String>,
+        value: impl Into<String>,
+        verdict: Option<bool>,
+    ) -> Self {
         Self {
             name: name.into(),
             value: value.into(),
@@ -943,7 +947,7 @@ impl ExcerptRow {
 /// 抜粋の計算書の表。`label` の字で、名前（左）、値（`font-mono` の右揃え）、判定（OK・NG。NG は `ng`）の 3 つの
 /// 欄。行の上下は詰め（半頁に収めるため）、行の下に `line`
 #[component]
-fn ExcerptRows(rows: Vec<ExcerptRow>) -> Element {
+pub(crate) fn ExcerptRows(rows: Vec<ExcerptRow>) -> Element {
     rsx! {
         table { class: "w-full text-label",
             tbody {
