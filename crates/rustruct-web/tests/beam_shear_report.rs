@@ -5,7 +5,7 @@
 mod common;
 use common::markup::{self, count_tags, element, elements, text_of};
 use common::{assert_in_order, paragraphs};
-use rustruct_calc::beam_shear::rounding;
+use rustruct_calc::beam_shear::{Governing, rounding};
 use rustruct_types::beam_shear::{BeamBarKind, Ends};
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
@@ -300,7 +300,7 @@ fn calc_rows_write_both_expressions_from_the_core_tree() {
         let row = calc_row(&html, &format!("{} {symbol}", step.name()));
         let cells = elements(row, "td");
         assert_eq!(cells.len(), 3, "{row}");
-        let formula = if ["Mu上", "Mu下", "Qd,Mu", "Qsu"].contains(&symbol) {
+        let formula = if ["Mu上", "Mu下", "Qd,Mu", "Vu", "Vbu", "Qsu"].contains(&symbol) {
             mathml::step(step, &four)
         } else {
             mathml::expression(step, &four)
@@ -326,13 +326,21 @@ fn the_ratio_row_writes_the_screen_figure_and_the_core_value() {
     assert_eq!(count_tags(cells[1], "mtr", &[]), 3, "{row}");
 }
 
-/// 画面の途中の値に出る量の計算の行（Mu上・Mu下・Qd_Mu・Qsu）。画面の欄の名前と、計算書の行の名前の欄の始まり
-const ON_SCREEN: [(&str, &str); 4] = [
+/// 画面の途中の値に出る量の計算の行（Mu上・Mu下・Qd_Mu・pw・適用式の強度・Qsu）。画面の欄の名前と、計算書の行の名前の欄の始まり
+const ON_SCREEN: [(&str, &str); 9] = [
     ("Mu上（kN·m）", "上端引張の曲げ終局モーメント"),
     ("Mu下（kN·m）", "下端引張の曲げ終局モーメント"),
     ("Qd_Mu（kN）", "曲げ終局時のせん断力"),
     ("Qsu（kN）", "せん断終局強度"),
+    ("pw（%）", "あばら筋比 p"),
+    ("Vu（kN）", "トラス機構とアーチ機構の強度 V"),
+    ("Vbu（kN）", "付着破壊を考えた強度"),
+    ("Q_SU（kN）", "せん断破壊の強度"),
+    ("Q_BU（kN）", "付着割裂破壊の強度"),
 ];
+
+/// 適用式の 2 つの強度の欄の名前（画面には適用式のものだけが出る）
+const STRENGTHS: [&str; 4] = ["Vu（kN）", "Vbu（kN）", "Q_SU（kN）", "Q_BU（kN）"];
 
 /// 画面の途中の値の読むだけの欄（`output`）の、欄の名前（`aria-label`）と値の字
 fn screen_values(change: impl FnOnce(&mut BeamInputs)) -> Vec<(String, String)> {
@@ -357,12 +365,21 @@ fn the_rows_shown_on_screen_write_the_screen_figure_and_the_core_value() {
     for (case, change) in [("A", (|_| {}) as Change), ("B", b), ("C", c), ("D", d)] {
         let screen = screen_values(change);
         let html = report(change);
+        let value = BeamOutcome::from_inputs(&inputs(change))
+            .evaluation
+            .expect("作った入力は読める");
+        let mut strengths = 0;
         for (label, row_name) in ON_SCREEN {
-            let shown = &screen
-                .iter()
-                .find(|(name, _)| name == label)
-                .unwrap_or_else(|| panic!("{case}: 画面に「{label}」が無い: {screen:?}"))
-                .1;
+            let Some((_, shown)) = screen.iter().find(|(name, _)| name == label) else {
+                assert!(
+                    STRENGTHS.contains(&label),
+                    "{case}: 画面に「{label}」が無い: {screen:?}"
+                );
+                continue;
+            };
+            if STRENGTHS.contains(&label) {
+                strengths += 1;
+            }
             let row = calc_row(&html, row_name);
             let cells = elements(row, "td");
             assert_eq!(
@@ -370,13 +387,31 @@ fn the_rows_shown_on_screen_write_the_screen_figure_and_the_core_value() {
                 shown,
                 "{case} {label}"
             );
-            let value = BeamOutcome::from_inputs(&inputs(change))
-                .evaluation
-                .expect("作った入力は読める");
+            let strength = |symbol: Governing| {
+                value
+                    .strength()
+                    .values()
+                    .into_iter()
+                    .find(|(own, _)| *own == symbol)
+                    .expect("画面にある強度は評価にある")
+                    .1
+                    .as_kn()
+            };
             let core = match label {
                 "Mu上（kN·m）" => value.mu_top().as_knm(),
                 "Mu下（kN·m）" => value.mu_bottom().as_knm(),
                 "Qd_Mu（kN）" => value.qd_mu().as_kn(),
+                "pw（%）" => {
+                    assert!(
+                        text_of(cells[0]).contains("（%）"),
+                        "{case}: 単位が % でない: {row}"
+                    );
+                    value.pw()
+                }
+                "Vu（kN）" => strength(Governing::Vu),
+                "Vbu（kN）" => strength(Governing::Vbu),
+                "Q_SU（kN）" => strength(Governing::QSu),
+                "Q_BU（kN）" => strength(Governing::QBu),
                 _ => value.qsu().as_kn(),
             };
             let lines = elements(cells[1], "mtr");
@@ -387,6 +422,7 @@ fn the_rows_shown_on_screen_write_the_screen_figure_and_the_core_value() {
                 text_of(lines[2])
             );
         }
+        assert_eq!(strengths, 2, "{case}: 適用式の強度はちょうど 2 つ比べる");
     }
 }
 

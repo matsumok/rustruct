@@ -79,7 +79,7 @@ pub(super) const AW: Symbol = Symbol::with_sub("a", "w");
 pub(super) const DW_MAX: Symbol = Symbol::with_sub("d", "w,max");
 /// aw の組（脚数 × aw）
 pub(super) const AW_SET: Symbol = Symbol::with_sub("Σa", "w");
-pub(super) const PW: Symbol = Symbol::with_sub("p", "w");
+pub const PW: Symbol = Symbol::with_sub("p", "w");
 pub(super) const F_W: Symbol = Symbol::with_sub("F", "w");
 pub(super) const SIGMA_WY: Symbol = Symbol::with_sub("σ", "wy");
 
@@ -108,8 +108,8 @@ pub(super) const TAN_THETA: Symbol = Symbol::new("tanθ");
 pub(super) const VU1: Symbol = Symbol::with_sub("V", "u1");
 pub(super) const VU2: Symbol = Symbol::with_sub("V", "u2");
 pub(super) const VU3: Symbol = Symbol::with_sub("V", "u3");
-pub(super) const VU: Symbol = Symbol::with_sub("V", "u");
-pub(super) const VBU: Symbol = Symbol::with_sub("V", "bu");
+pub const VU: Symbol = Symbol::with_sub("V", "u");
+pub const VBU: Symbol = Symbol::with_sub("V", "bu");
 
 // 塑性理論の式
 /// 上書きか種類の F の σwy（25Fc で頭を打つ前）
@@ -134,8 +134,8 @@ pub(super) const PB: Symbol = Symbol::with_sub("p", "b");
 pub(super) const K0: Symbol = Symbol::with_sub("k", "0");
 pub(super) const TAU_B: Symbol = Symbol::with_sub("τ", "b");
 pub(super) const SUM_PSI: Symbol = Symbol::new("Σψ");
-pub(super) const Q_SU: Symbol = Symbol::with_sub("Q", "SU");
-pub(super) const Q_BU: Symbol = Symbol::with_sub("Q", "BU");
+pub const Q_SU: Symbol = Symbol::with_sub("Q", "SU");
+pub const Q_BU: Symbol = Symbol::with_sub("Q", "BU");
 
 // せん断終局強度と検定値
 pub const QSU: Symbol = Symbol::with_sub("Q", "su");

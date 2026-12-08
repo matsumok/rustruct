@@ -8,12 +8,14 @@
 //! 計算の行は名前（記号・単位）・式・値の 3 つの欄で、式は同じ式の木（`Expr`）から記号の式と数値の式を MathML に
 //! 書く。式の中の値と途中の行の値は有効 4 桁（`rounding::REPORT_VALUE`）で末尾の 0 を落とす。答えの行（検定値。
 //! 計算核が `Step::as_result` の印を付ける）は、値の欄に画面と同じ字（`rounding::RATIO`）を書き、有効 4 桁の値を式の
-//! 最後の行に書く。画面の途中の値に出る量（Mu上・Mu下・Qd_Mu・Qsu）の行も同じで、値の欄の字は途中の値を書く関数
-//! （`intermediate::screen_text`）から取る。判定の行は計算核の判定の結論の行（`Row::Verdict`、`judge` の結果）を書き、比べ直さない。
+//! 最後の行に書く。画面の途中の値に出る量（Mu上・Mu下・Qd_Mu・pw・適用式の強度・Qsu）の行も同じで
+//! （pw は名前の欄の単位も画面の %）、値の欄の字は途中の値を書く関数（`intermediate::screen_text`）から取る。判定の行は計算核の判定の結論の行（`Row::Verdict`、`judge` の結果）を書き、比べ直さない。
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::beam_shear::{Clearance, Evaluation, MU_BOTTOM, MU_TOP, QD_MU, QSU};
+use rustruct_calc::beam_shear::{
+    Clearance, Evaluation, Governing, MU_BOTTOM, MU_TOP, PW, Q_BU, Q_SU, QD_MU, QSU, VBU, VU,
+};
 use rustruct_types::beam_shear::{CheckedBeam, LayerCounts};
 use rustruct_types::quantity::Area;
 use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
@@ -122,7 +124,7 @@ pub(super) fn ReportBody(outcome: BeamOutcome, inputs: BeamInputs, created: Stri
 }
 
 /// 計算核の段 1 つを計算の行と段の注記に。答えの行（`Step::is_result`）と画面の途中の値に出る量の行
-/// （[`screen_text_of_step`]）は [`shown_line`]、判定の結論の行（`Row::Verdict`）は値の欄に OK・NG の行
+/// （[`screen_of_step`]）は [`shown_line`]、判定の結論の行（`Row::Verdict`）は値の欄に OK・NG の行
 fn stage_lines(stage: &Stage, evaluation: &Evaluation) -> (String, Vec<CalcLine>, Vec<String>) {
     let mut lines = Vec::new();
     let mut notes = Vec::new();
@@ -131,8 +133,11 @@ fn stage_lines(stage: &Stage, evaluation: &Evaluation) -> (String, Vec<CalcLine>
             Row::Step(step) if step.is_result() => {
                 lines.push(shown_line(step, ratio_text(step.value())));
             }
-            Row::Step(step) => lines.push(match screen_text_of_step(step, evaluation) {
-                Some(shown) => shown_line(step, shown),
+            Row::Step(step) => lines.push(match screen_of_step(step, evaluation) {
+                Some((shown, unit)) => CalcLine {
+                    unit: unit.or(step.unit()),
+                    ..shown_line(step, shown)
+                },
                 None => step_line(step),
             }),
             Row::Check(check) => lines.push(CalcLine::check(check)),
@@ -143,19 +148,25 @@ fn stage_lines(stage: &Stage, evaluation: &Evaluation) -> (String, Vec<CalcLine>
     (stage.name.clone(), lines, notes)
 }
 
-/// 計算書の行の記号と、同じ量の画面の途中の値の欄。記号は計算核の定数
-const ON_SCREEN: [(Symbol, Intermediate); 4] = [
-    (MU_TOP, Intermediate::MuTop),
-    (MU_BOTTOM, Intermediate::MuBottom),
-    (QD_MU, Intermediate::QdMu),
-    (QSU, Intermediate::Qsu),
+/// 計算書の行の記号と、同じ量の画面の途中の値の欄と、画面の単位（計算核の単位と違うときだけ。pw は計算核の比に対し
+/// 画面は %）。記号は計算核の定数
+const ON_SCREEN: [(Symbol, Intermediate, Option<&'static str>); 9] = [
+    (MU_TOP, Intermediate::MuTop, None),
+    (MU_BOTTOM, Intermediate::MuBottom, None),
+    (QD_MU, Intermediate::QdMu, None),
+    (PW, Intermediate::Pw, Some("%")),
+    (VU, Intermediate::Strength(Governing::Vu), None),
+    (VBU, Intermediate::Strength(Governing::Vbu), None),
+    (Q_SU, Intermediate::Strength(Governing::QSu), None),
+    (Q_BU, Intermediate::Strength(Governing::QBu), None),
+    (QSU, Intermediate::Qsu, None),
 ];
 
-/// 計算の行 `step` が画面の途中の値の欄に当たるなら、その欄の字（[`screen_text`]）
-fn screen_text_of_step(step: &Step, evaluation: &Evaluation) -> Option<String> {
+/// 計算の行 `step` が画面の途中の値の欄に当たるなら、その欄の字（[`screen_text`]）と画面の単位
+fn screen_of_step(step: &Step, evaluation: &Evaluation) -> Option<(String, Option<&'static str>)> {
     let symbol = step.symbol()?;
-    let (_, field) = ON_SCREEN.into_iter().find(|(own, _)| *own == symbol)?;
-    screen_text(field, evaluation)
+    let (_, field, unit) = ON_SCREEN.into_iter().find(|(own, ..)| *own == symbol)?;
+    Some((screen_text(field, evaluation)?, unit))
 }
 
 /// 途中の行: 式の欄に記号の式と数値の式（定数だけの行は無し）、値の欄に有効 4 桁
