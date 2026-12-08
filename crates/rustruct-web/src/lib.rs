@@ -91,9 +91,14 @@ mod page;
 /// 梁のせん断保証設計の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
 #[cfg(not(target_arch = "wasm32"))]
 pub use beam_shear::render_beam_report;
+/// 案の一覧の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use beam_shear::render_case_list_report;
 pub use beam_shear::{
-    BeamField, BeamInputs, BeamOutcome, InverseField, InverseInputs, InverseOutcome, InverseState,
-    beam_bar_symbol, beam_ends_symbol, beam_kind_symbol, take_candidate, unknown_symbol,
+    BeamField, BeamInputs, BeamOutcome, CASE_INPUT_KEY, CASE_LIST_KEY, CaseListState, CaseOpened,
+    CaseUnopenable, InverseField, InverseInputs, InverseOutcome, InverseState, add_case,
+    beam_bar_symbol, beam_ends_symbol, beam_kind_symbol, inputs_of, open_case, restored_inputs,
+    rewrite_case, saved_input_json, take_candidate, unknown_symbol,
 };
 pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
@@ -139,6 +144,7 @@ const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 #[component]
 pub fn App() -> Element {
     list::provide_list::<rustruct_types::bolted_splice::Splice>();
+    list::provide_list::<rustruct_types::beam_shear::BeamInput>();
     rsx! {
         document::Link { rel: "preconnect", href: "https://fonts.googleapis.com" }
         document::Link { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "anonymous" }

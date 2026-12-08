@@ -90,11 +90,12 @@ pub(crate) enum RowWidth {
 /// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない。
 /// 枠と格子は入力の Sheet（[`Sheet`]）と同じ。iPad 以上は本文の箱の幅で列の幅を固定し、スマホは列が要る幅で組んで
 /// Sheet だけが横に動き、番号の列は左に残る（横に動く表と同じ。ADR site-0029 で名称の列を足して、列が 1 単位に
-/// 入らなくなった）
+/// 入らなくなった）。横に動く箱は `relative` で、チェックの欄の隠れた `input`（`absolute`）の基準になる。基準が
+/// 箱の外にあると、右の列の隠れた `input` が箱で切られず、スマホでページ全体が横に動いた
 #[component]
 pub(crate) fn RowSheet(columns: Vec<RowColumn>, children: Element) -> Element {
     rsx! {
-        div { class: "overflow-x-auto rounded-8 border border-line",
+        div { class: "relative overflow-x-auto rounded-8 border border-line",
             // 格子の線はセルが持つ（`border-separate`）。重ねた線（`border-collapse`）は表のもので、左に残す番号の
             // セルと一緒に動かない
             table { class: "w-max min-w-full border-separate border-spacing-0 md:w-full md:table-fixed",

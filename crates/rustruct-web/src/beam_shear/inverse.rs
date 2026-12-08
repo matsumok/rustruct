@@ -132,13 +132,17 @@ fn candidate_name(name: &str, break_after: Option<char>) -> String {
 /// 逆算の節に出すもの
 #[derive(Debug, Clone, PartialEq)]
 pub enum InverseState {
-    /// 梁の入力か目標値に読めない欄があり、逆算しない
-    Unread,
+    /// 梁の入力か目標値に読めない欄か範囲の外の欄があり、逆算しない。中身はそのわけ（「読めない欄があるので、逆算は
+    /// できない」か「範囲の外の欄があるので、逆算はできない」。`BeamOutcome::why_not`）
+    Unread(String),
     /// 計算核が候補を作らずに止めた（目標値のわけは目標値の欄に出すので、ここには来ない）
     Stopped(Stop),
     /// 候補の表
     Listed(Inverse),
 }
+
+/// 逆算しないわけの、出せないこと
+const STOPPED: &str = "、逆算はできない";
 
 /// 逆算の結果。梁の計算の結果と逆算の欄を 1 回読んで計算核の `invert` を呼んだもの
 #[derive(Debug, Clone, PartialEq)]
@@ -157,16 +161,20 @@ impl InverseOutcome {
         let mut reading = inputs.reading();
         let unknown = unknown_of(reading.choice(InverseField::Unknown));
         let target = reading.number(InverseField::Target);
+        let unread = || {
+            beam.why_not(STOPPED)
+                .unwrap_or_else(|| format!("読めない欄があるので{STOPPED}"))
+        };
         let state = match beam.checked() {
             Some(checked) if !reading.has_reasons() => match invert(checked, unknown, target) {
                 Ok(inverse) => InverseState::Listed(inverse),
                 Err(stop @ Stop::TargetNotPositiveFinite) => {
                     reading.invalid(&[Stopped(stop)], |_| Some(InverseField::Target), &[]);
-                    InverseState::Unread
+                    InverseState::Unread(unread())
                 }
                 Err(stop) => InverseState::Stopped(stop),
             },
-            _ => InverseState::Unread,
+            _ => InverseState::Unread(unread()),
         };
         Self {
             record: reading.finish(),
@@ -236,8 +244,8 @@ pub(super) fn InverseSection(
                 notes: vec!["目標値は逆算で満たす検定値の上限".into()],
                 record: outcome.record,
                 match outcome.state {
-                    InverseState::Unread => rsx! {
-                        p { class: "text-body text-muted", "読めない欄があるので、逆算はできない" }
+                    InverseState::Unread(why) => rsx! {
+                        p { class: "text-body text-muted", {why} }
                     },
                     InverseState::Stopped(stop) => rsx! {
                         p { class: "text-body text-muted", {Stopped(stop).to_string()} }

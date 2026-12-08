@@ -203,20 +203,30 @@ fn a_field_out_of_range_names_its_reason_in_its_group_and_hides_the_result() {
     }
 }
 
-/// 本文のうち結果（見出し「検定値」から、結果の下の「計算書」のボタンか右の列の途中の値の見出しの、先に来る方の
-/// 手前まで）。入力の組の注記にも適用式の名があり、逆算の候補の表にも検定値の列があるので、結果だけを見る
+/// 本文のうち結果（見出し「検定値」から、結果の下のボタン（「一覧に足す」「一覧の N 番を書き換える」「計算書」）か
+/// 右の列の途中の値の見出しの、先に来る方の手前まで。ボタンの並びに依らない）。入力の組の注記にも適用式の名があり、
+/// 逆算の候補の表にも検定値の列があるので、結果だけを見る
 fn result_of(text: &str) -> &str {
     let start = text.find("検定値").expect("結果の見出しが無い");
-    let end = [REPORT_BUTTON, INTERMEDIATE_HEADING]
-        .iter()
-        .filter_map(|mark| text[start..].find(mark))
-        .min()
-        .map_or(text.len(), |at| start + at);
+    let end = [
+        REWRITE_BUTTON,
+        ADD_BUTTON,
+        REPORT_BUTTON,
+        INTERMEDIATE_HEADING,
+    ]
+    .iter()
+    .filter_map(|mark| text[start..].find(mark))
+    .min()
+    .map_or(text.len(), |at| start + at);
     &text[start..end]
 }
 
 /// 結果の下のボタンの字
 const REPORT_BUTTON: &str = "計算書";
+/// 結果の下の、案の一覧に足すボタンの字
+const ADD_BUTTON: &str = "一覧に足す";
+/// 結果の下の、開いた案を書き換えるボタンの字の頭（「一覧の 2 番を書き換える」）
+const REWRITE_BUTTON: &str = "一覧の";
 
 /// あばら筋の径は種類で呼び名の表が決まる。UB なら U10・U13、ほかは D10〜D51。種類を替えても径の値は消さず、
 /// 径の欄にわけを出す
@@ -581,10 +591,16 @@ fn a_zero_target_names_the_reason_on_the_target_field() {
     assert!(!inverse_text(&html).contains("あばら筋の候補"));
 }
 
-/// 梁の入力に読めない欄があれば逆算しない
+/// 梁の入力に読めない欄か範囲の外の欄があれば逆算しない。わけは 2 つを分けて言う（値に読めない字は「読めない欄」、
+/// 読めたが範囲の外は「範囲の外の欄」）
 #[test]
 fn an_unreadable_beam_field_stops_the_inverse() {
     let html = inverse_page(Unknown::Stirrups, |i| i.set(BeamField::Width, "0"));
+    assert_in_order(
+        &inverse_text(&html),
+        &["範囲の外の欄があるので、逆算はできない"],
+    );
+    let html = inverse_page(Unknown::Stirrups, |i| i.set(BeamField::Width, "x"));
     assert_in_order(
         &inverse_text(&html),
         &["読めない欄があるので、逆算はできない"],
