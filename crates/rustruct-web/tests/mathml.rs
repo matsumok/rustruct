@@ -301,7 +301,7 @@ fn step_skips_rows_that_repeat_the_one_before() {
     );
 
     let leaf = Step::new("幅", sym("B", 200.0)).with_symbol(Symbol::with_sub("B", "0"));
-    assert_eq!(rows(&mathml::step(&leaf, &plain)), ["B0=B", "=200"]);
+    assert_eq!(rows(&mathml::step(&leaf, &plain)), ["B0=B=200"]);
 
     let number = Step::new("数", Expr::num(2.0)).with_symbol(Symbol::new("k"));
     assert_eq!(rows(&mathml::step(&number, &plain)), ["k=2"]);
@@ -389,7 +389,7 @@ fn symbols_and_numbers_are_escaped() {
     );
 }
 
-/// 式だけの行（計算書の行）は、記号の式と数値の式の 2 行で、値の行を書かない
+/// 式だけの行（計算書の行）は、記号の式と数値の式の 2 行で、値の行を書かない。記号の言い換えは 1 行
 #[test]
 fn expression_writes_the_symbolic_and_numeric_rows_without_the_value() {
     let step = Step::new("断面積", net_area()).with_symbol(Symbol::with_sub("A", "fe"));
@@ -398,7 +398,7 @@ fn expression_writes_the_symbolic_and_numeric_rows_without_the_value() {
         ["Afe=(B−2·dh)·tF", "=(200−2×22)×13"]
     );
     let leaf = Step::new("幅", sym("B", 200.0)).with_symbol(Symbol::with_sub("B", "0"));
-    assert_eq!(rows(&mathml::expression(&leaf, &plain)), ["B0=B", "=200"]);
+    assert_eq!(rows(&mathml::expression(&leaf, &plain)), ["B0=B=200"]);
 }
 
 /// 記号だけの math は添字を msub に
