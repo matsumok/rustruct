@@ -485,8 +485,8 @@ pub(super) fn CaseButtons(
     };
     rsx! {
         ListButtons {
-            kind: "一覧",
             list: BeamInput::LIST,
+            word: "一覧",
             to: Route::ToolsBeamShearList {},
             can_add,
             why_not: "読めない欄があるので足せない",

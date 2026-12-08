@@ -4,6 +4,8 @@
 //! （[`ListPage::saved`]）、置き換える前の確かめ（[`ListPage::dialog`]）。Tool のページがこの順に並べ、Tool の
 //! 列と表と計算書の中身を足す。
 //!
+//! Tool の画面の結果の下の、一覧に足す・書き換えるボタンの部品（[`ListButtons`]、押した後の一言 [`Done`]）もここに置く。
+//!
 //! どの行も番号・名称・Tool の列・備考・詳細の欄を持つ（[`ItemRow`]）。印刷は一覧の表、抜粋、詳細の順に綴じる
 //! （[`list_report`]）。
 
@@ -577,15 +579,15 @@ pub(crate) enum Done {
 
 /// Tool の画面の結果の下の、一覧に足すボタンと、その下の一言、一覧へのリンク。主ボタンは `ink` の塗りに `on-ink` の
 /// 文字、枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の項目を開いていれば（`rewrite`
-/// がその今の番号）、「{kind}の 3 番を書き換える」を前に置いて主ボタンにし、「{kind}に足す」は枠のボタンにする。
-/// 開いていなければ「{kind}に足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（読めない
-/// 欄がある、断面が空）ときはどちらも使えず、理由 `why_not`。押した後は、次に入力を変えるまで「{list}の 4 番に
+/// がその今の番号）、「{word}の 3 番を書き換える」を前に置いて主ボタンにし、「{word}に足す」は枠のボタンにする。
+/// 開いていなければ「{word}に足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（入力が読めない
+/// など）ときはどちらも使えず、理由 `why_not`。押した後は、次に入力を変えるまで「{list}の 4 番に
 /// 足した」か「{list}の 3 番を書き換えた」（`done`）。リンクの数は今の件数で、WASM が起きる前（`count` が無い）は
-/// 数を出さない。`kind` は一覧のボタンの言葉（「リスト」「一覧」）、`list` は一覧の言葉（[`ListTool::LIST`]）、
+/// 数を出さない。`word` は一覧のボタンの言葉（「リスト」「一覧」）、`list` は一覧の言葉（`ListTool` の `LIST`）、
 /// `to` は一覧のページ
 #[component]
 pub(crate) fn ListButtons(
-    kind: &'static str,
+    word: &'static str,
     list: &'static str,
     to: Route,
     can_add: bool,
@@ -606,14 +608,14 @@ pub(crate) fn ListButtons(
                             class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
                             disabled: !can_add,
                             onclick: move |_| onrewrite.call(()),
-                            "{kind}の {number} 番を書き換える"
+                            "{word}の {number} 番を書き換える"
                         }
                         button {
                             r#type: "button",
                             class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
                             disabled: !can_add,
                             onclick: move |_| onadd.call(()),
-                            "{kind}に足す"
+                            "{word}に足す"
                         }
                     } else {
                         button {
@@ -621,7 +623,7 @@ pub(crate) fn ListButtons(
                             class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
                             disabled: !can_add,
                             onclick: move |_| onadd.call(()),
-                            "{kind}に足す"
+                            "{word}に足す"
                         }
                     }
                 }

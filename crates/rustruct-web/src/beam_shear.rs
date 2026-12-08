@@ -51,6 +51,7 @@ use crate::inputs::{
     use_inputs,
 };
 use crate::list::OpenSlot;
+use crate::list::view::Done;
 use crate::page::Page;
 use crate::table::{Block, Caption, Column, Columns, Divider, FigureVerdict, NO_VALUE, Notes};
 
@@ -763,7 +764,7 @@ pub(crate) fn BeamShearPage() -> Element {
     let outcome = use_memo(move || BeamOutcome::from_inputs(&inputs.read()));
     saved::use_saved_input(inputs, outcome, opening.is_some());
     let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
-    let mut done = use_signal(|| None::<crate::list::view::Done>);
+    let mut done = use_signal(|| None::<Done>);
     use_effect(move || {
         inputs.read();
         done.set(None);

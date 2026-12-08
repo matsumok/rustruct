@@ -2094,8 +2094,8 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             onedit,
                             JointBlock { name, origin, notes,
                                 ListButtons {
-                                    kind: "リスト",
                                     list: Splice::LIST,
+                                    word: "リスト",
                                     to: Route::ToolsBoltedSpliceList {},
                                     can_add,
                                     why_not: why_not_add,
