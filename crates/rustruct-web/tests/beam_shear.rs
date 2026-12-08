@@ -189,7 +189,7 @@ fn a_field_out_of_range_names_its_reason_in_its_group_and_hides_the_result() {
                 i.set(BeamField::StirrupBar, beam_bar_symbol("D16").to_string());
             },
             3,
-            "径: U10・U13 から選ぶ",
+            "呼び径: U10・U13 から選ぶ",
         ),
     ];
     for (change, group, reason) in cases {
@@ -228,8 +228,8 @@ const ADD_BUTTON: &str = "一覧に足す";
 /// 結果の下の、開いた案を書き換えるボタンの字の頭（「一覧の 2 番を書き換える」）
 const REWRITE_BUTTON: &str = "一覧の";
 
-/// あばら筋の径は種類で呼び名の表が決まる。UB なら U10・U13、ほかは D10〜D51。種類を替えても径の値は消さず、
-/// 径の欄にわけを出す
+/// あばら筋の呼び径は種類で呼び名の表が決まる。UB なら U10・U13、ほかは D10〜D51。種類を替えても呼び径の値は消さず、
+/// 呼び径の欄にわけを出す
 #[test]
 fn a_stirrup_bar_from_the_other_table_than_its_kind_names_the_table_to_choose_from() {
     let ulbon_kind_with_d13 = BeamOutcome::from_inputs(&inputs(|i| {
@@ -786,7 +786,7 @@ fn candidate_name_lines(html: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// 候補の名は意味の切れ目で改行する（表は列を等分するので、ブラウザ任せに割らせない）。あばら筋は本数と径の
+/// 候補の名は意味の切れ目で改行する（表は列を等分するので、ブラウザ任せに割らせない）。あばら筋は本数と呼び径の
 /// 「4-D13」と種類とピッチの「SD295@100」、主筋は上端と下端。Fc は 1 行
 #[test]
 fn candidate_names_break_at_their_meaningful_gap() {

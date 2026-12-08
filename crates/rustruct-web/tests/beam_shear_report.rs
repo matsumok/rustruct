@@ -617,7 +617,7 @@ fn the_input_section_notes_come_from_the_screen_groups() {
     assert!(
         !notes
             .iter()
-            .any(|n| n.contains("1 段目上限") || n.contains("径は U10")),
+            .any(|n| n.contains("1 段目上限") || n.contains("呼び径は U10")),
         "{notes:?}"
     );
 }
