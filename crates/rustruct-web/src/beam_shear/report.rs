@@ -8,8 +8,8 @@
 //! 計算の行は名前（記号・単位）・式・値の 3 つの欄で、式は同じ式の木（`Expr`）から記号の式と数値の式を MathML に
 //! 書く。式の中の値と途中の行の値は有効 4 桁（`rounding::REPORT_VALUE`）で末尾の 0 を落とす。答えの行（検定値。
 //! 計算核が `Step::as_result` の印を付ける）は、値の欄に画面と同じ字（`rounding::RATIO`）を書き、有効 4 桁の値を式の
-//! 最後の行に書く。画面の途中の値に出る量（Mu上・Mu下・Qd_Mu・pw・適用式の強度・Qsu）の行も同じで（pw は名前の欄の単位も画面の %）、値の欄の字は途中の値を書く関数
-//! （`intermediate::screen_text`）から取る。判定の行は計算核の判定の結論の行（`Row::Verdict`、`judge` の結果）を書き、比べ直さない。
+//! 最後の行に書く。画面の途中の値に出る量（Mu上・Mu下・Qd_Mu・pw・適用式の強度・Qsu）の行も同じで
+//! （pw は名前の欄の単位も画面の %）、値の欄の字は途中の値を書く関数（`intermediate::screen_text`）から取る。判定の行は計算核の判定の結論の行（`Row::Verdict`、`judge` の結果）を書き、比べ直さない。
 
 use dioxus::prelude::*;
 use numerus::fixed;

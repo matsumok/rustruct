@@ -339,6 +339,9 @@ const ON_SCREEN: [(&str, &str); 9] = [
     ("Q_BU（kN）", "付着割裂破壊の強度"),
 ];
 
+/// 適用式の 2 つの強度の欄の名前（画面には適用式のものだけが出る）
+const STRENGTHS: [&str; 4] = ["Vu（kN）", "Vbu（kN）", "Q_SU（kN）", "Q_BU（kN）"];
+
 /// 画面の途中の値の読むだけの欄（`output`）の、欄の名前（`aria-label`）と値の字
 fn screen_values(change: impl FnOnce(&mut BeamInputs)) -> Vec<(String, String)> {
     let html = render_path_with("/tools/beam-shear", inputs(change));
@@ -365,14 +368,18 @@ fn the_rows_shown_on_screen_write_the_screen_figure_and_the_core_value() {
         let value = BeamOutcome::from_inputs(&inputs(change))
             .evaluation
             .expect("作った入力は読める");
+        let mut strengths = 0;
         for (label, row_name) in ON_SCREEN {
             let Some((_, shown)) = screen.iter().find(|(name, _)| name == label) else {
                 assert!(
-                    ["Vu（kN）", "Vbu（kN）", "Q_SU（kN）", "Q_BU（kN）"].contains(&label),
+                    STRENGTHS.contains(&label),
                     "{case}: 画面に「{label}」が無い: {screen:?}"
                 );
                 continue;
             };
+            if STRENGTHS.contains(&label) {
+                strengths += 1;
+            }
             let row = calc_row(&html, row_name);
             let cells = elements(row, "td");
             assert_eq!(
@@ -415,6 +422,7 @@ fn the_rows_shown_on_screen_write_the_screen_figure_and_the_core_value() {
                 text_of(lines[2])
             );
         }
+        assert_eq!(strengths, 2, "{case}: 適用式の強度はちょうど 2 つ比べる");
     }
 }
 
