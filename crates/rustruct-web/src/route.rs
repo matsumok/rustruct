@@ -45,6 +45,8 @@ mod routes {
             Tools {},
             #[route("/tools/beam-shear", BeamShearPage)]
             ToolsBeamShear {},
+            #[route("/tools/beam-shear/manual", ProsePage)]
+            ToolsBeamShearManual {},
             #[route("/tools/beam-shear/list", BeamShearListPage)]
             ToolsBeamShearList {},
             #[route("/tools/bolted-splice", BoltedSplicePage)]
@@ -114,6 +116,10 @@ impl Route {
                 "梁のせん断保証設計",
                 "RC 造の梁の、曲げ終局時のせん断力に対するせん断終局強度の検定値と判定。",
             ),
+            Route::ToolsBeamShearManual {} => (
+                "梁のせん断保証設計の説明書",
+                "梁のせん断保証設計の適用式と判定、逆算の規則、計算書と案の一覧。",
+            ),
             Route::ToolsBeamShearList {} => (
                 "梁のせん断保証設計の案の一覧",
                 "梁のせん断保証設計の案を並べた一覧。",
@@ -178,6 +184,7 @@ impl Route {
             // 説明書は一覧に載せず、Tool のページの見出しの下とメニューの木から行く。継手リストは継手の画面の
             // 「継手」の組のリンク、案の一覧は梁のせん断保証設計の画面の結果の下のリンクと、どちらもメニューの木から行く
             Route::Home {}
+            | Route::ToolsBeamShearManual {}
             | Route::ToolsBeamShearList {}
             | Route::ToolsBoltedSpliceManual {}
             | Route::ToolsBoltedSpliceList {}
@@ -279,6 +286,7 @@ mod tests {
     #[test]
     fn the_manual_is_a_child_of_its_tool_and_not_on_the_tools_list() {
         for (tool, manual) in [
+            (Route::ToolsBeamShear {}, Route::ToolsBeamShearManual {}),
             (
                 Route::ToolsBoltedSplice {},
                 Route::ToolsBoltedSpliceManual {},
@@ -323,13 +331,16 @@ mod tests {
         assert_eq!(list.manual(), None);
     }
 
-    /// 案の一覧は梁のせん断保証設計の一段下で、メニューの木ではその枝に出て、どの一覧にも載らず、説明書のバッジも
-    /// 持たない
+    /// 案の一覧は梁のせん断保証設計の一段下で、メニューの木では説明書と並んでその枝に出て、どの一覧にも載らず、
+    /// 説明書のバッジも持たない
     #[test]
     fn the_case_list_is_a_child_of_the_beam_shear_tool_listed_nowhere() {
         let tool = Route::ToolsBeamShear {};
         let list = Route::ToolsBeamShearList {};
-        assert_eq!(tool.children(), std::slice::from_ref(&list));
+        assert_eq!(
+            tool.children(),
+            [Route::ToolsBeamShearManual {}, list.clone()]
+        );
         assert_eq!(list.to_string(), "/tools/beam-shear/list");
         assert!(list.listing() == Listing::Nowhere);
         assert_eq!(list.manual(), None);
