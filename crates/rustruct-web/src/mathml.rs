@@ -33,9 +33,13 @@ pub fn numeric(expr: &Expr, number: &dyn Fn(f64) -> String) -> String {
 }
 
 /// 計算の 1 行: 「記号 = 記号の式」「= 数値の式」「= 値」を行に分け、「=」を揃える。記号が無ければ記号の式から
-/// 始まる。前の行と同じ字になる行（定数だけの式の数値の式、葉 1 つの式の値）は書かない。値は `number` で書く
+/// 始まる。前の行と同じ字になる行（定数だけの式の数値の式、葉 1 つの式の値）は書かない。式が記号 1 つなら
+/// 「記号 = 記号 = 値」の 1 行だけ（2026-12-08 本人）。値は `number` で書く
 pub fn step(step: &Step, number: &dyn Fn(f64) -> String) -> String {
     let mut rows = expression_rows(step, number);
+    if renames(step) {
+        return rows.table();
+    }
     rows.push(
         String::new(),
         Some("="),
@@ -50,17 +54,33 @@ pub fn expression(step: &Step, number: &dyn Fn(f64) -> String) -> String {
     expression_rows(step, number).table()
 }
 
-/// 「記号 = 記号の式」「= 数値の式」の行
+/// 「記号 = 記号の式」「= 数値の式」の行。式が記号 1 つ（別の記号の言い換え）なら「記号 = 記号 = 値」の 1 行
 fn expression_rows(step: &Step, number: &dyn Fn(f64) -> String) -> Rows {
     let symbolic = Writer::symbolic();
     let numeric = Writer::numeric(number);
+    let mut first = symbolic.rhs(step.expr());
+    if renames(step) {
+        first = vec![format!(
+            "{}{}{}",
+            symbolic.write(step.expr()),
+            op("="),
+            numeric.write(step.expr())
+        )];
+    }
     let mut rows = Rows::default();
     match step.symbol() {
-        Some(s) => rows.push(symbol(s), Some("="), symbolic.rhs(step.expr())),
-        None => rows.push(String::new(), None, symbolic.rhs(step.expr())),
+        Some(s) => rows.push(symbol(s), Some("="), first),
+        None => rows.push(String::new(), None, first),
     }
-    rows.push(String::new(), Some("="), numeric.rhs(step.expr()));
+    if !renames(step) {
+        rows.push(String::new(), Some("="), numeric.rhs(step.expr()));
+    }
     rows
+}
+
+/// 式が記号 1 つか（別の記号の言い換えで、記号と値が 1 対 1）
+fn renames(step: &Step) -> bool {
+    matches!(step.expr(), Expr::Sym { .. })
 }
 
 /// 判定の 1 行: 「左辺 ≧ 右辺」（記号）と「左辺 ≧ 右辺」（数値）を行に分け、向きの字を揃える。
