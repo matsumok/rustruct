@@ -45,7 +45,7 @@ impl Legs {
     }
 }
 
-/// あばら筋の優先順の 1 行。径は 13 固定
+/// あばら筋の優先順の 1 行。呼び径は 13 固定
 struct StirrupPlan {
     kind: BeamBarKind,
     pitch: Length,
@@ -53,7 +53,7 @@ struct StirrupPlan {
 }
 
 /// あばら筋の候補の並び。規則は ADR beam-shear-0002
-/// (2n−2)-U13 UB1275@75。径は 13 固定
+/// (2n−2)-U13 UB1275@75。呼び径は 13 固定
 const STIRRUP_PLANS: [StirrupPlan; 5] = [
     StirrupPlan {
         kind: BeamBarKind::Sd295,
@@ -196,7 +196,7 @@ enum Pick {
     Last,
 }
 
-/// 候補を計算する。入口の確かめは候補の入力を断らない。候補が替える欄は、あばら筋の種類・呼び名（径 13 は
+/// 候補を計算する。入口の確かめは候補の入力を断らない。候補が替える欄は、あばら筋の種類・呼び名（呼び径 13 は
 /// 異形棒鋼の表にもウルボンの表にもある）・脚数（2 以上）・ピッチ（正）、Fc（正）、主筋の本数（1 段目は 2 以上の
 /// 整数、2 段目は 0 以上の整数）で、どれも入口が範囲の中と見る値だけ。主筋の本数に上限は無く、あきの
 /// 不足は計算書の知らせで確かめの対象でない。ほかの欄は確かめ済みの入力のまま
@@ -244,7 +244,7 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
         .collect())
 }
 
-/// 候補のあばら筋の呼び名。径 13 で、種類が UB で始まればウルボンの U13、ほかは異形棒鋼の D13
+/// 候補のあばら筋の呼び名。呼び径 13 で、種類が UB で始まればウルボンの U13、ほかは異形棒鋼の D13
 fn plan_bar(kind: BeamBarKind) -> StirrupBar {
     if kind.is_ulbon() {
         StirrupBar::Ulbon(Ulbon::U13)
@@ -253,7 +253,7 @@ fn plan_bar(kind: BeamBarKind) -> StirrupBar {
     }
 }
 
-/// あばら筋の呼び名の表示。径 13 で、UB は U13、SPR は T13、ほかは D13
+/// あばら筋の呼び名の表示。呼び径 13 で、UB は U13、SPR は T13、ほかは D13
 fn stirrup_designation_name(kind: BeamBarKind) -> String {
     match Formula::of(kind) {
         Formula::PlasticSpr => "T13".to_string(),
