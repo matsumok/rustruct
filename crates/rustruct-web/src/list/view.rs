@@ -566,6 +566,88 @@ pub(crate) fn list_report(
     }
 }
 
+/// Tool の画面の結果の下のボタンを押した後の一言。次に入力を変えるまで出す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Done {
+    /// 一覧の N 番に足した
+    Added(usize),
+    /// 一覧の N 番を書き換えた
+    Rewritten(usize),
+}
+
+/// Tool の画面の結果の下の、一覧に足すボタンと、その下の一言、一覧へのリンク。主ボタンは `ink` の塗りに `on-ink` の
+/// 文字、枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の項目を開いていれば（`rewrite`
+/// がその今の番号）、「{kind}の 3 番を書き換える」を前に置いて主ボタンにし、「{kind}に足す」は枠のボタンにする。
+/// 開いていなければ「{kind}に足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（読めない
+/// 欄がある、断面が空）ときはどちらも使えず、理由 `why_not`。押した後は、次に入力を変えるまで「{list}の 4 番に
+/// 足した」か「{list}の 3 番を書き換えた」（`done`）。リンクの数は今の件数で、WASM が起きる前（`count` が無い）は
+/// 数を出さない。`kind` は一覧のボタンの言葉（「リスト」「一覧」）、`list` は一覧の言葉（[`ListTool::LIST`]）、
+/// `to` は一覧のページ
+#[component]
+pub(crate) fn ListButtons(
+    kind: &'static str,
+    list: &'static str,
+    to: Route,
+    can_add: bool,
+    why_not: String,
+    rewrite: Option<usize>,
+    done: Option<Done>,
+    count: Option<usize>,
+    onadd: EventHandler<()>,
+    onrewrite: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div { class: "flex flex-col items-start gap-2",
+            div { class: "flex flex-col items-start gap-1",
+                div { class: "flex flex-wrap gap-2",
+                    if let Some(number) = rewrite {
+                        button {
+                            r#type: "button",
+                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                            disabled: !can_add,
+                            onclick: move |_| onrewrite.call(()),
+                            "{kind}の {number} 番を書き換える"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                            disabled: !can_add,
+                            onclick: move |_| onadd.call(()),
+                            "{kind}に足す"
+                        }
+                    } else {
+                        button {
+                            r#type: "button",
+                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                            disabled: !can_add,
+                            onclick: move |_| onadd.call(()),
+                            "{kind}に足す"
+                        }
+                    }
+                }
+                if !can_add {
+                    p { class: "text-label text-muted", {why_not} }
+                }
+                match done {
+                    Some(Done::Added(number)) => rsx! {
+                        p { class: "text-label text-muted", "{list}の {number} 番に足した" }
+                    },
+                    Some(Done::Rewritten(number)) => rsx! {
+                        p { class: "text-label text-muted", "{list}の {number} 番を書き換えた" }
+                    },
+                    None => rsx! {},
+                }
+            }
+            Link { to, class: "text-body text-ink",
+                match count {
+                    Some(count) => rsx! { "{list}（{count}）" },
+                    None => rsx! { "{list}" },
+                }
+            }
+        }
+    }
+}
+
 /// 読み込むファイルを選ぶ欄の id。頭は書き出すファイルの名の頭（`bolted-splice-list-file`）
 fn file_input_id<T: ListTool>() -> String {
     format!("{}-file", T::FILE_PREFIX)

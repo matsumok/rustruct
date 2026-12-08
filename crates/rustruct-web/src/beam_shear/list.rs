@@ -11,14 +11,16 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use rustruct_calc::beam_shear::{Evaluation, Judgement, evaluate};
 use rustruct_types::beam_shear::BeamInput;
-use rustruct_types::list::Item;
 #[cfg(not(target_arch = "wasm32"))]
 use rustruct_types::list::List;
+use rustruct_types::list::{Item, ListInput};
 
 use super::report::ReportBody;
 use super::{BeamField, BeamInputs, BeamOutcome, field_text as number, inputs_of, ratio_text};
 use crate::Route;
-use crate::list::view::{ListPage, RowCells, ToolRows, list_report, use_list_page};
+use crate::list::view::{
+    Done, ListButtons, ListPage, RowCells, ToolRows, list_report, use_list_page,
+};
 use crate::list::{ListChange, ListState, ListTool, use_list};
 use crate::page::Page;
 use crate::report::{Layer, use_report_layer};
@@ -438,21 +440,12 @@ fn ListReportPreview(items: Vec<Item<BeamInput>>, printed: String) -> Element {
     }
 }
 
-/// 画面の結果の下のボタンを押した後の一言。次に入力を変えるまで出す
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Done {
-    /// 案の一覧の N 番に足した
-    Added(usize),
-    /// 案の一覧の N 番を書き換えた
-    Rewritten(usize),
-}
-
 /// 画面の結果の下の、「一覧に足す」のボタンと、その下の一言、案の一覧へのリンク。主ボタンは `ink` の塗りに `on-ink`
 /// の文字、枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の案を開いていれば（`opened`
 /// が一覧にまだある）、「一覧の 3 番を書き換える」を前に置いて主ボタンにし、「一覧に足す」は枠のボタンにする。値に
 /// 読めない欄があればどちらも使えず、「読めない欄があるので足せない」。押した後は、次に入力を変えるまで「案の一覧の
 /// 4 番に足した」か「案の一覧の 3 番を書き換えた」（`done`）。リンクの数は今の件数で、WASM が起きる前は数を出さない。
-/// 形は継手の画面の「リストに足す」と同じ（ADR site-0026）
+/// 部品は継手の画面と共通（[`ListButtons`]、ADR site-0026）
 #[component]
 pub(super) fn CaseButtons(
     outcome: Memo<BeamOutcome>,
@@ -491,55 +484,17 @@ pub(super) fn CaseButtons(
         }
     };
     rsx! {
-        div { class: "flex flex-col items-start gap-2",
-            div { class: "flex flex-col items-start gap-1",
-                div { class: "flex flex-wrap gap-2",
-                    if let Some(number) = rewrite {
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: onrewrite,
-                            "一覧の {number} 番を書き換える"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: onadd,
-                            "一覧に足す"
-                        }
-                    } else {
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: onadd,
-                            "一覧に足す"
-                        }
-                    }
-                }
-                if !can_add {
-                    p { class: "text-label text-muted", "読めない欄があるので足せない" }
-                }
-                match done() {
-                    Some(Done::Added(number)) => rsx! {
-                        p { class: "text-label text-muted", "案の一覧の {number} 番に足した" }
-                    },
-                    Some(Done::Rewritten(number)) => rsx! {
-                        p { class: "text-label text-muted", "案の一覧の {number} 番を書き換えた" }
-                    },
-                    None => rsx! {},
-                }
-            }
-            Link {
-                to: Route::ToolsBeamShearList {},
-                class: "text-body text-ink",
-                match count {
-                    Some(count) => rsx! { "案の一覧（{count}）" },
-                    None => rsx! { "案の一覧" },
-                }
-            }
+        ListButtons {
+            kind: "一覧",
+            list: BeamInput::LIST,
+            to: Route::ToolsBeamShearList {},
+            can_add,
+            why_not: "読めない欄があるので足せない",
+            rewrite,
+            done: done(),
+            count,
+            onadd,
+            onrewrite,
         }
     }
 }

@@ -763,7 +763,7 @@ pub(crate) fn BeamShearPage() -> Element {
     let outcome = use_memo(move || BeamOutcome::from_inputs(&inputs.read()));
     saved::use_saved_input(inputs, outcome, opening.is_some());
     let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
-    let mut done = use_signal(|| None::<list::Done>);
+    let mut done = use_signal(|| None::<crate::list::view::Done>);
     use_effect(move || {
         inputs.read();
         done.set(None);

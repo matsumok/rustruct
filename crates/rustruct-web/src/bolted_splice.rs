@@ -50,7 +50,7 @@ use rustruct_types::h_section::{
     Member,
 };
 use rustruct_types::high_strength_bolt::{BoltKind, BoltSize};
-use rustruct_types::list::Item;
+use rustruct_types::list::{Item, ListInput};
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::rounding_rules::BINARY_ERROR;
 use rustruct_types::steel::SteelClass;
@@ -62,6 +62,7 @@ use crate::inputs::{
     Candidate, CandidateList, Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout,
     Reading, Row, from_symbol,
 };
+use crate::list::view::{Done, ListButtons};
 use crate::list::{ListChange, OpenSlot};
 use crate::page::Page;
 use crate::report::use_report_layer;
@@ -1835,85 +1836,6 @@ fn JointBlock(
     }
 }
 
-/// 結果の「継手」のボタンを押した後の一言。次に入力を変えるまで出す
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Done {
-    /// 継手リストの N 番に足した
-    Added(usize),
-    /// 継手リストの N 番を書き換えた
-    Rewritten(usize),
-}
-
-/// 「リストに足す」のボタンと、その下の一言、継手リストへのリンク。主ボタンは `ink` の塗りに `on-ink` の文字、
-/// 枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。リストの継手を開いていれば（`rewrite` が
-/// その今の番号）、「リストの 3 番を書き換える」を前に置いて主ボタンにし、「リストに足す」は枠のボタンにする。開いて
-/// いなければ「リストに足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（読めない欄がある、
-/// 断面が空）ときはどちらも使えず、理由 `why_not`（「読めない欄があるので足せない」「断面を選ぶまで足せない」）。押した後は、次に入力を変えるまで「継手リストの 4 番に足した」か「継手リストの 3 番を書き換えた」
-/// （`done`）。リンクの数は今の件数で、WASM が起きる前（`count` が無い）は数を出さない
-#[component]
-fn AddToList(
-    can_add: bool,
-    why_not: String,
-    rewrite: Option<usize>,
-    done: Option<Done>,
-    count: Option<usize>,
-    onadd: EventHandler<()>,
-    onrewrite: EventHandler<()>,
-) -> Element {
-    rsx! {
-        div { class: "flex flex-col items-start gap-2",
-            div { class: "flex flex-col items-start gap-1",
-                div { class: "flex flex-wrap gap-2",
-                    if let Some(number) = rewrite {
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: move |_| onrewrite.call(()),
-                            "リストの {number} 番を書き換える"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: move |_| onadd.call(()),
-                            "リストに足す"
-                        }
-                    } else {
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: move |_| onadd.call(()),
-                            "リストに足す"
-                        }
-                    }
-                }
-                if !can_add {
-                    p { class: "text-label text-muted", {why_not} }
-                }
-                match done {
-                    Some(Done::Added(number)) => rsx! {
-                        p { class: "text-label text-muted", "継手リストの {number} 番に足した" }
-                    },
-                    Some(Done::Rewritten(number)) => rsx! {
-                        p { class: "text-label text-muted", "継手リストの {number} 番を書き換えた" }
-                    },
-                    None => rsx! {},
-                }
-            }
-            Link {
-                to: Route::ToolsBoltedSpliceList {},
-                class: "text-body text-ink",
-                match count {
-                    Some(count) => rsx! { "継手リスト（{count}）" },
-                    None => rsx! { "継手リスト" },
-                }
-            }
-        }
-    }
-}
-
 /// 右の列の「継手の姿図（mm）」。図と注記、理由があれば図の代わりに「—」
 #[component]
 fn FigureBlock(figure: Option<SpliceFigure>) -> Element {
@@ -2171,7 +2093,18 @@ pub(crate) fn BoltedSplicePage() -> Element {
                             record: record.clone(),
                             onedit,
                             JointBlock { name, origin, notes,
-                                AddToList { can_add, why_not: why_not_add, rewrite, done: done(), count, onadd, onrewrite }
+                                ListButtons {
+                                    kind: "リスト",
+                                    list: Splice::LIST,
+                                    to: Route::ToolsBoltedSpliceList {},
+                                    can_add,
+                                    why_not: why_not_add,
+                                    rewrite,
+                                    done: done(),
+                                    count,
+                                    onadd,
+                                    onrewrite,
+                                }
                                 crate::report::ReportButton {
                                     can_open: can_report,
                                     why_not: why_not_open,
