@@ -26,8 +26,8 @@ pub(crate) use list::BeamShearListPage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use list::render_list_report as render_case_list_report;
 pub use list::{
-    CASE_LIST_KEY, CaseListState, CaseOpened, CaseUnopenable, add_case, open_case, rewrite_case,
-    step_case,
+    CASE_LIST_KEY, CaseListState, CaseOpened, CaseScreen, CaseUnopenable, add_case, open_case,
+    rewrite_case, step_case,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use report::render_report as render_beam_report;
@@ -821,6 +821,12 @@ pub(crate) fn BeamShearPage() -> Element {
     let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
     let mut done = use_signal(|| None::<Done>);
     let mut notice = use_signal(|| None::<String>);
+    let signals = list::CaseSignals {
+        inputs,
+        opened,
+        done,
+        notice,
+    };
     use_effect(move || {
         inputs.read();
         done.set(None);
@@ -848,7 +854,7 @@ pub(crate) fn BeamShearPage() -> Element {
                 list::CaseListLink {}
             },
             steps: rsx! {
-                list::CaseSteps { inputs, outcome, opened, done, notice }
+                list::CaseSteps { signals }
             },
             Columns {
                 Column {
@@ -861,7 +867,7 @@ pub(crate) fn BeamShearPage() -> Element {
                         layout: Layout::RowHeads(span.rows),
                         record,
                         ResultBlock { outcome: outcome() }
-                        list::CaseButtons { outcome, opened, done }
+                        list::CaseButtons { outcome, signals }
                         report::ReportOpener { layer: report, why_not: outcome.read().why_not("開けない") }
                     }
                 }

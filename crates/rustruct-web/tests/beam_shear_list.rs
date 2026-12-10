@@ -13,10 +13,10 @@ use rustruct_types::beam_shear::{BeamBarKind, BeamInput};
 use rustruct_types::list::Item;
 use rustruct_types::quantity::Force;
 use rustruct_web::{
-    BeamField, BeamInputs, BeamOutcome, CaseListState, ImportStep, ListChange, Opening, Picked,
-    Step, add_case, beam_kind_symbol, edit_beam, export_file_name, import, list_json, open_case,
-    render_beam_report, render_case_list_report, render_path, render_path_with, restored_inputs,
-    rewrite_case, saved_input_json, step_case,
+    BeamField, BeamInputs, BeamOutcome, CaseListState, CaseScreen, Done, ImportStep, ListChange,
+    Opening, Picked, Place, Step, add_case, beam_kind_symbol, edit_beam, export_file_name, import,
+    list_json, open_case, render_beam_report, render_case_list_report, render_path,
+    render_path_with, restored_inputs, rewrite_case, saved_input_json, step_case,
 };
 
 const PATH: &str = "/tools/beam-shear/list";
@@ -730,5 +730,75 @@ fn a_neighbour_the_screen_cannot_open_is_not_opened() {
     assert_eq!(
         why.to_string(),
         "開けない（あばら筋の種類「SPR685」は選べない）"
+    );
+}
+
+/// 欄の字は数を有効数字 12 桁に丸めるので、13〜15 桁の値（Qo 123.456789012345）を持つ案は、開いた欄の字が一覧の値と
+/// 違う。それでも開いただけでは変更とみず、前・次が押せる
+#[test]
+fn a_case_with_more_figures_than_the_fields_show_is_not_changed_by_opening() {
+    let mut list = CaseListState::default();
+    for qo in ["123.456789012345", "100"] {
+        add_case(&mut list, &outcome(|i| i.set(BeamField::Qo, qo))).expect("足せる");
+    }
+    let first = list.list().items()[0].clone();
+    let screen = CaseScreen::open(&first).expect("開ける");
+    assert_eq!(screen.inputs.value(BeamField::Qo), "123.456789012");
+    assert_eq!(
+        screen.place(&list),
+        Some(Place {
+            number: 1,
+            len: 2,
+            unsaved: false
+        })
+    );
+    let html = render_path_with(TOOL_PATH, (list, Opening(first)));
+    assert_eq!(
+        step_buttons(&html),
+        [("前の案".to_string(), false), ("次の案".to_string(), true)]
+    );
+}
+
+/// 押したときの画面の替わり方: 「次の案」で、一覧の「開く」で開いたのと同じ画面になる。欄を変えると移れず、
+/// 書き換えると開いた案が今の入力になってまた移れる。足した直後も移れる。隣が開けなければ欄はそのままで知らせ
+#[test]
+fn the_screen_steps_holds_and_is_freed_by_rewriting_or_adding() {
+    let mut list = three();
+    let items = list.list().items().to_vec();
+    let mut screen = CaseScreen::open(&items[1]).expect("開ける");
+    let place = |unsaved| {
+        Some(Place {
+            number: 2,
+            len: 3,
+            unsaved,
+        })
+    };
+    assert_eq!(screen.place(&list), place(false));
+    let mut stepped = screen.clone();
+    stepped.step(&list, Step::Next);
+    assert_eq!(stepped, CaseScreen::open(&items[2]).expect("開ける"));
+    screen.inputs.set(BeamField::Qo, "1000");
+    assert_eq!(screen.place(&list), place(true));
+    let mut added = screen.clone();
+    added.add(&mut list.clone());
+    assert_eq!(added.done, Some(Done::Added(4)));
+    assert_eq!(added.place(&list), place(false));
+    screen.rewrite(&mut list);
+    assert_eq!(screen.done, Some(Done::Rewritten(2)));
+    assert_eq!(list.list().items()[1].input.qo, Force::kn(1000.0));
+    assert_eq!(screen.place(&list), place(false));
+    screen.step(&list, Step::Previous);
+    assert_eq!(screen, CaseScreen::open(&items[0]).expect("開ける"));
+    let mut other = BeamInput::from_item(&items[0]);
+    other.stirrups.kind = BeamBarKind::Spr685;
+    list.change(ListChange::Add(Box::new(other.into_item())));
+    let mut last = CaseScreen::open(&list.list().items()[2]).expect("開ける");
+    let before = last.clone();
+    last.step(&list, Step::Next);
+    assert_eq!(last.inputs, before.inputs);
+    assert_eq!(last.opened, before.opened);
+    assert_eq!(
+        last.notice.as_deref(),
+        Some("次の案は開けない（あばら筋の種類「SPR685」は選べない）")
     );
 }

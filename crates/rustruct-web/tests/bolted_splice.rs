@@ -25,12 +25,12 @@ use rustruct_types::list::Item as Row;
 use rustruct_types::quantity::{Force, Length, Moment};
 use rustruct_types::steel::SteelClass;
 use rustruct_web::{
-    BoltedSpliceOutcome, Differs, Dimension, Fetched, FlangeField, ListChange, Opening,
-    PRIVATE_TABLES_PATH, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure, SpliceInputs,
-    SpliceListState, SpliceSolution, Step, TableState, TableStatus, WebField, add_to_list, edit,
-    grade_symbol, kind_symbol, list_json, member_symbol, member_tables, open, origin_label,
-    read_list, read_response, render_path, render_path_with, rewrite_in_list, size_symbol,
-    standard_differs, step_in_list, table_path, tables_read,
+    BoltedSpliceOutcome, Differs, Dimension, Done, Fetched, FlangeField, ListChange, Opening,
+    PRIVATE_TABLES_PATH, Place, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure,
+    SpliceInputs, SpliceListState, SpliceScreen, SpliceSolution, Step, TableState, TableStatus,
+    WebField, add_to_list, edit, grade_symbol, kind_symbol, list_json, member_symbol,
+    member_tables, open, origin_label, read_list, read_response, render_path, render_path_with,
+    rewrite_in_list, size_symbol, standard_differs, step_in_list, table_path, tables_read,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -4024,6 +4024,8 @@ fn the_link_to_the_list_sits_in_the_heading_row() {
     );
     let main = text_of(element(&html, "main"));
     assert_eq!(main.matches("継手リスト").count(), 1, "{main}");
+    let ssg = render_path(SPLICE_PATH);
+    assert!(text_of(heading_row(&ssg)).ends_with("継手リスト"), "{ssg}");
 }
 
 /// リストの 3 つの継手のどれかを開くと、「前の継手」「N / 3」「次の継手」が出る。1 つ目では前、3 つ目では次が
@@ -4137,5 +4139,92 @@ fn a_neighbouring_splice_the_screen_cannot_open_is_not_opened() {
     assert_eq!(
         why.to_string(),
         "開けない（呼び径: M16・M20・M22 から選ぶ）"
+    );
+}
+
+/// 量の欄の字は数を有効数字 12 桁に丸めるので、13〜15 桁の値（短期 M 100.123456789012）を持つ継手は、開いた欄の字が
+/// リストの値と違う。それでも開いただけでは変更とみず、前・次が押せる
+#[test]
+fn a_splice_with_more_figures_than_the_fields_show_is_not_changed_by_opening() {
+    let mut list = SpliceListState::default();
+    for m in ["100.123456789012", "100"] {
+        add_to_list(
+            &mut list,
+            &outcome(|i| type_in(i, SpliceField::ShortMoment, m)),
+        );
+    }
+    let first = list.list().items()[0].clone();
+    let screen = SpliceScreen::open(&first).expect("開ける");
+    assert_eq!(
+        screen.inputs.value(SpliceField::ShortMoment),
+        "100.123456789"
+    );
+    assert_eq!(
+        screen.place(&list, &TableState::default()),
+        Some(Place {
+            number: 1,
+            len: 2,
+            unsaved: false
+        })
+    );
+    let html = render_path_with(SPLICE_PATH, (list, Opening(first)));
+    assert_eq!(
+        step_buttons(&html),
+        [
+            ("前の継手".to_string(), false),
+            ("次の継手".to_string(), true)
+        ]
+    );
+}
+
+/// 押したときの画面の替わり方: 「次の継手」で、リストの「開く」で開いたのと同じ画面（諸元は埋め直さない）になる。
+/// 欄を変えると移れず、書き換えると開いた継手が今の継手になってまた移れる。足した直後も移れる。隣が開けなければ欄は
+/// そのままで知らせ
+#[test]
+fn the_splice_screen_steps_holds_and_is_freed_by_rewriting_or_adding() {
+    let tables = TableState::default();
+    let mut list = screen_list();
+    let items = list.list().items().to_vec();
+    let mut screen = SpliceScreen::open(&items[1]).expect("開ける");
+    assert!(screen.keep_saved);
+    let place = |unsaved| {
+        Some(Place {
+            number: 2,
+            len: 3,
+            unsaved,
+        })
+    };
+    assert_eq!(screen.place(&list, &tables), place(false));
+    let mut stepped = screen.clone();
+    stepped.done = Some(Done::Added(9));
+    stepped.keep_saved = false;
+    stepped.step(&list, Step::Next);
+    assert_eq!(stepped, SpliceScreen::open(&items[2]).expect("開ける"));
+    type_in(&mut screen.inputs, SpliceField::ShortMoment, "150");
+    assert_eq!(screen.place(&list, &tables), place(true));
+    let mut added = screen.clone();
+    added.add(&mut list.clone(), &tables);
+    assert_eq!(added.done, Some(Done::Added(4)));
+    assert_eq!(added.place(&list, &tables), place(false));
+    screen.rewrite(&mut list, &tables);
+    assert_eq!(screen.done, Some(Done::Rewritten(2)));
+    assert_eq!(
+        list.list().items()[1].input.forces.short.m,
+        Some(Moment::knm(150.0))
+    );
+    assert_eq!(screen.place(&list, &tables), place(false));
+    screen.step(&list, Step::Previous);
+    assert_eq!(screen, SpliceScreen::open(&items[0]).expect("開ける"));
+    let mut other = items[0].clone();
+    other.input.bolt.size = BoltSize::M24;
+    list.change(ListChange::Add(Box::new(other)));
+    let mut last = SpliceScreen::open(&list.list().items()[2]).expect("開ける");
+    let before = last.clone();
+    last.step(&list, Step::Next);
+    assert_eq!(last.inputs, before.inputs);
+    assert_eq!(last.opened, before.opened);
+    assert_eq!(
+        last.notice.as_deref(),
+        Some("次の継手は開けない（呼び径: M16・M20・M22 から選ぶ）")
     );
 }

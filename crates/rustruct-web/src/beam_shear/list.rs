@@ -22,7 +22,7 @@ use crate::list::view::{
     Done, ListButtons, ListLink, ListPage, ListSteps, RowCells, ToolRows, list_report, step_name,
     use_list_page,
 };
-use crate::list::{ListChange, ListState, ListTool, Step, same_saved, use_list};
+use crate::list::{ListChange, ListState, ListTool, Place, Step, same_saved, use_list};
 use crate::page::Page;
 use crate::report::{Layer, use_report_layer};
 use crate::sheet::{RowColumn, RowSheetName, RowWidth};
@@ -43,23 +43,24 @@ impl ListTool for BeamInput {
 /// 案の一覧の状態
 pub type CaseListState = ListState<BeamInput>;
 
-/// 一覧の「開く」で開いた案: 一覧の id と、開いたときの名称（前後の空白を落とす。欄を読むときと同じ）と入力（名称は
-/// 空。一覧の行と比べるのは保存の形で、名称は比べない）
+/// 一覧の「開く」で開いた案: 一覧の id と、一覧の行の入力（名称は空。一覧の行と比べるのは保存の形で、名称は比べない）
+/// と、欄に入れた字を画面が読んだ名称と入力（欄の字は数を有効数字 12 桁に丸めるので、行の入力と違いうる。今の入力が
+/// 変わったかはこれと比べる）
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaseOpened {
     /// 一覧の id
     pub id: u32,
-    name: String,
     saved: Box<BeamInput>,
+    shown: Box<Item<BeamInput>>,
 }
 
 impl CaseOpened {
-    /// 一覧の案 `item` を開いた
-    fn of(item: &Item<BeamInput>) -> Self {
+    /// 一覧の案 `item` を開き、欄の字を画面が `shown` と読んだ（名称は行の名称へ、入力の名称は空）
+    fn of(item: &Item<BeamInput>, shown: Item<BeamInput>) -> Self {
         Self {
             id: item.id,
-            name: item.fields.name.trim().to_string(),
             saved: Box::new(item.input.clone()),
+            shown: Box::new(shown),
         }
     }
 
@@ -70,12 +71,13 @@ impl CaseOpened {
         list.number_if_same(self.id, &self.saved)
     }
 
-    /// 今の入力（`outcome`）が、開いた案（開いたか書き換えたときの名称と入力）から変わったか。入力は保存の形で比べる。
+    /// 今の入力（`outcome`）が、開いたか書き換えたときに画面が読んだ名称と入力から変わったか。入力は保存の形で比べる。
     /// 値に読めない欄があれば変わったとみる
     pub fn changed(&self, outcome: &BeamOutcome) -> bool {
         outcome.input().is_none_or(|input| {
             let item = input.clone().into_item();
-            item.fields.name != self.name || !same_saved(&item.input, &self.saved)
+            item.fields.name != self.shown.fields.name
+                || !same_saved(&item.input, &self.shown.input)
         })
     }
 }
@@ -104,7 +106,10 @@ impl std::fmt::Display for CaseUnopenable {
 /// 案は開かない（[`CaseUnopenable`]）
 pub fn open_case(item: &Item<BeamInput>) -> Result<(BeamInputs, CaseOpened), CaseUnopenable> {
     let inputs = inputs_of(&BeamInput::from_item(item))?;
-    Ok((inputs, CaseOpened::of(item)))
+    let shown = BeamOutcome::from_inputs(&inputs)
+        .input()
+        .map_or_else(|| item.clone(), |input| input.clone().into_item());
+    Ok((inputs, CaseOpened::of(item, shown)))
 }
 
 /// 「前の案」「次の案」（ページの関数）。開いた案（`opened`）の一覧の今の並びの隣の案を、「開く」と同じ
@@ -117,6 +122,84 @@ pub fn step_case(
 ) -> Option<Result<(BeamInputs, CaseOpened), CaseUnopenable>> {
     list.neighbour(opened.id, &opened.saved, step)
         .map(open_case)
+}
+
+/// 案の画面の、一覧に関わる状態: 欄の字、開いた案、押した後の一言、前後へ移れなかった知らせ。押したときの替え方
+/// （[`Self::step`]・[`Self::rewrite`]・[`Self::add`]）と、前後へ移る並びの中身（[`Self::place`]）を持つ。画面は
+/// これを信号に分けて持ち、押したときだけここを通す
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CaseScreen {
+    pub inputs: BeamInputs,
+    pub opened: Option<CaseOpened>,
+    pub done: Option<Done>,
+    pub notice: Option<String>,
+}
+
+impl CaseScreen {
+    /// 一覧の「開く」で `item` を開いた画面。開けない案は理由
+    pub fn open(item: &Item<BeamInput>) -> Result<Self, CaseUnopenable> {
+        let (inputs, opened) = open_case(item)?;
+        Ok(Self {
+            inputs,
+            opened: Some(opened),
+            ..Self::default()
+        })
+    }
+
+    /// 「前の案」「次の案」を押した。隣の案を「開く」と同じに開ければ欄と開いた案を替え、一言と知らせを消す。開けな
+    /// ければ欄と開いた案はそのままで、知らせ（「次の案は開けない（…）」）。開いた案が無いか、隣が無ければ何もしない
+    pub fn step(&mut self, list: &CaseListState, step: Step) {
+        let Some(opened) = &self.opened else {
+            return;
+        };
+        match step_case(list, opened, step) {
+            Some(Ok((inputs, opened))) => {
+                *self = Self {
+                    inputs,
+                    opened: Some(opened),
+                    ..Self::default()
+                };
+            }
+            Some(Err(why)) => {
+                self.notice = Some(format!("{}は{why}", step_name(BeamInput::ITEM, step)));
+            }
+            None => {}
+        }
+    }
+
+    /// 「一覧の N 番を書き換える」を押した。書き換えたら（[`rewrite_case`]）、開いた案を今の入力にし、一言を
+    /// 「書き換えた」にする。書き換えなければ何もしない
+    pub fn rewrite(&mut self, list: &mut CaseListState) {
+        let Some(opened) = &self.opened else {
+            return;
+        };
+        let outcome = BeamOutcome::from_inputs(&self.inputs);
+        let Some(number) = rewrite_case(list, opened, &outcome) else {
+            return;
+        };
+        if let Some(input) = outcome.input() {
+            let item = Item {
+                id: opened.id,
+                ..input.clone().into_item()
+            };
+            self.opened = Some(CaseOpened::of(&item, item.clone()));
+        }
+        self.done = Some(Done::Rewritten(number));
+    }
+
+    /// 「一覧に足す」を押した。足したら一言を「足した」にする（開いた案は替えない）
+    pub fn add(&mut self, list: &mut CaseListState) {
+        self.done = add_case(list, &BeamOutcome::from_inputs(&self.inputs)).map(Done::Added);
+    }
+
+    /// 前後へ移る並びの中身。開いた案が一覧にまだあるときだけ（[`CaseOpened::number_in`]）。書き換えていない変更は
+    /// [`CaseOpened::changed`] で、足すか書き換えた直後（一言がある）は除く（[`Place::of`]）
+    pub fn place(&self, list: &CaseListState) -> Option<Place> {
+        let opened = self.opened.as_ref()?;
+        let at = opened.number_in(list).map(|number| (number, list.len()));
+        let changed = opened.changed(&BeamOutcome::from_inputs(&self.inputs));
+        Place::of(at, changed, self.done)
+    }
 }
 
 /// 「一覧に足す」（ページの関数）。値に読めた入力（`outcome.input`。名称は行の名称へ）を一覧の末尾に足し、足した
@@ -462,48 +545,82 @@ fn ListReportPreview(items: Vec<Item<BeamInput>>, printed: String) -> Element {
     }
 }
 
+/// 案の画面の信号の組（欄・開いた案・押した後の一言・知らせ）。押したときは [`CaseScreen`] に写して替え、変わった
+/// 信号だけを書き戻す（変わらない欄を書くと、入力が変わったとみて一言と知らせを消してしまう）
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct CaseSignals {
+    pub(super) inputs: Signal<BeamInputs>,
+    pub(super) opened: Signal<Option<CaseOpened>>,
+    pub(super) done: Signal<Option<Done>>,
+    pub(super) notice: Signal<Option<String>>,
+}
+
+impl CaseSignals {
+    /// 今の画面の状態（描くときに読む。信号を見張る）
+    fn screen(&self) -> CaseScreen {
+        CaseScreen {
+            inputs: self.inputs.read().clone(),
+            opened: self.opened.read().clone(),
+            done: *self.done.read(),
+            notice: self.notice.read().clone(),
+        }
+    }
+
+    /// 押したときに、今の画面の状態を `change` で替えて書き戻す
+    fn change(self, change: impl FnOnce(&mut CaseScreen)) {
+        let Self {
+            mut inputs,
+            mut opened,
+            mut done,
+            mut notice,
+        } = self;
+        let mut screen = CaseScreen {
+            inputs: inputs.peek().clone(),
+            opened: opened.peek().clone(),
+            done: *done.peek(),
+            notice: notice.peek().clone(),
+        };
+        change(&mut screen);
+        if *inputs.peek() != screen.inputs {
+            inputs.set(screen.inputs);
+        }
+        if *opened.peek() != screen.opened {
+            opened.set(screen.opened);
+        }
+        if *done.peek() != screen.done {
+            done.set(screen.done);
+        }
+        if *notice.peek() != screen.notice {
+            notice.set(screen.notice);
+        }
+    }
+}
+
 /// 画面の結果の下の、「一覧に足す」のボタンと、その下の一言。主ボタンは `ink` の塗りに `on-ink` の文字、枠のボタンは
-/// `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の案を開いていれば（`opened` が一覧にまだある）、
+/// `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の案を開いていれば（開いた案が一覧にまだある）、
 /// 「一覧の 3 番を書き換える」を前に置いて主ボタンにし、「一覧に足す」は枠のボタンにする。値に読めない欄があれば
 /// どちらも使えず、「読めない欄があるので足せない」。押した後は、次に入力を変えるまで「案の一覧の 4 番に足した」か
-/// 「案の一覧の 3 番を書き換えた」（`done`）。部品は継手の画面と共通（[`ListButtons`]、ADR site-0026）
+/// 「案の一覧の 3 番を書き換えた」（[`CaseScreen::add`]・[`CaseScreen::rewrite`]）。部品は継手の画面と共通
+/// （[`ListButtons`]、ADR site-0026）
 #[component]
-pub(super) fn CaseButtons(
-    outcome: Memo<BeamOutcome>,
-    opened: Signal<Option<CaseOpened>>,
-    done: Signal<Option<Done>>,
-) -> Element {
-    let mut list = use_list::<BeamInput>();
-    let mut opened = opened;
-    let mut done = done;
+pub(super) fn CaseButtons(outcome: Memo<BeamOutcome>, signals: CaseSignals) -> Element {
+    let list = use_list::<BeamInput>();
     let can_add = outcome.read().input().is_some();
-    let rewrite = opened.read().as_ref().and_then(|opened| {
+    let rewrite = signals.opened.read().as_ref().and_then(|opened| {
         list.read()
             .as_ref()
             .and_then(|state| opened.number_in(state))
     });
+    let mut adding = list;
     let onadd = move |_| {
-        if let Some(state) = list.write().as_mut() {
-            done.set(add_case(state, &outcome.read()).map(Done::Added));
+        if let Some(state) = adding.write().as_mut() {
+            signals.change(|screen| screen.add(state));
         }
     };
+    let mut rewriting = list;
     let onrewrite = move |_| {
-        let Some(current) = opened() else {
-            return;
-        };
-        let rewritten = list
-            .write()
-            .as_mut()
-            .and_then(|state| rewrite_case(state, &current, &outcome.read()));
-        if let Some(number) = rewritten {
-            let input = outcome.read().input().cloned();
-            if let Some(input) = input {
-                opened.set(Some(CaseOpened::of(&Item {
-                    id: current.id,
-                    ..input.into_item()
-                })));
-            }
-            done.set(Some(Done::Rewritten(number)));
+        if let Some(state) = rewriting.write().as_mut() {
+            signals.change(|screen| screen.rewrite(state));
         }
     };
     rsx! {
@@ -513,7 +630,7 @@ pub(super) fn CaseButtons(
             can_add,
             why_not: "読めない欄があるので足せない",
             rewrite,
-            done: done(),
+            done: *signals.done.read(),
             onadd,
             onrewrite,
         }
@@ -530,46 +647,18 @@ pub(super) fn CaseListLink() -> Element {
     }
 }
 
-/// 見出しの行の下の、開いた案の前後へ移る並び（[`ListSteps`]）。一覧の「開く」で来ていて、開いた案が一覧にまだある
-/// ときだけ出す。開いた後の入力を書き換えていない（[`CaseOpened::changed`]。一覧に足した直後は `done` があるので
-/// 除く）あいだは移れない。移ると [`step_case`] で開いた案の欄（`inputs`）と開いた案（`opened`）を替える。隣の案を
-/// 開けなければ、今の入力のまま知らせ（`notice`。「次の案は開けない（…）」）を出す。知らせは次に入力を変えるまで
+/// 見出しの行の下の、開いた案の前後へ移る並び（[`ListSteps`]）。中身は [`CaseScreen::place`]（一覧の「開く」で来て
+/// いて、開いた案が一覧にまだあるときだけ）、押したときは [`CaseScreen::step`]。知らせは次に入力を変えるまで
 #[component]
-pub(super) fn CaseSteps(
-    inputs: Signal<BeamInputs>,
-    outcome: Memo<BeamOutcome>,
-    opened: Signal<Option<CaseOpened>>,
-    done: Signal<Option<Done>>,
-    notice: Signal<Option<String>>,
-) -> Element {
+pub(super) fn CaseSteps(signals: CaseSignals) -> Element {
     let list = use_list::<BeamInput>();
-    let (mut inputs, mut opened, mut notice) = (inputs, opened, notice);
-    let Some(current) = opened() else {
+    let screen = signals.screen();
+    let Some(place) = list.read().as_ref().and_then(|state| screen.place(state)) else {
         return rsx! {};
     };
-    let place = list
-        .read()
-        .as_ref()
-        .and_then(|state| current.number_in(state).map(|number| (number, state.len())));
-    let Some((number, len)) = place else {
-        return rsx! {};
-    };
-    let unsaved = done().is_none() && current.changed(&outcome.read());
     let onstep = move |step: Step| {
-        let moved = list
-            .read()
-            .as_ref()
-            .and_then(|state| step_case(state, &current, step));
-        match moved {
-            Some(Ok((next, next_opened))) => {
-                inputs.set(next);
-                opened.set(Some(next_opened));
-                notice.set(None);
-            }
-            Some(Err(why)) => {
-                notice.set(Some(format!("{}は{why}", step_name(BeamInput::ITEM, step))));
-            }
-            None => {}
+        if let Some(state) = list.read().as_ref() {
+            signals.change(|screen| screen.step(state, step));
         }
     };
     rsx! {
@@ -577,10 +666,10 @@ pub(super) fn CaseSteps(
             list: BeamInput::LIST,
             item: BeamInput::ITEM,
             word: "一覧",
-            number,
-            len,
-            unsaved,
-            notice: notice(),
+            number: place.number,
+            len: place.len,
+            unsaved: place.unsaved,
+            notice: screen.notice,
             onstep,
         }
     }

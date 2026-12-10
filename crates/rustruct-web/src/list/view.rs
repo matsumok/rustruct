@@ -572,7 +572,7 @@ pub(crate) fn list_report(
 
 /// Tool の画面の結果の下のボタンを押した後の一言。次に入力を変えるまで出す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Done {
+pub enum Done {
     /// 一覧の N 番に足した
     Added(usize),
     /// 一覧の N 番を書き換えた

@@ -25,6 +25,7 @@ pub(crate) mod view;
 
 pub(crate) use storage::Saving;
 pub use storage::{ListStore, Storage, StoreError, Unread, unread_key};
+pub use view::Done;
 
 /// 一覧に並べる Tool の入力。保存の形と一覧の言葉（[`ListInput`]）に、項目の言葉、自動保存の鍵、書き出す
 /// ファイルの名の頭を足す
@@ -249,6 +250,30 @@ pub enum Step {
     Previous,
     /// 一覧の並びの 1 つ後
     Next,
+}
+
+/// 開いた項目の前後へ移る並びの中身（[`view::ListSteps`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// 開いた項目の今の番号（1 から）
+    pub number: usize,
+    /// 一覧の項目の数
+    pub len: usize,
+    /// 開いた後の入力を書き換えていないか（移れない）
+    pub unsaved: bool,
+}
+
+impl Place {
+    /// 開いた項目の今の番号と項目の数 `at`（開いた項目が一覧に無ければ `None`）、開いたか書き換えたときから入力が
+    /// 変わったか `changed`、押した後の一言 `done` から。一言があるあいだ（足したか書き換えた直後）は、変わっていても
+    /// 一覧に残したので移れる
+    pub fn of(at: Option<(usize, usize)>, changed: bool, done: Option<Done>) -> Option<Self> {
+        at.map(|(number, len)| Self {
+            number,
+            len,
+            unsaved: changed && done.is_none(),
+        })
+    }
 }
 
 /// 2 つの入力が保存の形で同じか。保存の形は数を有効数字 15 桁に丸めるので、保存から読み直した入力も読み直す前と
