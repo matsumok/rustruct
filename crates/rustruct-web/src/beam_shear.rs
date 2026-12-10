@@ -39,7 +39,7 @@ use rustruct_calc::beam_shear::{
 };
 use rustruct_types::beam_shear::{
     BeamBarKind, BeamInput, CheckedBeam, Ends, Field as InputField, InvalidInput, Layers, MainBars,
-    SlabBars, StirrupBar, Stirrups, Ulbon, table,
+    SlabBars, Spr, StirrupBar, Stirrups, Ulbon, table,
 };
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
@@ -242,12 +242,13 @@ fn kind_of(symbol: char) -> BeamBarKind {
     from_symbol(BeamBarKind::ALL, beam_kind_symbol, symbol)
 }
 
-/// 呼び径の選択肢の並び。異形棒鋼の呼び名の表の順（D10〜D51）に、ウルボンの呼び名の表の順（U10・U13）を続ける。
-/// 記号はこの並びの位置から作る
+/// 呼び径の選択肢の並び。異形棒鋼の呼び名の表の順（D10〜D51）に、ウルボンの呼び名の表の順（U10・U13）、SPR の
+/// 呼び名の表の順（T10・T13）を続ける。記号はこの並びの位置から作る
 fn bars() -> Vec<StirrupBar> {
     table::bar_designations()
         .map(StirrupBar::Deformed)
         .chain(Ulbon::all().map(StirrupBar::Ulbon))
+        .chain(Spr::all().map(StirrupBar::Spr))
         .collect()
 }
 
@@ -259,10 +260,56 @@ fn deformed_bar_choice(initial: BarDesignation) -> Kind {
     )
 }
 
-/// あばら筋の呼び径の選択の欄。選択肢は異形棒鋼の呼び名とウルボンの呼び名（U10・U13）。種類と合わない表の呼び名は
-/// 入口が理由を返す
+/// あばら筋の呼び径の選択の欄。欄が受けるのは 3 つの表の呼び名すべてで、画面に出す選択肢は選んでいる種類の表の
+/// 呼び名だけ（[`choices`]）。種類と合わない表の呼び名（欄を通さずに入れたもの）は入口が理由を返す
 fn stirrup_bar_choice(initial: StirrupBar) -> Kind {
     bar_choice(bars().into_iter(), initial)
+}
+
+/// 種類 `kind` のあばら筋の呼び径の選択肢（記号と名）。種類の呼び名の表の順
+fn stirrup_bar_options(kind: BeamBarKind) -> Vec<(char, &'static str)> {
+    table::stirrup_bars(kind)
+        .into_iter()
+        .map(|bar| (bar_symbol(bar), bar.name()))
+        .collect()
+}
+
+/// 選択肢を今の入力で絞る欄と、その選択肢。あばら筋の呼び径は、選んでいる種類の呼び名の表だけ（SD295 は
+/// D10〜D51、SPR785 は T10・T13、UB1275 は U10・U13）
+fn choices(inputs: &BeamInputs) -> Vec<(BeamField, Vec<(char, &'static str)>)> {
+    vec![(
+        BeamField::StirrupBar,
+        stirrup_bar_options(kind_of(inputs.choice(BeamField::StirrupKind))),
+    )]
+}
+
+/// 選択の欄 `field` に今の入力で出す選択肢の名（並びの順）
+pub fn beam_choice_names(inputs: &BeamInputs, field: BeamField) -> Vec<&'static str> {
+    let narrowed = choices(inputs)
+        .into_iter()
+        .find(|(f, _)| *f == field)
+        .map(|(_, options)| options);
+    let options = narrowed.unwrap_or_else(|| match field.definition().kind {
+        Kind::Choice { options, .. } => options,
+        other => panic!("{field:?} は選択の欄でない: {other:?}"),
+    });
+    options.into_iter().map(|(_, name)| name).collect()
+}
+
+/// 欄を変える（ページの関数）。打った文字を入れ、あばら筋の種類が変わったら、呼び径を新しい種類の表の同じ数の
+/// 呼び名に替える（D13 → U13 → T13 → D13）。同じ数が無ければ 13（逆算の候補と同じ呼び径）。替えたことは知らせない
+pub fn edit_beam(inputs: &mut BeamInputs, field: BeamField, value: impl Into<String>) {
+    let before = inputs.value(field).to_string();
+    inputs.set(field, value);
+    if field != BeamField::StirrupKind || inputs.value(field) == before {
+        return;
+    }
+    let kind = kind_of(inputs.choice(BeamField::StirrupKind));
+    let number = stirrup_bar_of(inputs.choice(BeamField::StirrupBar)).number();
+    let bar = table::stirrup_bar(kind, number)
+        .or_else(|| table::stirrup_bar(kind, 13))
+        .expect("あばら筋の種類の呼び名の表に 13 がある");
+    inputs.set(BeamField::StirrupBar, bar_symbol(bar).to_string());
 }
 
 fn bar_choice(options: impl Iterator<Item = StirrupBar>, initial: StirrupBar) -> Kind {
@@ -486,7 +533,8 @@ fn read_input(reading: &mut Reading<'_, BeamField>) -> BeamInput {
 
 /// 入力を画面の欄の字にする（[`read_input`] の逆向き。案の一覧の「開く」とブラウザの保存から戻すとき）。数は
 /// 単位の換算の 2 進の誤差を落として（[`BINARY_ERROR`]）f64 の最短の書き方、空欄を受ける欄の `None` は空欄。
-/// 選択の欄の選択肢に無い種類・呼び名の入力は欄に入れられないので、その欄と値（[`CaseUnopenable`]）
+/// 選択の欄の選択肢に無い種類・呼び名の入力（あばら筋の呼び径は、種類の表に無い呼び名。SPR785 と D16 など）は
+/// 欄に入れられないので、その欄と値（[`CaseUnopenable`]）
 pub fn inputs_of(input: &BeamInput) -> Result<BeamInputs, CaseUnopenable> {
     use BeamField as F;
     let number = field_text;
@@ -522,7 +570,9 @@ pub fn inputs_of(input: &BeamInput) -> Result<BeamInputs, CaseUnopenable> {
         ),
         (
             F::StirrupBar,
-            offered_bar_symbol(stirrups.designation),
+            table::stirrup_bars(stirrups.kind)
+                .contains(&stirrups.designation)
+                .then(|| bar_symbol(stirrups.designation)),
             stirrups.designation.name(),
         ),
         (F::Ends, Some(beam_ends_symbol(input.ends)), ""),
@@ -724,7 +774,7 @@ fn groups() -> Groups {
                 both(
                     "SD295 はトラス・アーチの式、SPR785 は塑性理論の式（SPR）、UB1275 は塑性理論の式（UB）",
                 ),
-                screen_only("UB1275 の呼び径は U10・U13"),
+                screen_only("呼び径は SPR785 が T10・T13、UB1275 が U10・U13"),
                 both("σwy は空欄なら種類の F。塑性理論の式のときだけ使う"),
             ],
         },
@@ -811,15 +861,22 @@ pub(crate) fn BeamShearPage() -> Element {
     }
 }
 
-/// 入力の組 1 つ。部位の組（`headed`）は組の上に名を見出しで置く（`docs/design/README.md`「ツール画面の約束」）
+/// 入力の組 1 つ。部位の組（`headed`）は組の上に名を見出しで置く（`docs/design/README.md`「ツール画面の約束」）。
+/// 欄の変更は [`edit_beam`] を通し、あばら筋の呼び径の選択肢は種類の表だけ（[`choices`]）
 #[component]
 fn PartGroup(inputs: Signal<BeamInputs>, group: Group, record: InputRecord<BeamField>) -> Element {
+    let onedit = move |(field, value): (BeamField, String)| {
+        let mut inputs = inputs;
+        edit_beam(&mut inputs.write(), field, value);
+    };
     let sheet = rsx! {
         InputGroup {
             inputs,
             notes: group.screen_notes(),
             layout: Layout::RowHeads(group.rows),
             record,
+            onedit,
+            choices: choices(&inputs.read()),
         }
     };
     if group.headed {

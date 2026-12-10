@@ -45,11 +45,11 @@ mod input;
 
 use common::{input_groups, paragraphs};
 use rustruct_calc::beam_shear::{RATIO_LIMIT, evaluate, judge};
-use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, StirrupBar, Ulbon};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, Spr, StirrupBar, Ulbon};
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_web::{
-    BeamField, BeamInputs, BeamOutcome, beam_bar_symbol, beam_ends_symbol, beam_kind_symbol,
-    render_path_with,
+    BeamField, BeamInputs, BeamOutcome, beam_bar_symbol, beam_choice_names, beam_ends_symbol,
+    beam_kind_symbol, edit_beam, render_path_with,
 };
 
 fn inputs(change: impl FnOnce(&mut BeamInputs)) -> BeamInputs {
@@ -78,9 +78,10 @@ fn group_paragraphs(change: impl FnOnce(&mut BeamInputs)) -> Vec<Vec<String>> {
     groups
 }
 
-/// B: A のあばら筋を SPR785 4 本
+/// B: A のあばら筋を SPR785 4 本（種類を欄で替えるので、呼び径は D13 から T13 に替わる）
 fn b(i: &mut BeamInputs) {
-    i.set(
+    edit_beam(
+        i,
         BeamField::StirrupKind,
         beam_kind_symbol(BeamBarKind::Spr785).to_string(),
     );
@@ -228,8 +229,8 @@ const ADD_BUTTON: &str = "一覧に足す";
 /// 結果の下の、開いた案を書き換えるボタンの字の頭（「一覧の 2 番を書き換える」）
 const REWRITE_BUTTON: &str = "一覧の";
 
-/// あばら筋の呼び径は種類で呼び名の表が決まる。UB なら U10・U13、ほかは D10〜D51。種類を替えても呼び径の値は消さず、
-/// 呼び径の欄にわけを出す
+/// あばら筋の呼び径は種類で呼び名の表が決まる。UB なら U10・U13、SPR なら T10・T13、ほかは D10〜D51。種類と合わない
+/// 表の呼び径（欄の書き換え [`edit_beam`] を通さずに入れたもの）は、呼び径の欄にわけを出す
 #[test]
 fn a_stirrup_bar_from_the_other_table_than_its_kind_names_the_table_to_choose_from() {
     let ulbon_kind_with_d13 = BeamOutcome::from_inputs(&inputs(|i| {
@@ -252,6 +253,108 @@ fn a_stirrup_bar_from_the_other_table_than_its_kind_names_the_table_to_choose_fr
         [(BeamField::StirrupBar, "D10〜D51 から選ぶ")]
     );
     assert_eq!(deformed_kind_with_u13.evaluation, None);
+
+    let spr_kind_with_d13 = BeamOutcome::from_inputs(&inputs(|i| {
+        i.set(
+            BeamField::StirrupKind,
+            beam_kind_symbol(BeamBarKind::Spr785).to_string(),
+        );
+    }));
+    assert_eq!(
+        reasons(&spr_kind_with_d13),
+        [(BeamField::StirrupBar, "T10・T13 から選ぶ")]
+    );
+    assert_eq!(spr_kind_with_d13.evaluation, None);
+}
+
+/// あばら筋の呼び径の選択肢は、選んでいる種類の呼び名の表だけ。SD295 は D10〜D51、SPR785 は T10・T13、UB1275 は
+/// U10・U13
+#[test]
+fn the_stirrup_bar_offers_only_the_table_of_its_kind() {
+    let offered = |kind: BeamBarKind| {
+        let inputs = inputs(|i| {
+            edit_beam(
+                i,
+                BeamField::StirrupKind,
+                beam_kind_symbol(kind).to_string(),
+            )
+        });
+        beam_choice_names(&inputs, BeamField::StirrupBar)
+    };
+    assert_eq!(
+        offered(BeamBarKind::Sd295),
+        [
+            "D10", "D13", "D16", "D19", "D22", "D25", "D29", "D32", "D35", "D38", "D41", "D51"
+        ]
+    );
+    assert_eq!(offered(BeamBarKind::Spr785), ["T10", "T13"]);
+    assert_eq!(offered(BeamBarKind::Ub1275), ["U10", "U13"]);
+    assert_eq!(
+        beam_choice_names(&BeamInputs::default(), BeamField::StirrupKind),
+        ["SD295", "SPR785", "UB1275"]
+    );
+}
+
+/// あばら筋の種類を欄で替えると、呼び径を新しい種類の表の同じ数の呼び名に替える（D13 → U13 → T13 → D13、
+/// D10 → U10 → T10）。同じ数が無ければ（D16 から UB1275・SPR785 へ）13。替えたことは知らせず、理由も出ない
+#[test]
+fn switching_the_stirrup_kind_takes_the_same_number_from_its_table() {
+    let kind = |i: &mut BeamInputs, kind: BeamBarKind| {
+        edit_beam(
+            i,
+            BeamField::StirrupKind,
+            beam_kind_symbol(kind).to_string(),
+        );
+    };
+    let bar = |i: &BeamInputs| {
+        let symbol = i.value(BeamField::StirrupBar).to_string();
+        ["D10", "D13", "D16", "U10", "U13", "T10", "T13"]
+            .into_iter()
+            .find(|name| beam_bar_symbol(name).to_string() == symbol)
+            .unwrap_or_else(|| panic!("呼び径 {symbol} が並びの外"))
+    };
+    let mut i = BeamInputs::default();
+    assert_eq!(bar(&i), "D13");
+    let mut seen = Vec::new();
+    for to in [BeamBarKind::Ub1275, BeamBarKind::Spr785, BeamBarKind::Sd295] {
+        kind(&mut i, to);
+        seen.push(bar(&i));
+        assert_eq!(
+            reasons(&BeamOutcome::from_inputs(&i)),
+            [],
+            "{}",
+            to.symbol()
+        );
+    }
+    assert_eq!(seen, ["U13", "T13", "D13"]);
+
+    let mut i = inputs(|i| i.set(BeamField::StirrupBar, beam_bar_symbol("D16").to_string()));
+    kind(&mut i, BeamBarKind::Ub1275);
+    assert_eq!(bar(&i), "U13");
+    let mut i = inputs(|i| i.set(BeamField::StirrupBar, beam_bar_symbol("D16").to_string()));
+    kind(&mut i, BeamBarKind::Spr785);
+    assert_eq!(bar(&i), "T13");
+
+    let mut i = inputs(|i| i.set(BeamField::StirrupBar, beam_bar_symbol("D10").to_string()));
+    kind(&mut i, BeamBarKind::Ub1275);
+    assert_eq!(bar(&i), "U10");
+    kind(&mut i, BeamBarKind::Spr785);
+    assert_eq!(bar(&i), "T10");
+    kind(&mut i, BeamBarKind::Sd295);
+    assert_eq!(bar(&i), "D10");
+}
+
+/// SPR785 の呼び径は欄に「T13」と出す
+#[test]
+fn an_spr_stirrup_shows_t13() {
+    let html = render_path_with("/tools/beam-shear", inputs(b));
+    let groups = input_groups(element(&html, "main"));
+    assert!(text_of(groups[3]).contains("T13"), "{}", text_of(groups[3]));
+    assert!(
+        !text_of(groups[3]).contains("D13"),
+        "{}",
+        text_of(groups[3])
+    );
 }
 
 fn reasons(outcome: &BeamOutcome) -> Vec<(BeamField, &str)> {
@@ -273,6 +376,7 @@ fn the_page_judgement_is_the_calculation_core_judgement_for_the_same_input() {
         ("A", |_| {}, |_| {}),
         ("B", b, |a| {
             a.stirrups.kind = BeamBarKind::Spr785;
+            a.stirrups.designation = StirrupBar::Spr(Spr::T13);
             a.stirrups.legs = 4.0;
         }),
         ("C", c, |a| {
@@ -293,6 +397,7 @@ fn the_page_judgement_is_the_calculation_core_judgement_for_the_same_input() {
             },
             |a| {
                 a.stirrups.kind = BeamBarKind::Spr785;
+                a.stirrups.designation = StirrupBar::Spr(Spr::T13);
                 a.stirrups.legs = 4.0;
                 a.fc = Stress::n_per_mm2(70.0);
             },
@@ -849,6 +954,24 @@ fn adopting_a_repicked_candidate_writes_its_fields_and_ratio() {
     }
 }
 
+/// あばら筋の逆算の SPR785 の候補（4-T13 SPR785@100、0.983）を採用すると、呼び径の欄は T13
+#[test]
+fn taking_the_spr_candidate_writes_t13() {
+    let page = page_inverse(Unknown::Stirrups, |i| i.set(BeamField::Qo, "1000"));
+    let InverseState::Listed(listed) = &page.state else {
+        panic!("あばら筋の候補の表が無い");
+    };
+    let candidate = &listed.candidates()[1];
+    assert_eq!(candidate.name, "4-T13 SPR785@100");
+    let mut taken = inputs(|i| i.set(BeamField::Qo, "1000"));
+    take_candidate(&mut taken, Unknown::Stirrups, candidate);
+    assert_eq!(
+        taken.value(BeamField::StirrupBar),
+        beam_bar_symbol("T13").to_string()
+    );
+    assert_eq!(BeamOutcome::from_inputs(&taken).ratio_text(), "0.983");
+}
+
 // 途中の値（Issue #268）。期待値は仕様 #253 の受け入れの条件の A〜C の値（元の計算の値）と、pw は Tool の表の断面積
 // から手で求めた値。字は計算書の途中の行と同じ（有効 4 桁に丸めて末尾の 0 を落とす）で、pw は % で書く
 
@@ -961,6 +1084,7 @@ fn the_values_on_the_way_are_the_evaluation_values() {
         ("A", |_| {}, |_| {}),
         ("B", b, |a| {
             a.stirrups.kind = BeamBarKind::Spr785;
+            a.stirrups.designation = StirrupBar::Spr(Spr::T13);
             a.stirrups.legs = 4.0;
         }),
         ("C", c, |a| {

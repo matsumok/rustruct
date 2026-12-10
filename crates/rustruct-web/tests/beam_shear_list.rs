@@ -14,9 +14,9 @@ use rustruct_types::list::Item;
 use rustruct_types::quantity::Force;
 use rustruct_web::{
     BeamField, BeamInputs, BeamOutcome, CaseListState, ImportStep, ListChange, Opening, Picked,
-    add_case, beam_kind_symbol, export_file_name, import, list_json, open_case, render_beam_report,
-    render_case_list_report, render_path, render_path_with, restored_inputs, rewrite_case,
-    saved_input_json,
+    add_case, beam_kind_symbol, edit_beam, export_file_name, import, list_json, open_case,
+    render_beam_report, render_case_list_report, render_path, render_path_with, restored_inputs,
+    rewrite_case, saved_input_json,
 };
 
 const PATH: &str = "/tools/beam-shear/list";
@@ -38,10 +38,11 @@ fn a(i: &mut BeamInputs) {
     i.set(BeamField::Name, "A");
 }
 
-/// 名称 B の B: A のあばら筋を SPR785 4 本
+/// 名称 B の B: A のあばら筋を SPR785 4 本（種類を欄で替えるので、呼び径は D13 から T13 に替わる）
 fn b(i: &mut BeamInputs) {
     i.set(BeamField::Name, "B");
-    i.set(
+    edit_beam(
+        i,
         BeamField::StirrupKind,
         beam_kind_symbol(BeamBarKind::Spr785).to_string(),
     );
@@ -122,7 +123,7 @@ fn adding_a_b_and_e_lists_three_rows_with_their_judgement_and_ratio() {
             ""
         ]
     );
-    assert_eq!(rows[1][8], "4-D13@100 SPR785");
+    assert_eq!(rows[1][8], "4-T13@100 SPR785");
 }
 
 /// 表の判定と検定値は、同じ入力の画面の判定と検定値（計算核の `judge`）と同じ
@@ -557,4 +558,37 @@ fn the_name_is_kept_on_the_row() {
     let item: &Item<BeamInput> = &list.list().items()[0];
     assert_eq!(item.fields.name, "A");
     assert_eq!(item.input.name, "");
+}
+
+/// 前に書き出した SPR785 と D13 の案（T13 が無かったころの字）は、画面で T13 の B として開く。ブラウザに保存した
+/// 今の入力の D13 も T13 で戻す
+#[test]
+fn an_earlier_spr_case_with_d13_opens_with_t13() {
+    let typed = inputs(b);
+    let earlier = |text: String| {
+        assert!(text.contains("\"T13\""), "{text}");
+        text.replace("\"T13\"", "\"D13\"")
+    };
+    let mut read = CaseListState::default();
+    let text = earlier(list_json(three().list()));
+    assert_eq!(import(&mut read, &text), Ok(ImportStep::Replaced));
+    let item = read.list().items()[1].clone();
+    let (opened, _) = open_case(&item).expect("開ける");
+    assert_eq!(opened, typed);
+    let saved = earlier(saved_input_json(&BeamOutcome::from_inputs(&typed)).expect("書く"));
+    assert_eq!(restored_inputs(&saved), Some(typed));
+}
+
+/// 前に書き出した SPR785 と D16 の案は、行を選んでも「開く」を使えず、わけを添える
+#[test]
+fn an_earlier_spr_case_with_d16_does_not_open() {
+    let mut read = CaseListState::default();
+    let text = list_json(three().list()).replace("\"T13\"", "\"D16\"");
+    assert_eq!(import(&mut read, &text), Ok(ImportStep::Replaced));
+    let item = read.list().items()[1].clone();
+    let why = open_case(&item).expect_err("開けない");
+    assert_eq!(
+        why.to_string(),
+        "開けない（あばら筋の呼び径「D16」は選べない）"
+    );
 }

@@ -687,7 +687,9 @@ impl<F: Field> Layout<F> {
 /// 警告も関わる欄の最初の欄が載る組に出す（色は付けない）。
 /// 欄を変えると値の置き場の文字を替える。`onedit` があれば替えずに、欄と打った文字を渡す（ページの関数が
 /// ほかの欄も書き換えるとき。高力ボルト継手の自動入力）。
-/// `note` は注記の箇条の頭に置く 1 つで、中にリンクを持てる（高力ボルト継手の標準の継手の表の状態）
+/// `note` は注記の箇条の頭に置く 1 つで、中にリンクを持てる（高力ボルト継手の標準の継手の表の状態）。
+/// `choices` は選択肢を今の入力で絞る選択の欄と、その選択肢（梁のせん断保証設計のあばら筋の呼び径は、選んでいる
+/// 種類の表だけ）。載らない選択の欄は定義の選択肢を出す
 #[component]
 pub(crate) fn InputGroup<F: Field>(
     inputs: Signal<Inputs<F>>,
@@ -697,9 +699,16 @@ pub(crate) fn InputGroup<F: Field>(
     record: InputRecord<F>,
     switch: Option<Element>,
     onedit: Option<EventHandler<(F, String)>>,
+    #[props(default)] choices: Vec<(F, Vec<(char, &'static str)>)>,
     children: Element,
 ) -> Element {
     let fields = layout.fields();
+    let options = |field: F| {
+        choices
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map(|(_, options)| options.clone())
+    };
     let own: Vec<&(F, Reason)> = fields
         .iter()
         .flat_map(|field| record.reasons().iter().filter(move |(f, _)| f == field))
@@ -734,7 +743,7 @@ pub(crate) fn InputGroup<F: Field>(
                                                 for field in fields.iter().copied() {
                                                     SheetHead { label: field.definition().name, error: head_error(field) }
                                                     SheetCell {
-                                                        Cell { inputs, field, error: has_error(field), shown: shown(field), onedit }
+                                                        Cell { inputs, field, error: has_error(field), shown: shown(field), onedit, options: options(field) }
                                                     }
                                                 }
                                                 if fields.len() < pairs {
@@ -744,7 +753,7 @@ pub(crate) fn InputGroup<F: Field>(
                                             Row::Wide(field) => rsx! {
                                                 SheetHead { label: field.definition().name, error: head_error(*field) }
                                                 SheetCell { span: 2 * pairs - 1,
-                                                    Cell { inputs, field: *field, error: has_error(*field), shown: shown(*field), onedit }
+                                                    Cell { inputs, field: *field, error: has_error(*field), shown: shown(*field), onedit, options: options(*field) }
                                                 }
                                             },
                                         }
@@ -764,7 +773,7 @@ pub(crate) fn InputGroup<F: Field>(
                                 SheetRow {
                                     for field in fields.iter().copied() {
                                         SheetCell {
-                                            Cell { inputs, field, error: has_error(field), shown: shown(field), onedit }
+                                            Cell { inputs, field, error: has_error(field), shown: shown(field), onedit, options: options(field) }
                                         }
                                     }
                                 }
@@ -810,7 +819,8 @@ pub(crate) fn InputGroup<F: Field>(
 }
 
 /// 1 つの欄。種類で見た目を選び、`aria-label` に欄の名前を付ける。`shown` は読むだけの欄に出す値。
-/// 変えた文字は `onedit` があればそれに渡し、無ければ値の置き場に入れる
+/// 変えた文字は `onedit` があればそれに渡し、無ければ値の置き場に入れる。選択の欄は `options` があればそれを、
+/// 無ければ定義の選択肢を出す
 #[component]
 fn Cell<F: Field>(
     inputs: Signal<Inputs<F>>,
@@ -818,6 +828,7 @@ fn Cell<F: Field>(
     error: bool,
     shown: String,
     onedit: Option<EventHandler<(F, String)>>,
+    options: Option<Vec<(char, &'static str)>>,
 ) -> Element {
     let Definition { name, kind } = field.definition();
     let mut set = move |value: String| match onedit {
@@ -844,10 +855,12 @@ fn Cell<F: Field>(
                 onchange: move |checked: bool| set(checked.to_string()),
             }
         },
-        Kind::Choice { options, .. } => rsx! {
+        Kind::Choice {
+            options: defined, ..
+        } => rsx! {
             SheetSelect {
                 label: name,
-                options,
+                options: options.unwrap_or(defined),
                 selected: inputs.read().choice(field),
                 onchange: move |symbol: char| set(symbol.to_string()),
             }
