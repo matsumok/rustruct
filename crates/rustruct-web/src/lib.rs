@@ -97,8 +97,8 @@ pub use beam_shear::render_case_list_report;
 pub use beam_shear::{
     BeamField, BeamInputs, BeamOutcome, CASE_INPUT_KEY, CASE_LIST_KEY, CaseListState, CaseOpened,
     CaseUnopenable, InverseField, InverseInputs, InverseOutcome, InverseState, add_case,
-    beam_bar_symbol, beam_ends_symbol, beam_kind_symbol, inputs_of, open_case, restored_inputs,
-    rewrite_case, saved_input_json, take_candidate, unknown_symbol,
+    beam_bar_symbol, beam_choice_names, beam_ends_symbol, beam_kind_symbol, edit_beam, inputs_of,
+    open_case, restored_inputs, rewrite_case, saved_input_json, take_candidate, unknown_symbol,
 };
 pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,

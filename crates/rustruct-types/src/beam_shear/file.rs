@@ -11,8 +11,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::table::StirrupTable;
 use super::{
-    BeamBarKind, BeamInput, Ends, Layers, MainBars, SlabBars, StirrupBar, Stirrups, Ulbon,
+    BeamBarKind, BeamInput, Ends, Layers, MainBars, SlabBars, Spr, StirrupBar, Stirrups, Ulbon,
 };
 use crate::list::{Item, ItemFields, ListInput, Malformed, Number};
 use crate::quantity::{Force, Length, Stress};
@@ -229,13 +230,32 @@ fn designation(name: &str) -> Result<BarDesignation, BeamError> {
         .ok_or_else(|| BeamError::UnknownDesignation(name.to_owned()))
 }
 
-/// あばら筋の呼び名。異形棒鋼の呼び名か、ウルボンの呼び名
+/// あばら筋の呼び名。異形棒鋼の呼び名か、ウルボンの呼び名か、SPR の呼び名
 fn stirrup_bar(name: &str) -> Result<StirrupBar, BeamError> {
-    designation(name).map(StirrupBar::Deformed).or_else(|_| {
-        Ulbon::all()
-            .find(|u| u.name() == name)
-            .map(StirrupBar::Ulbon)
-            .ok_or_else(|| BeamError::UnknownDesignation(name.to_owned()))
+    designation(name)
+        .map(StirrupBar::Deformed)
+        .ok()
+        .or_else(|| {
+            Ulbon::all()
+                .find(|u| u.name() == name)
+                .map(StirrupBar::Ulbon)
+        })
+        .or_else(|| Spr::all().find(|t| t.name() == name).map(StirrupBar::Spr))
+        .ok_or_else(|| BeamError::UnknownDesignation(name.to_owned()))
+}
+
+/// 種類 `kind` のあばら筋の呼び名。SPR の呼び名が無かったころに保存した、SPR で始まる種類と異形棒鋼の D10・D13 の
+/// 組は、同じ行を引く SPR の T10・T13 に読み替える（前の計算と同じ値）。ほかの組（SPR と D16 など）は字のまま読み、
+/// 確かめの入口が理由を言う
+fn stirrup_bar_of_kind(kind: BeamBarKind, name: &str) -> Result<StirrupBar, BeamError> {
+    let bar = stirrup_bar(name)?;
+    Ok(match bar {
+        StirrupBar::Deformed(designation) if StirrupTable::of(kind) == StirrupTable::Spr => {
+            Spr::all()
+                .find(|spr| spr.deformed() == designation)
+                .map_or(bar, StirrupBar::Spr)
+        }
+        _ => bar,
     })
 }
 
@@ -272,12 +292,15 @@ impl BeamRecord {
                 kind: kind(&slab.kind)?,
                 sd: length(slab.sd_mm),
             },
-            stirrups: Stirrups {
-                kind: kind(&stirrups.kind)?,
-                designation: stirrup_bar(&stirrups.designation)?,
-                legs: stirrups.legs.0,
-                pitch: length(stirrups.pitch_mm),
-                sigma_wy: stirrups.sigma_wy_n_per_mm2.map(|n| Stress::n_per_mm2(n.0)),
+            stirrups: {
+                let kind = kind(&stirrups.kind)?;
+                Stirrups {
+                    kind,
+                    designation: stirrup_bar_of_kind(kind, &stirrups.designation)?,
+                    legs: stirrups.legs.0,
+                    pitch: length(stirrups.pitch_mm),
+                    sigma_wy: stirrups.sigma_wy_n_per_mm2.map(|n| Stress::n_per_mm2(n.0)),
+                }
             },
             span: length(self.span_mm),
             ends: ENDS_KEYS

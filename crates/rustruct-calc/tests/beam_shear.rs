@@ -12,7 +12,7 @@ use rustruct_calc::beam_shear::{
     Evaluation, Failure, Formula, Governing, Judgement, RATIO_LIMIT, Side, Strength, evaluate,
     judge, rounding,
 };
-use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, StirrupBar, Ulbon};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, Spr, StirrupBar, Ulbon};
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::report::{Row, Step, Verdict};
 
@@ -224,6 +224,7 @@ fn case_b() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.stirrups.legs = 4.0
         }),
         Expected {
@@ -318,6 +319,7 @@ fn fc_70_plastic_has_a_note() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.stirrups.legs = 4.0;
             i.fc = Stress::n_per_mm2(70.0)
         }),
@@ -364,6 +366,7 @@ fn fc_60_plastic_has_no_note() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.stirrups.legs = 4.0;
             i.fc = Stress::n_per_mm2(60.0)
         }),
@@ -389,6 +392,7 @@ fn fc_20_plastic_has_a_note() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.stirrups.legs = 4.0;
             i.fc = Stress::n_per_mm2(20.0)
         }),
@@ -607,6 +611,7 @@ fn spr_corner_split_takes_n1() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.main_bars.bottom.first = 3.0;
             i.main_bars.dt1_bottom = Length::mm(40.0);
             i.main_bars.dcs = Some(Length::mm(40.0))
@@ -659,6 +664,7 @@ fn spr_side_split_caps_legs() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.stirrups.legs = 6.0
         }),
         Expected {
@@ -812,6 +818,7 @@ fn spr_k3_capped() {
     assert_case(
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.main_bars.top.first = 8.0;
             i.main_bars.top.second = 4.0;
             i.main_bars.bottom.first = 4.0;
@@ -1017,6 +1024,7 @@ fn pw_is_the_stirrup_ratio_of_the_side_before_the_cap() {
             "B",
             evaluated(|i| {
                 i.stirrups.kind = BeamBarKind::Spr785;
+                i.stirrups.designation = StirrupBar::Spr(Spr::T13);
                 i.stirrups.legs = 4.0
             }),
             4.0 * 127.0 / (500.0 * 100.0),
@@ -1089,6 +1097,7 @@ fn strengths_pair_symbols_and_values_in_the_formula_order() {
         evaluated(|_| {}),
         evaluated(|i| {
             i.stirrups.kind = BeamBarKind::Spr785;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
             i.stirrups.legs = 4.0
         }),
         evaluated(|i| {

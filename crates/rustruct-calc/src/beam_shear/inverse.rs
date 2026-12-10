@@ -3,11 +3,11 @@
 //! 候補は全部を計算して表にする。候補ごとの計算は [`evaluate`] で、「満たす」は [`Evaluation::judgement_with`]
 //! （[`judge`](super::judge) の上限 = 目標値）から出す。画面・計算書の判定と同じ関数なので、判断が分かれない。
 
-use rustruct_types::beam_shear::{BeamBarKind, BeamInput, CheckedBeam, StirrupBar, Ulbon};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, CheckedBeam, StirrupBar, table};
 use rustruct_types::quantity::{Length, Stress};
 use rustruct_types::rebar::BarDesignation;
 
-use super::{Failure, Formula, Judgement, evaluate};
+use super::{Failure, Judgement, evaluate};
 
 /// 目標値の既定。逆算で満たす検定値の上限
 pub const DEFAULT_TARGET: f64 = 0.9;
@@ -197,7 +197,7 @@ enum Pick {
 }
 
 /// 候補を計算する。入口の確かめは候補の入力を断らない。候補が替える欄は、あばら筋の種類・呼び名（呼び径 13 は
-/// 異形棒鋼の表にもウルボンの表にもある）・脚数（2 以上）・ピッチ（正）、Fc（正）、主筋の本数（1 段目は 2 以上の
+/// 異形棒鋼の表にも SPR の表にもウルボンの表にもある）・脚数（2 以上）・ピッチ（正）、Fc（正）、主筋の本数（1 段目は 2 以上の
 /// 整数、2 段目は 0 以上の整数）で、どれも入口が範囲の中と見る値だけ。主筋の本数に上限は無く、あきの
 /// 不足は計算書の知らせで確かめの対象でない。ほかの欄は確かめ済みの入力のまま
 fn candidate(name: String, input: BeamInput, target: f64) -> Candidate {
@@ -235,7 +235,7 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
             input.stirrups.pitch = plan.pitch;
             let name = format!(
                 "{legs}-{} {}@{}",
-                stirrup_designation_name(plan.kind),
+                input.stirrups.designation.name(),
                 plan.kind.symbol(),
                 plan.pitch.as_mm()
             );
@@ -244,21 +244,10 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
         .collect())
 }
 
-/// 候補のあばら筋の呼び名。呼び径 13 で、種類が UB で始まればウルボンの U13、ほかは異形棒鋼の D13
+/// 候補のあばら筋の呼び名。種類の呼び名の表の数 13 の呼び名（SD295 は D13、SPR785 は T13、UB1275 は U13）
 fn plan_bar(kind: BeamBarKind) -> StirrupBar {
-    if kind.is_ulbon() {
-        StirrupBar::Ulbon(Ulbon::U13)
-    } else {
-        StirrupBar::Deformed(BarDesignation::D13)
-    }
-}
-
-/// あばら筋の呼び名の表示。呼び径 13 で、UB は U13、SPR は T13、ほかは D13
-fn stirrup_designation_name(kind: BeamBarKind) -> String {
-    match Formula::of(kind) {
-        Formula::PlasticSpr => "T13".to_string(),
-        Formula::PlasticUb | Formula::TrussArch => plan_bar(kind).name().to_string(),
-    }
+    table::stirrup_bar(kind, BarDesignation::D13)
+        .expect("あばら筋の候補の種類の呼び名の表に 13 がある")
 }
 
 fn fc_inputs(beam: &CheckedBeam) -> NamedInputs {

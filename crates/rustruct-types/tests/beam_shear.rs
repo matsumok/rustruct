@@ -6,7 +6,7 @@ mod beam_shear_input;
 use beam_shear_input::input_a;
 use rustruct_types::beam_shear::table;
 use rustruct_types::beam_shear::{
-    BeamBarKind, BeamInput, Field, InvalidInput, LayerCounts, Reason, StirrupBar, Ulbon,
+    BeamBarKind, BeamInput, Field, InvalidInput, LayerCounts, Reason, Spr, StirrupBar, Ulbon,
 };
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
@@ -123,6 +123,9 @@ fn stirrup_kind_outside_the_three_is_rejected() {
                 if kind.is_ulbon() {
                     i.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
                 }
+                if kind.is_spr() {
+                    i.stirrups.designation = StirrupBar::Spr(Spr::T13);
+                }
             }),
             one(Field::StirrupKind, Reason::NotStirrupKind),
             "{}",
@@ -131,7 +134,7 @@ fn stirrup_kind_outside_the_three_is_rejected() {
     }
 }
 
-/// 3 種はどれも入口を通る（UB1275 は呼び名がウルボンのとき）
+/// 3 種はどれも入口を通る（UB1275 は呼び名がウルボンのとき、SPR785 は呼び名が SPR のとき）
 #[test]
 fn the_three_stirrup_kinds_pass() {
     assert_eq!(
@@ -144,8 +147,51 @@ fn the_three_stirrup_kinds_pass() {
         if kind.is_ulbon() {
             input.stirrups.designation = StirrupBar::Ulbon(Ulbon::U13);
         }
+        if kind.is_spr() {
+            input.stirrups.designation = StirrupBar::Spr(Spr::T13);
+        }
         assert!(input.check().is_ok(), "{}", kind.symbol());
     }
+}
+
+#[test]
+fn spr_stirrups_take_t10_and_t13() {
+    for size in [Spr::T10, Spr::T13] {
+        let mut input = input_a();
+        input.stirrups.kind = BeamBarKind::Spr785;
+        input.stirrups.designation = StirrupBar::Spr(size);
+        assert!(input.check().is_ok(), "{size:?}");
+    }
+}
+
+/// SPR で始まる種類に異形棒鋼の D13 もウルボンの U13 も組めない。SPR の T13 はほかの種類に組めない
+#[test]
+fn spr_stirrups_take_only_the_spr_table() {
+    for bar in [
+        StirrupBar::Deformed(BarDesignation::D13),
+        StirrupBar::Deformed(BarDesignation::D16),
+        StirrupBar::Ulbon(Ulbon::U13),
+    ] {
+        assert_eq!(
+            invalid(|i| {
+                i.stirrups.kind = BeamBarKind::Spr785;
+                i.stirrups.designation = bar;
+            }),
+            one(Field::StirrupDesignation, Reason::NotInSprTable),
+            "{bar:?}"
+        );
+    }
+    assert_eq!(
+        invalid(|i| i.stirrups.designation = StirrupBar::Spr(Spr::T13)),
+        one(Field::StirrupDesignation, Reason::NotInBarTable)
+    );
+    assert_eq!(
+        invalid(|i| {
+            i.stirrups.kind = BeamBarKind::Ub1275;
+            i.stirrups.designation = StirrupBar::Spr(Spr::T13);
+        }),
+        one(Field::StirrupDesignation, Reason::NotInUlbonTable)
+    );
 }
 
 #[test]
@@ -325,6 +371,7 @@ fn reason_text_has_no_field_name() {
 fn reason_text_from_the_tables() {
     assert_eq!(Reason::NotInBarTable.to_string(), "D10〜D51 から選ぶ");
     assert_eq!(Reason::NotInUlbonTable.to_string(), "U10・U13 から選ぶ");
+    assert_eq!(Reason::NotInSprTable.to_string(), "T10・T13 から選ぶ");
     assert_eq!(
         Reason::NotStirrupKind.to_string(),
         "SD295・SPR785・UB1275 から選ぶ"
@@ -394,6 +441,69 @@ fn bar_tables() {
         (127.0, 14.0)
     );
     assert_eq!(table::ulbon_names().collect::<Vec<_>>(), ["U10", "U13"]);
+}
+
+/// SPR の T10・T13 の断面積と最外径は、異形棒鋼の D10・D13 の行のまま
+#[test]
+fn spr_rows_are_the_deformed_rows_of_the_same_number() {
+    for (spr, deformed) in [
+        (Spr::T10, BarDesignation::D10),
+        (Spr::T13, BarDesignation::D13),
+    ] {
+        assert_eq!(
+            table::stirrup(BeamBarKind::Spr785, StirrupBar::Spr(spr)),
+            table::stirrup(BeamBarKind::Sd295, StirrupBar::Deformed(deformed)),
+            "{spr:?}"
+        );
+    }
+    let t13 = table::stirrup(BeamBarKind::Spr785, StirrupBar::Spr(Spr::T13)).unwrap();
+    assert_eq!(
+        (t13.area.as_mm2(), t13.outer_diameter.as_mm()),
+        (127.0, 14.0)
+    );
+    assert_eq!(table::spr_names().collect::<Vec<_>>(), ["T10", "T13"]);
+    assert_eq!(StirrupBar::Spr(Spr::T13).name(), "T13");
+}
+
+/// あばら筋の種類ごとの呼び名の表: SD295 は D10〜D51、SPR785 は T10・T13、UB1275 は U10・U13。数で同じ表の呼び名を
+/// 引く
+#[test]
+fn each_stirrup_kind_has_its_table_of_names() {
+    let names = |kind| -> Vec<&str> {
+        table::stirrup_bars(kind)
+            .into_iter()
+            .map(StirrupBar::name)
+            .collect()
+    };
+    assert_eq!(
+        names(BeamBarKind::Sd295),
+        [
+            "D10", "D13", "D16", "D19", "D22", "D25", "D29", "D32", "D35", "D38", "D41", "D51"
+        ]
+    );
+    assert_eq!(names(BeamBarKind::Spr785), ["T10", "T13"]);
+    assert_eq!(names(BeamBarKind::Ub1275), ["U10", "U13"]);
+    assert_eq!(
+        table::stirrup_bar(BeamBarKind::Ub1275, BarDesignation::D13),
+        Some(StirrupBar::Ulbon(Ulbon::U13))
+    );
+    assert_eq!(
+        table::stirrup_bar(BeamBarKind::Spr785, BarDesignation::D10),
+        Some(StirrupBar::Spr(Spr::T10))
+    );
+    assert_eq!(
+        table::stirrup_bar(BeamBarKind::Spr785, BarDesignation::D16),
+        None
+    );
+    assert_eq!(
+        StirrupBar::Deformed(BarDesignation::D51).same_number(),
+        BarDesignation::D51
+    );
+    assert_eq!(
+        StirrupBar::Ulbon(Ulbon::U10).same_number(),
+        BarDesignation::D10
+    );
+    assert_eq!(StirrupBar::Spr(Spr::T13).same_number(), BarDesignation::D13);
 }
 
 #[test]

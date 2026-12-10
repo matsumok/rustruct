@@ -17,7 +17,7 @@ use crate::quantity::{Force, Length, Stress};
 use crate::rebar::BarDesignation;
 
 pub use file::{BeamError, BeamRecord, SavedInput};
-pub use table::{BeamBarKind, StirrupBar, Ulbon};
+pub use table::{BeamBarKind, Spr, StirrupBar, Ulbon};
 
 /// 梁 1 本の入力（確かめる前）。案の保存の単位の、名称と 1 段目の上限本数を含む
 #[derive(Debug, Clone, PartialEq)]
@@ -91,7 +91,7 @@ pub struct SlabBars {
 pub struct Stirrups {
     /// 種類。[`table::STIRRUP_KINDS`] の 3 種から。頭で適用式が決まる
     pub kind: BeamBarKind,
-    /// 呼び名。種類が UB で始まればウルボンの U10・U13、ほかは異形棒鋼の D10〜D51
+    /// 呼び名。種類が UB で始まればウルボンの U10・U13、SPR で始まれば SPR の T10・T13、ほかは異形棒鋼の D10〜D51
     pub designation: StirrupBar,
     /// 脚数
     pub legs: f64,
@@ -189,10 +189,12 @@ pub enum Reason {
     NotBelowHalfDepth,
     /// b/2 以上
     NotBelowHalfWidth,
-    /// 異形棒鋼の呼び名の表に無い呼び名（あばら筋ではウルボンの呼び名を含む）
+    /// 異形棒鋼の呼び名の表に無い呼び名（あばら筋ではウルボンの呼び名・SPR の呼び名を含む）
     NotInBarTable,
-    /// あばら筋の種類が UB で始まり、呼び名がウルボンの呼び名の表に無い（異形棒鋼の呼び名を含む）
+    /// あばら筋の種類が UB で始まり、呼び名がウルボンの呼び名の表に無い（異形棒鋼の呼び名・SPR の呼び名を含む）
     NotInUlbonTable,
+    /// あばら筋の種類が SPR で始まり、呼び名が SPR の呼び名の表に無い（異形棒鋼の呼び名・ウルボンの呼び名を含む）
+    NotInSprTable,
     /// 上限強度の倍率の無い種類（主筋・スラブ筋）
     NoUpperFactor,
     /// あばら筋に許す種類（[`table::STIRRUP_KINDS`]）の外
@@ -216,6 +218,10 @@ impl fmt::Display for Reason {
             }
             Self::NotInUlbonTable => {
                 let names: Vec<&str> = table::ulbon_names().collect();
+                write!(f, "{} から選ぶ", names.join("・"))
+            }
+            Self::NotInSprTable => {
+                let names: Vec<&str> = table::spr_names().collect();
                 write!(f, "{} から選ぶ", names.join("・"))
             }
             Self::NotStirrupKind => {
@@ -456,13 +462,13 @@ fn in_bar_table(designation: BarDesignation) -> Option<Reason> {
 
 /// あばら筋の呼び名: 種類で選んだ表（[`table::stirrup`]）にある。種類と合わない表の呼び名も、種類の表から選ぶ理由
 fn stirrup_designation(kind: BeamBarKind, designation: StirrupBar) -> Option<Reason> {
-    table::stirrup(kind, designation).is_none().then(|| {
-        if kind.is_ulbon() {
-            Reason::NotInUlbonTable
-        } else {
-            Reason::NotInBarTable
-        }
-    })
+    table::stirrup(kind, designation)
+        .is_none()
+        .then(|| match table::StirrupTable::of(kind) {
+            table::StirrupTable::Ulbon => Reason::NotInUlbonTable,
+            table::StirrupTable::Spr => Reason::NotInSprTable,
+            table::StirrupTable::Deformed => Reason::NotInBarTable,
+        })
 }
 
 /// あばら筋の種類: [`table::STIRRUP_KINDS`] のどれか

@@ -10,7 +10,7 @@ use rustruct_types::beam_shear::{BeamBarKind, Ends};
 use rustruct_types::report::{Row, Stage, Step};
 use rustruct_web::{
     BeamField, BeamInputs, BeamOutcome, beam_bar_symbol, beam_ends_symbol, beam_kind_symbol,
-    mathml, render_beam_report, render_path_with,
+    edit_beam, mathml, render_beam_report, render_path_with,
 };
 
 /// 計算書を開いた日として渡す字
@@ -34,9 +34,10 @@ fn stages(change: impl FnOnce(&mut BeamInputs)) -> Vec<Stage> {
         .to_vec()
 }
 
-/// B: A のあばら筋を SPR785 4 本
+/// B: A のあばら筋を SPR785 4 本（種類を欄で替えるので、呼び径は D13 から T13 に替わる）
 fn b(i: &mut BeamInputs) {
-    i.set(
+    edit_beam(
+        i,
         BeamField::StirrupKind,
         beam_kind_symbol(BeamBarKind::Spr785).to_string(),
     );
@@ -589,6 +590,17 @@ fn the_input_section_writes_the_values_as_entered() {
     );
     assert!(
         lines.contains(&"あばら筋 2-D13@102.5 SD295".to_string()),
+        "{lines:?}"
+    );
+}
+
+/// SPR785 のあばら筋の配筋の文字は型の呼び名 T13 で書く（B は「あばら筋 4-T13@100 SPR785」）
+#[test]
+fn the_spr_stirrups_are_written_with_t13() {
+    let html = report(b);
+    let lines = paragraphs(section(&html, "入力"));
+    assert!(
+        lines.contains(&"あばら筋 4-T13@100 SPR785".to_string()),
         "{lines:?}"
     );
 }
