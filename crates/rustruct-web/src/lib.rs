@@ -96,19 +96,20 @@ pub use beam_shear::render_beam_report;
 pub use beam_shear::render_case_list_report;
 pub use beam_shear::{
     BeamField, BeamInputs, BeamOutcome, CASE_INPUT_KEY, CASE_LIST_KEY, CaseListState, CaseOpened,
-    CaseUnopenable, InverseField, InverseInputs, InverseOutcome, InverseState, add_case,
-    beam_bar_symbol, beam_choice_names, beam_ends_symbol, beam_kind_symbol, edit_beam, inputs_of,
-    open_case, restored_inputs, rewrite_case, saved_input_json, take_candidate, unknown_symbol,
+    CaseScreen, CaseUnopenable, InverseField, InverseInputs, InverseOutcome, InverseState,
+    add_case, beam_bar_symbol, beam_choice_names, beam_ends_symbol, beam_kind_symbol, edit_beam,
+    inputs_of, open_case, restored_inputs, rewrite_case, saved_input_json, step_case,
+    take_candidate, unknown_symbol,
 };
 pub use bolted_splice::standard_tables::{
     Fetched, PRIVATE_TABLES_PATH, TableStatus, member_tables, read_response, table_path,
 };
 pub use bolted_splice::{
     BoltedSpliceOutcome, Differs, Dimension, FlangeField, LIST_KEY, Opened, STANDARD_TABLE_NAME,
-    SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState, SpliceSolution,
-    TableState, Unopenable, WebField, add_to_list, edit, grade_symbol, kind_symbol, member,
-    member_symbol, open, origin_label, rewrite_in_list, section_kind, size_symbol,
-    standard_differs, tables_read,
+    SectionKind, SpliceField, SpliceFigure, SpliceInputs, SpliceListState, SpliceScreen,
+    SpliceSolution, TableState, Unopenable, WebField, add_to_list, edit, grade_symbol, kind_symbol,
+    member, member_symbol, open, origin_label, rewrite_in_list, section_kind, size_symbol,
+    standard_differs, step_in_list, tables_read,
 };
 /// 継手リストの計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
 #[cfg(not(target_arch = "wasm32"))]
@@ -124,8 +125,9 @@ pub use kirchhoff_plate::{
     PlateReadout, Quantity, material, switch_material,
 };
 pub use list::{
-    ImportStep, ListChange, ListState, ListStore, ListTool, Opening, Picked, Storage, StoreError,
-    Unread, export_file_name, import, list_json, read_list, replace_question, unread_key,
+    Done, ImportStep, ListChange, ListState, ListStore, ListTool, Opening, Picked, Place, Step,
+    Storage, StoreError, Unread, export_file_name, import, list_json, read_list, replace_question,
+    unread_key,
 };
 pub use route::{PageText, Route, WORDMARK};
 pub use slab_thickness::{SlabField, SlabFigure, SlabInputs, SlabOutcome, SlabReadout};

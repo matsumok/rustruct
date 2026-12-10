@@ -114,3 +114,30 @@ pub fn write(path: PathBuf, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
 }
+
+/// ページの見出しの行（`h1` を持つ `div`）。見出し・説明書のバッジ・一覧へのリンク
+pub fn heading_row(html: &str) -> &str {
+    let at = html.find("<h1").expect("見出しが無い");
+    let start = html[..at].rfind("<div").expect("見出しは div の中");
+    element(&html[start..], "div")
+}
+
+/// 一覧の項目の前後へ移る並び（`aria-label` が「…の前後」の組）。無ければ `None`
+pub fn list_steps(html: &str) -> Option<&str> {
+    let at = html.find("の前後\"")?;
+    let start = html[..at].rfind("<div")?;
+    Some(element(&html[start..], "div"))
+}
+
+/// 前後へ移るボタンの文字と、押せるか（`disabled` が無いか）
+pub fn step_buttons(html: &str) -> Vec<(String, bool)> {
+    list_steps(html).map_or_else(Vec::new, |steps| {
+        markup::elements(steps, "button")
+            .into_iter()
+            .map(|button| {
+                let enabled = markup::tags(button)[0].get("disabled").is_none();
+                (text_of(button), enabled)
+            })
+            .collect()
+    })
+}

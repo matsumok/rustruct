@@ -4,7 +4,8 @@
 //! （[`ListPage::saved`]）、置き換える前の確かめ（[`ListPage::dialog`]）。Tool のページがこの順に並べ、Tool の
 //! 列と表と計算書の中身を足す。
 //!
-//! Tool の画面の結果の下の、一覧に足す・書き換えるボタンの部品（[`ListButtons`]、押した後の一言 [`Done`]）もここに置く。
+//! Tool の画面の部品もここに置く: 結果の下の、一覧に足す・書き換えるボタン（[`ListButtons`]、押した後の一言
+//! [`Done`]）、見出しの行の一覧へのバッジ（[`ListLink`]）、開いた項目の前後へ移る並び（[`ListSteps`]。ADR site-0030）。
 //!
 //! どの行も番号・名称・Tool の列・備考・詳細の欄を持つ（[`ItemRow`]）。印刷は一覧の表、抜粋、詳細の順に綴じる
 //! （[`list_report`]）。
@@ -20,10 +21,11 @@ use dioxus_primitives::alert_dialog::{
 use rustruct_types::list::{Item, ItemFields, Loaded, Rejected};
 
 use super::{
-    ImportStep, ListChange, ListSignal, ListTool, OpenSlot, Picked, Storage, Unread, import,
+    ImportStep, ListChange, ListSignal, ListTool, OpenSlot, Picked, Step, Storage, Unread, import,
     list_json, replace_question, use_list,
 };
 use crate::Route;
+use crate::page::Badge;
 use crate::sheet::{RowColumn, RowSheet, RowSheetPick, RowSheetRow, RowWidth, SheetCell};
 use crate::sheet::{SheetCheck, SheetInput};
 use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
@@ -419,7 +421,7 @@ fn item_columns(tool: Vec<RowColumn>) -> Vec<RowColumn> {
 /// 行の操作のボタン（`label` の文字、`radius-8`、`line-strong` の枠）。使えない状態は塗りを変えず、
 /// 線と文字だけを薄くする
 #[component]
-pub(crate) fn RowAction(name: &'static str, enabled: bool, onpress: EventHandler<()>) -> Element {
+pub(crate) fn RowAction(name: String, enabled: bool, onpress: EventHandler<()>) -> Element {
     rsx! {
         button {
             r#type: "button",
@@ -570,81 +572,138 @@ pub(crate) fn list_report(
 
 /// Tool の画面の結果の下のボタンを押した後の一言。次に入力を変えるまで出す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Done {
+pub enum Done {
     /// 一覧の N 番に足した
     Added(usize),
     /// 一覧の N 番を書き換えた
     Rewritten(usize),
 }
 
-/// Tool の画面の結果の下の、一覧に足すボタンと、その下の一言、一覧へのリンク。主ボタンは `ink` の塗りに `on-ink` の
-/// 文字、枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の項目を開いていれば（`rewrite`
-/// がその今の番号）、「{word}の 3 番を書き換える」を前に置いて主ボタンにし、「{word}に足す」は枠のボタンにする。
-/// 開いていなければ「{word}に足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（入力が読めない
-/// など）ときはどちらも使えず、理由 `why_not`。押した後は、次に入力を変えるまで「{list}の 4 番に
-/// 足した」か「{list}の 3 番を書き換えた」（`done`）。リンクの数は今の件数で、WASM が起きる前（`count` が無い）は
-/// 数を出さない。`word` は一覧のボタンの言葉（「リスト」「一覧」）、`list` は一覧の言葉（`ListTool` の `LIST`）、
-/// `to` は一覧のページ
+/// Tool の画面の結果の下の、一覧に足すボタンと、その下の一言。主ボタンは `ink` の塗りに `on-ink` の文字、枠のボタンは
+/// `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の項目を開いていれば（`rewrite` がその今の番号）、
+/// 「{word}の 3 番を書き換える」を前に置いて主ボタンにし、「{word}に足す」は枠のボタンにする。開いていなければ
+/// 「{word}に足す」が主ボタン。使えない状態は塗りを変えずに線と文字を薄くする。足せない（入力が読めないなど）ときは
+/// どちらも使えず、理由 `why_not`。押した後は、次に入力を変えるまで「{list}の 4 番に足した」か「{list}の 3 番を
+/// 書き換えた」（`done`）。`word` は一覧のボタンの言葉（「リスト」「一覧」）、`list` は一覧の言葉（`ListTool` の
+/// `LIST`）。一覧へのリンクは見出しの行に置く（[`ListLink`]）
 #[component]
 pub(crate) fn ListButtons(
     word: &'static str,
     list: &'static str,
-    to: Route,
     can_add: bool,
     why_not: String,
     rewrite: Option<usize>,
     done: Option<Done>,
-    count: Option<usize>,
     onadd: EventHandler<()>,
     onrewrite: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div { class: "flex flex-col items-start gap-2",
-            div { class: "flex flex-col items-start gap-1",
-                div { class: "flex flex-wrap gap-2",
-                    if let Some(number) = rewrite {
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: move |_| onrewrite.call(()),
-                            "{word}の {number} 番を書き換える"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: move |_| onadd.call(()),
-                            "{word}に足す"
-                        }
-                    } else {
-                        button {
-                            r#type: "button",
-                            class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
-                            disabled: !can_add,
-                            onclick: move |_| onadd.call(()),
-                            "{word}に足す"
-                        }
+        div { class: "flex flex-col items-start gap-1",
+            div { class: "flex flex-wrap gap-2",
+                if let Some(number) = rewrite {
+                    button {
+                        r#type: "button",
+                        class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                        disabled: !can_add,
+                        onclick: move |_| onrewrite.call(()),
+                        "{word}の {number} 番を書き換える"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "h-6 rounded-8 border border-line-strong bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                        disabled: !can_add,
+                        onclick: move |_| onadd.call(()),
+                        "{word}に足す"
+                    }
+                } else {
+                    button {
+                        r#type: "button",
+                        class: "h-6 rounded-8 border border-ink bg-ink px-3 text-body text-on-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:border-line disabled:text-muted",
+                        disabled: !can_add,
+                        onclick: move |_| onadd.call(()),
+                        "{word}に足す"
                     }
                 }
-                if !can_add {
-                    p { class: "text-label text-muted", {why_not} }
+            }
+            if !can_add {
+                p { class: "text-label text-muted", {why_not} }
+            }
+            match done {
+                Some(Done::Added(number)) => rsx! {
+                    p { class: "text-label text-muted", "{list}の {number} 番に足した" }
+                },
+                Some(Done::Rewritten(number)) => rsx! {
+                    p { class: "text-label text-muted", "{list}の {number} 番を書き換えた" }
+                },
+                None => rsx! {},
+            }
+        }
+    }
+}
+
+/// Tool の画面の見出しの行の、一覧へ移るバッジ（説明書のバッジと同じ形 [`Badge`]、その後に続く。ADR site-0030）。
+/// 文言は一覧の言葉（`list`。`ListTool` の `LIST`）と今の件数（「案の一覧（3）」）。WASM が起きる前（`count` が
+/// 無い）は数を出さない。`to` は一覧のページ
+#[component]
+pub(crate) fn ListLink(list: &'static str, to: Route, count: Option<usize>) -> Element {
+    rsx! {
+        Badge { to,
+            match count {
+                Some(count) => rsx! { "{list}（{count}）" },
+                None => rsx! { "{list}" },
+            }
+        }
+    }
+}
+
+/// 前後へ移るボタンの名（「前の案」「次の継手」）。`item` は項目の言葉（`ListTool` の `ITEM`）
+pub(crate) fn step_name(item: &str, step: Step) -> String {
+    match step {
+        Step::Previous => format!("前の{item}"),
+        Step::Next => format!("次の{item}"),
+    }
+}
+
+/// 一覧の「開く」で開いた項目の、前後へ移る並び（ADR site-0030）。「前の{item}」、今の位置「{number} / {len}」
+/// （`num`）、「次の{item}」を `space-2` で並べ、ボタンは行の操作と同じ枠のボタン（[`RowAction`]）。端の項目では
+/// その向きのボタンを使えない状態にする。開いた後の入力を書き換えていない（`unsaved`）あいだはどちらも使えず、
+/// 下に「書き換えるか{word}に足してから移る」（`label` の `muted`）。隣の項目を開けなかったときの知らせ（`notice`）も
+/// その下に同じ字で。押すと向き（[`Step`]）を `onstep` に渡し、開くのは Tool の画面（一覧の「開く」と同じ関数）。
+/// 組の読み上げの名は「{list}の前後」
+#[component]
+pub(crate) fn ListSteps(
+    list: &'static str,
+    item: &'static str,
+    word: &'static str,
+    number: usize,
+    len: usize,
+    unsaved: bool,
+    notice: Option<String>,
+    onstep: EventHandler<Step>,
+) -> Element {
+    rsx! {
+        div {
+            class: "flex flex-col items-start gap-1",
+            role: "group",
+            "aria-label": "{list}の前後",
+            div { class: "flex items-center gap-2",
+                RowAction {
+                    name: step_name(item, Step::Previous),
+                    enabled: !unsaved && number > 1,
+                    onpress: move |_| onstep.call(Step::Previous),
                 }
-                match done {
-                    Some(Done::Added(number)) => rsx! {
-                        p { class: "text-label text-muted", "{list}の {number} 番に足した" }
-                    },
-                    Some(Done::Rewritten(number)) => rsx! {
-                        p { class: "text-label text-muted", "{list}の {number} 番を書き換えた" }
-                    },
-                    None => rsx! {},
+                p { class: "font-mono text-num", "{number} / {len}" }
+                RowAction {
+                    name: step_name(item, Step::Next),
+                    enabled: !unsaved && number < len,
+                    onpress: move |_| onstep.call(Step::Next),
                 }
             }
-            Link { to, class: "text-body text-ink",
-                match count {
-                    Some(count) => rsx! { "{list}（{count}）" },
-                    None => rsx! { "{list}" },
-                }
+            if unsaved {
+                p { class: "text-label text-muted", "書き換えるか{word}に足してから移る" }
+            }
+            if let Some(notice) = notice {
+                p { class: "text-label text-muted", {notice} }
             }
         }
     }

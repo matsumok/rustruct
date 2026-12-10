@@ -26,7 +26,8 @@ pub(crate) use list::BeamShearListPage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use list::render_list_report as render_case_list_report;
 pub use list::{
-    CASE_LIST_KEY, CaseListState, CaseOpened, CaseUnopenable, add_case, open_case, rewrite_case,
+    CASE_LIST_KEY, CaseListState, CaseOpened, CaseScreen, CaseUnopenable, add_case, open_case,
+    rewrite_case, step_case,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use report::render_report as render_beam_report;
@@ -796,10 +797,13 @@ fn groups() -> Groups {
 /// 逆算の上。`docs/design/README.md`「ツール画面の約束」）。右の列は結果から導く節の列で、逆算はその最後に置く。
 /// 入力を読むのは入力が変わったときの 1 回だけで、逆算は結果か逆算の欄が変わったときに計算し直す。
 ///
-/// 結果の下は「一覧に足す」（[`list::CaseButtons`]）、その下に「計算書」（継手の画面の「リストに足す」と同じ並び）。一覧の「開く」で来たときは（アプリの
+/// 結果の下は「一覧に足す」（[`list::CaseButtons`]）、その下に「計算書」（継手の画面の「リストに足す」と同じ並び）。
+/// 見出しの行の説明書のバッジの後に案の一覧へのリンク（[`list::CaseListLink`]）。一覧の「開く」で来たときは（アプリの
 /// context の [`OpenSlot`] に案がある）、その案を [`open_case`] で欄に入れて始め、開いた案を覚えて、一覧にまだ
-/// あるあいだ「一覧の N 番を書き換える」を出す。開けない案（[`CaseUnopenable`]）は開かない。開いた案が無ければ、
-/// ブラウザに保存した今の入力で始める（[`saved`]）
+/// あるあいだ「一覧の N 番を書き換える」と、見出しの行の下に前後の案へ移る並び（[`list::CaseSteps`]。移るのも
+/// [`open_case`]）を出す。開けない案（[`CaseUnopenable`]）は開かない。開いた案が無ければ、ブラウザに保存した今の
+/// 入力で始める（[`saved`]）。根の context に値の置き場があれば（テストの継ぎ目）、開いた案の後に打った字として
+/// それで始める
 #[component]
 pub(crate) fn BeamShearPage() -> Element {
     let opening = use_hook(|| {
@@ -807,17 +811,26 @@ pub(crate) fn BeamShearPage() -> Element {
             .take()
             .and_then(|item| open_case(&item).ok())
     });
-    let inputs = use_signal(|| match &opening {
-        Some((inputs, _)) => inputs.clone(),
-        None => try_consume_context::<BeamInputs>().unwrap_or_default(),
+    let inputs = use_signal(|| {
+        try_consume_context::<BeamInputs>()
+            .or_else(|| opening.as_ref().map(|(inputs, _)| inputs.clone()))
+            .unwrap_or_default()
     });
     let outcome = use_memo(move || BeamOutcome::from_inputs(&inputs.read()));
     saved::use_saved_input(inputs, outcome, opening.is_some());
     let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
     let mut done = use_signal(|| None::<Done>);
+    let mut notice = use_signal(|| None::<String>);
+    let signals = list::CaseSignals {
+        inputs,
+        opened,
+        done,
+        notice,
+    };
     use_effect(move || {
         inputs.read();
         done.set(None);
+        notice.set(None);
     });
     let inverse_inputs = use_inputs::<InverseField>();
     let inverse =
@@ -835,7 +848,14 @@ pub(crate) fn BeamShearPage() -> Element {
         span,
     } = groups();
     rsx! {
-        Page { route: Route::ToolsBeamShear {},
+        Page {
+            route: Route::ToolsBeamShear {},
+            list: rsx! {
+                list::CaseListLink {}
+            },
+            steps: rsx! {
+                list::CaseSteps { signals }
+            },
             Columns {
                 Column {
                     for group in [section, main, slab, stirrups] {
@@ -847,7 +867,7 @@ pub(crate) fn BeamShearPage() -> Element {
                         layout: Layout::RowHeads(span.rows),
                         record,
                         ResultBlock { outcome: outcome() }
-                        list::CaseButtons { outcome, opened, done }
+                        list::CaseButtons { outcome, signals }
                         report::ReportOpener { layer: report, why_not: outcome.read().why_not("開けない") }
                     }
                 }

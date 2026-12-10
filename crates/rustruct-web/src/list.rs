@@ -25,6 +25,7 @@ pub(crate) mod view;
 
 pub(crate) use storage::Saving;
 pub use storage::{ListStore, Storage, StoreError, Unread, unread_key};
+pub use view::Done;
 
 /// 一覧に並べる Tool の入力。保存の形と一覧の言葉（[`ListInput`]）に、項目の言葉、自動保存の鍵、書き出す
 /// ファイルの名の頭を足す
@@ -173,10 +174,21 @@ impl<T: ListTool> ListState<T> {
     /// ので、保存から読み直した一覧（別のタブの変更、読み込み）も読み直す前と同じに比べる
     pub fn number_if_same(&self, id: u32, opened: &T) -> Option<usize> {
         let current = self.list.item(id)?;
-        if saved_form(&current.input) != saved_form(opened) {
+        if !same_saved(&current.input, opened) {
             return None;
         }
         self.list.number(id)
+    }
+
+    /// 開いた項目（id `id`、開いたときの入力 `opened`）の、`step` の向きの隣の項目（今の並び）。開いた項目が一覧に
+    /// もう無いとき（[`Self::number_if_same`] が `None`）と、端の項目のその向きは `None`
+    pub fn neighbour(&self, id: u32, opened: &T, step: Step) -> Option<&Item<T>> {
+        let number = self.number_if_same(id, opened)?;
+        let at = match step {
+            Step::Previous => number.checked_sub(2)?,
+            Step::Next => number,
+        };
+        self.list.items().get(at)
     }
 
     /// 一覧を変える 1 つの入口。変えたら保存する。足した項目と戻した項目と書き換えた項目は、その id を返す
@@ -229,6 +241,45 @@ impl<T: ListTool> ListState<T> {
         }
         None
     }
+}
+
+/// 開いた項目から隣の項目へ移る向き（Tool の画面の「前の…」「次の…」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// 一覧の並びの 1 つ前
+    Previous,
+    /// 一覧の並びの 1 つ後
+    Next,
+}
+
+/// 開いた項目の前後へ移る並びの中身（[`view::ListSteps`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// 開いた項目の今の番号（1 から）
+    pub number: usize,
+    /// 一覧の項目の数
+    pub len: usize,
+    /// 開いた後の入力を書き換えていないか（移れない）
+    pub unsaved: bool,
+}
+
+impl Place {
+    /// 開いた項目の今の番号と項目の数 `at`（開いた項目が一覧に無ければ `None`）、開いたか書き換えたときから入力が
+    /// 変わったか `changed`、押した後の一言 `done` から。一言があるあいだ（足したか書き換えた直後）は、変わっていても
+    /// 一覧に残したので移れる
+    pub fn of(at: Option<(usize, usize)>, changed: bool, done: Option<Done>) -> Option<Self> {
+        at.map(|(number, len)| Self {
+            number,
+            len,
+            unsaved: changed && done.is_none(),
+        })
+    }
+}
+
+/// 2 つの入力が保存の形で同じか。保存の形は数を有効数字 15 桁に丸めるので、保存から読み直した入力も読み直す前と
+/// 同じとみる
+pub(crate) fn same_saved<T: ListInput>(a: &T, b: &T) -> bool {
+    saved_form(a) == saved_form(b)
 }
 
 /// 入力の保存の形の値

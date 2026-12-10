@@ -62,8 +62,8 @@ use crate::inputs::{
     Candidate, CandidateList, Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout,
     Reading, Row, from_symbol,
 };
-use crate::list::view::{Done, ListButtons};
-use crate::list::{ListChange, OpenSlot};
+use crate::list::view::{Done, ListButtons, ListLink, ListSteps, step_name};
+use crate::list::{ListChange, ListTool, OpenSlot, Place, Step};
 use crate::page::Page;
 use crate::report::use_report_layer;
 use crate::sheet::Switch;
@@ -1092,16 +1092,29 @@ pub struct Opened {
     pub origin: Origin,
     /// 保存した継手
     saved: Box<Splice>,
+    /// 欄に入れた字を画面が読んだ継手（量の欄の字は数を有効数字 12 桁に丸めるので、保存した継手と違いうる。今の
+    /// 継手が変わったかはこれと比べる）
+    shown: Box<Splice>,
 }
 
 impl Opened {
-    /// リストの id `id` の、保存した継手 `saved` を開いた
+    /// リストの id `id` の、保存した継手 `saved` を開いた。画面はそれを読み直しても同じ継手と読む（書き換えた後）
     fn new(id: u32, saved: &Splice) -> Self {
         Self {
             id,
             origin: saved.origin.clone(),
             saved: Box::new(saved.clone()),
+            shown: Box::new(saved.clone()),
         }
+    }
+
+    /// 欄の字 `inputs` を画面が読んだ継手を、変わったかを比べる元にする（開いたとき）。読めなければ保存した継手のまま
+    fn shown_as(mut self, inputs: &SpliceInputs) -> Self {
+        let read = BoltedSpliceOutcome::from_opened(inputs, &TableState::default(), Some(&self));
+        if let Some(splice) = read.splice {
+            self.shown = Box::new(splice);
+        }
+        self
     }
 
     /// 開いた継手のリスト `list` の中の番号（1 から、今の並び。Issue #225）。リストの同じ id の継手が開いた継手と
@@ -1109,6 +1122,15 @@ impl Opened {
     /// 問わない）。消されたか、同じ id が別の継手に付いていれば（別のタブで消して足したか、読み込んだ）`None`
     fn number_in(&self, list: &SpliceListState) -> Option<usize> {
         list.number_if_same(self.id, &self.saved)
+    }
+
+    /// 今の継手（`outcome.splice`）が、開いたか書き換えたときに画面が読んだ継手から変わったか。保存の形で比べる。
+    /// 読めない欄があって継手が無ければ変わったとみる
+    fn changed(&self, outcome: &BoltedSpliceOutcome) -> bool {
+        outcome
+            .splice
+            .as_ref()
+            .is_none_or(|splice| !crate::list::same_saved(splice, &self.shown))
     }
 
     /// 前提とフランジ・ウェブが保存した継手のままか
@@ -1212,7 +1234,8 @@ pub fn open(item: &Item<Splice>) -> Result<(SpliceInputs, Opened), Unopenable> {
     for (field, text) in texts {
         inputs.set(field, text);
     }
-    Ok((inputs, Opened::new(item.id, splice)))
+    let opened = Opened::new(item.id, splice).shown_as(&inputs);
+    Ok((inputs, opened))
 }
 
 /// 欄を変える（ページの関数。ADR bolted-splice-0003）。打った文字を入れ、自動入力がオンなら、条件と断面の欄が
@@ -1743,6 +1766,156 @@ fn joint_name(splice: &Splice) -> String {
     }
 }
 
+/// 「前の継手」「次の継手」（ページの関数）。開いた継手（`opened`）のリストの今の並びの隣の継手を、「開く」と同じ
+/// [`open`] で開く。開いた継手がリストにもう無いか（[`Opened::number_in`]）、端の継手のその向きは `None`。Tool で
+/// 選べない呼び径の継手は開かない（[`Unopenable`]）
+pub fn step_in_list(
+    list: &SpliceListState,
+    opened: &Opened,
+    step: Step,
+) -> Option<Result<(SpliceInputs, Opened), Unopenable>> {
+    list.neighbour(opened.id, &opened.saved, step).map(open)
+}
+
+/// 継手の画面の、リストに関わる状態: 欄の字、開いた継手、開いた継手の諸元を埋め直さないか、押した後の一言、前後へ
+/// 移れなかった知らせ。押したときの替え方（[`Self::step`]・[`Self::rewrite`]・[`Self::add`]）と、前後へ移る並びの
+/// 中身（[`Self::place`]）を持つ。画面はこれを信号に分けて持ち、押したときだけここを通す
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SpliceScreen {
+    pub inputs: SpliceInputs,
+    pub opened: Option<Opened>,
+    pub keep_saved: bool,
+    pub done: Option<Done>,
+    pub notice: Option<String>,
+}
+
+impl SpliceScreen {
+    /// リストの「開く」で `item` を開いた画面（諸元は埋め直さない）。開けない継手は理由
+    pub fn open(item: &Item<Splice>) -> Result<Self, Unopenable> {
+        let (inputs, opened) = open(item)?;
+        Ok(Self {
+            inputs,
+            opened: Some(opened),
+            keep_saved: true,
+            ..Self::default()
+        })
+    }
+
+    /// 今の欄の結果（標準の継手の表 `tables` と開いた継手から）
+    fn outcome(&self, tables: &TableState) -> BoltedSpliceOutcome {
+        BoltedSpliceOutcome::from_opened(&self.inputs, tables, self.opened.as_ref())
+    }
+
+    /// 「前の継手」「次の継手」を押した。隣の継手を「開く」と同じに開ければ欄と開いた継手を替え、諸元を埋め直さない
+    /// ようにし、一言と知らせを消す。開けなければ欄と開いた継手はそのままで、知らせ（「次の継手は開けない（…）」）。
+    /// 開いた継手が無いか、隣が無ければ何もしない
+    pub fn step(&mut self, list: &SpliceListState, step: Step) {
+        let Some(opened) = &self.opened else {
+            return;
+        };
+        match step_in_list(list, opened, step) {
+            Some(Ok((inputs, opened))) => {
+                *self = Self {
+                    inputs,
+                    opened: Some(opened),
+                    keep_saved: true,
+                    ..Self::default()
+                };
+            }
+            Some(Err(why)) => {
+                self.notice = Some(format!("{}は{why}", step_name(Splice::ITEM, step)));
+            }
+            None => {}
+        }
+    }
+
+    /// 「リストの N 番を書き換える」を押した。書き換えたら（[`rewrite_in_list`]）、開いた継手を今の継手にし、一言を
+    /// 「書き換えた」にする。書き換えなければ何もしない
+    pub fn rewrite(&mut self, list: &mut SpliceListState, tables: &TableState) {
+        let Some(opened) = &self.opened else {
+            return;
+        };
+        let outcome = self.outcome(tables);
+        let Some(number) = rewrite_in_list(list, opened, &outcome) else {
+            return;
+        };
+        if let Some(splice) = &outcome.splice {
+            self.opened = Some(Opened::new(opened.id, splice));
+        }
+        self.done = Some(Done::Rewritten(number));
+    }
+
+    /// 「リストに足す」を押した。足したら一言を「足した」にする（開いた継手は替えない）
+    pub fn add(&mut self, list: &mut SpliceListState, tables: &TableState) {
+        self.done = add_to_list(list, &self.outcome(tables)).map(Done::Added);
+    }
+
+    /// 前後へ移る並びの中身。開いた継手がリストにまだあるときだけ（[`Opened::number_in`]）。書き換えていない変更は
+    /// [`Opened::changed`] で、足すか書き換えた直後（一言がある）は除く（[`Place::of`]）
+    pub fn place(&self, list: &SpliceListState, tables: &TableState) -> Option<Place> {
+        let opened = self.opened.as_ref()?;
+        let at = opened.number_in(list).map(|number| (number, list.len()));
+        Place::of(at, opened.changed(&self.outcome(tables)), self.done)
+    }
+}
+
+/// 継手の画面の信号の組。押したときは [`SpliceScreen`] に写して替え、変わった信号だけを書き戻す
+#[derive(Clone, Copy)]
+struct SpliceSignals {
+    inputs: Signal<SpliceInputs>,
+    opened: Signal<Option<Opened>>,
+    keep_saved: Signal<bool>,
+    done: Signal<Option<Done>>,
+    notice: Signal<Option<String>>,
+}
+
+impl SpliceSignals {
+    /// 今の画面の状態（描くときに読む。信号を見張る）
+    fn screen(&self) -> SpliceScreen {
+        SpliceScreen {
+            inputs: self.inputs.read().clone(),
+            opened: self.opened.read().clone(),
+            keep_saved: *self.keep_saved.read(),
+            done: *self.done.read(),
+            notice: self.notice.read().clone(),
+        }
+    }
+
+    /// 押したときに、今の画面の状態を `change` で替えて書き戻す
+    fn change(self, change: impl FnOnce(&mut SpliceScreen)) {
+        let Self {
+            mut inputs,
+            mut opened,
+            mut keep_saved,
+            mut done,
+            mut notice,
+        } = self;
+        let mut screen = SpliceScreen {
+            inputs: inputs.peek().clone(),
+            opened: opened.peek().clone(),
+            keep_saved: *keep_saved.peek(),
+            done: *done.peek(),
+            notice: notice.peek().clone(),
+        };
+        change(&mut screen);
+        if *inputs.peek() != screen.inputs {
+            inputs.set(screen.inputs);
+        }
+        if *opened.peek() != screen.opened {
+            opened.set(screen.opened);
+        }
+        if *keep_saved.peek() != screen.keep_saved {
+            keep_saved.set(screen.keep_saved);
+        }
+        if *done.peek() != screen.done {
+            done.set(screen.done);
+        }
+        if *notice.peek() != screen.notice {
+            notice.set(screen.notice);
+        }
+    }
+}
+
 /// 「リストに足す」（ページの関数）。読めた継手（`outcome.splice`）を継手リストの末尾に足し、足した継手の番号
 /// （1 から）を返す。読めない欄があって継手が無ければ足さずに `None`
 pub fn add_to_list(list: &mut SpliceListState, outcome: &BoltedSpliceOutcome) -> Option<usize> {
@@ -1923,10 +2096,14 @@ fn use_table_requests(outcome: Memo<BoltedSpliceOutcome>, inputs: Signal<SpliceI
 /// 来る。欄を変えるのはどれもページの関数 [`edit`]。標準の継手の表を読み終えたら（読んでいる状態を抜けたら）
 /// [`tables_read`] で埋め直す。
 ///
-/// リストの「開く」で来たときは（アプリの context の [`OpenSlot`] に継手がある）、その継手を [`open`] で欄に入れて
-/// 始め、開いた継手を覚えて、リストにまだあるあいだ（[`Opened::number_in`]）「リストの N 番を書き換える」を
-/// 出す。開いた継手の諸元は、条件・断面・自動入力・フランジ・ウェブの欄を変えるまで、表を読み終えても埋め直さない。
-/// 開けない継手（[`Unopenable`]）は開かず、新しい画面で始める
+/// 見出しの行の説明書のバッジの後に継手リストへのリンク（今の件数）。リストの「開く」で来たときは（アプリの context の
+/// [`OpenSlot`] に継手がある）、その継手を [`open`] で欄に入れて始め、開いた継手を覚えて、リストにまだあるあいだ
+/// （[`Opened::number_in`]）「リストの N 番を書き換える」と、見出しの行の下に前後の継手へ移る並び（[`ListSteps`]。
+/// 移るのも [`open`] で、[`step_in_list`]）を出す。開いた後の継手を書き換えていない（[`Opened::changed`]。リストに
+/// 足した直後は除く）あいだは移れず、隣の継手を開けなければ今の欄のまま知らせを出す。開いた継手の諸元は、条件・
+/// 断面・自動入力・フランジ・ウェブの欄を変えるまで、表を読み終えても埋め直さない。開けない継手（[`Unopenable`]）は
+/// 開かず、新しい画面で始める。根の context に値の置き場があれば（テストの継ぎ目）、開いた継手の後に打った字として
+/// それで始める
 #[component]
 pub(crate) fn BoltedSplicePage() -> Element {
     let opening = use_hook(|| {
@@ -1934,15 +2111,17 @@ pub(crate) fn BoltedSplicePage() -> Element {
             .take()
             .and_then(|item| open(&item).ok())
     });
-    let mut inputs = use_signal(|| match &opening {
-        Some((inputs, _)) => inputs.clone(),
-        None => try_consume_context::<SpliceInputs>().unwrap_or_default(),
+    let mut inputs = use_signal(|| {
+        try_consume_context::<SpliceInputs>()
+            .or_else(|| opening.as_ref().map(|(inputs, _)| inputs.clone()))
+            .unwrap_or_default()
     });
-    let mut opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
+    let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
     let mut keep_saved = use_signal(|| opening.is_some());
     let tables = use_tables();
     let mut list = use_splice_list();
     let mut done = use_signal(|| None::<Done>);
+    let mut notice = use_signal(|| None::<String>);
     let outcome = use_memo(move || {
         BoltedSpliceOutcome::from_opened(&inputs.read(), &tables.read(), opened.read().as_ref())
     });
@@ -1961,6 +2140,7 @@ pub(crate) fn BoltedSplicePage() -> Element {
         }
         edit(&mut inputs.write(), field, value, &tables.peek());
         done.set(None);
+        notice.set(None);
     };
     let can_add = outcome.read().splice.is_some();
     let until = outcome.read().prompt();
@@ -1976,25 +2156,30 @@ pub(crate) fn BoltedSplicePage() -> Element {
             .as_ref()
             .and_then(|state| opened.number_in(state))
     });
+    let signals = SpliceSignals {
+        inputs,
+        opened,
+        keep_saved,
+        done,
+        notice,
+    };
+    let place = list
+        .read()
+        .as_ref()
+        .and_then(|state| signals.screen().place(state, &tables.read()));
+    let onstep = move |step: Step| {
+        if let Some(state) = list.read().as_ref() {
+            signals.change(|screen| screen.step(state, step));
+        }
+    };
     let onadd = move |_| {
         if let Some(state) = list.write().as_mut() {
-            done.set(add_to_list(state, &outcome.read()).map(Done::Added));
+            signals.change(|screen| screen.add(state, &tables.peek()));
         }
     };
     let onrewrite = move |_| {
-        let Some(current) = opened() else {
-            return;
-        };
-        let rewritten = list
-            .write()
-            .as_mut()
-            .and_then(|state| rewrite_in_list(state, &current, &outcome.read()));
-        if let Some(number) = rewritten {
-            let splice = outcome.read().splice.clone();
-            if let Some(splice) = splice {
-                opened.set(Some(Opened::new(current.id, &splice)));
-            }
-            done.set(Some(Done::Rewritten(number)));
+        if let Some(state) = list.write().as_mut() {
+            signals.change(|screen| screen.rewrite(state, &tables.peek()));
         }
     };
     let record = outcome.read().record.clone();
@@ -2029,7 +2214,25 @@ pub(crate) fn BoltedSplicePage() -> Element {
     }
     let can_report = result.solution.is_some();
     rsx! {
-        Page { route: Route::ToolsBoltedSplice {},
+        Page {
+            route: Route::ToolsBoltedSplice {},
+            list: rsx! {
+                ListLink { list: Splice::LIST, to: Route::ToolsBoltedSpliceList {}, count }
+            },
+            steps: rsx! {
+                if let Some(place) = place {
+                    ListSteps {
+                        list: Splice::LIST,
+                        item: Splice::ITEM,
+                        word: "リスト",
+                        number: place.number,
+                        len: place.len,
+                        unsaved: place.unsaved,
+                        notice: notice(),
+                        onstep,
+                    }
+                }
+            },
             Columns {
                 Column {
                     InputGroup {
@@ -2096,12 +2299,10 @@ pub(crate) fn BoltedSplicePage() -> Element {
                                 ListButtons {
                                     list: Splice::LIST,
                                     word: "リスト",
-                                    to: Route::ToolsBoltedSpliceList {},
                                     can_add,
                                     why_not: why_not_add,
                                     rewrite,
                                     done: done(),
-                                    count,
                                     onadd,
                                     onrewrite,
                                 }
