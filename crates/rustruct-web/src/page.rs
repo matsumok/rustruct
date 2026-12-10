@@ -55,38 +55,64 @@ pub(crate) fn SectionPage() -> Element {
 /// 説明書のあるページ（Tool）は、見出しの右に説明書へ移るバッジを置く（`docs/design/README.md`「ツール画面の約束」、
 /// ADR site-0020）。見出しとバッジは一つの文字の流れに置き、バッジは見出しの文字の後に続いて文字の並び（baseline）に揃う。
 /// 見出しが折り返してもその最後の行の後に続き、そこに収まらなければ次の行の頭に回る。
+/// 一覧を持つ Tool は、説明書のバッジの後に同じ形の一覧へのバッジ（`list`）を続け、見出しの行の下に `space-2`
+/// 空けて開いた項目の前後へ移る並び（`steps`）を置く（ADR site-0030）
 #[component]
-pub(crate) fn Page(route: Route, children: Element) -> Element {
+pub(crate) fn Page(
+    route: Route,
+    list: Option<Element>,
+    steps: Option<Element>,
+    children: Element,
+) -> Element {
+    // 見出しは inline で、バッジ（inline-block）が見出しの最後の行に続く。行送りは title。
+    // 見出しとバッジの間は space-3（ひとまとまりの中の空き）。文字の流れでは gap が効かないので、
+    // 親が最後でない子の右に空きを付ける（docs/design/README.md「ツール画面の約束」）。前の子の右に付くので、
+    // バッジが次の行に回ったときは空きは前の行の末尾に残り、バッジは行の頭から始まる
+    let heading = rsx! {
+        div { class: "text-title *:not-last:mr-3",
+            h1 { class: "inline", {route.text().heading} }
+            if let Some(manual) = route.manual() {
+                ManualBadge { to: manual }
+            }
+            {list}
+        }
+    };
     rsx! {
         // 見出しと本文の間は space-7（ページの見出しも一つの区切りなので、セクションの間と同じ。12 では狭く見えた。
         // 2026-10-15、20・28・40 を撮り比べて本人が決めた）
         main { class: "mx-auto flex max-w-page flex-col gap-7 py-7 lg:max-w-page-lg",
-            // 見出しは inline で、バッジ（inline-block）が見出しの最後の行に続く。行送りは title。
-            // 見出しとバッジの間は space-3（ひとまとまりの中の空き）。文字の流れでは gap が効かないので、
-            // 親が最後でない子の右に空きを付ける（docs/design/README.md「ツール画面の約束」）。前の子の右に付くので、
-            // バッジが次の行に回ったときは空きは前の行の末尾に残り、バッジは行の頭から始まる
-            div { class: "text-title *:not-last:mr-3",
-                h1 { class: "inline", {route.text().heading} }
-                if let Some(manual) = route.manual() {
-                    ManualBadge { to: manual }
+            if let Some(steps) = steps {
+                div { class: "flex flex-col gap-2",
+                    {heading}
+                    {steps}
                 }
+            } else {
+                {heading}
             }
             div { class: "text-body", {children} }
         }
     }
 }
 
-/// 説明書へ移るバッジ。文言は「説明書」で、`label` の `ink`。囲みはボタンと同じ `line-strong` の枠と
-/// `radius-8`（角の丸い枠は押せるものの印。ADR site-0020）。左右の空きは Sheet の欄の文字の左と同じ `space-2`。
-/// 読み上げは説明書のページの見出し
+/// 説明書へ移るバッジ。文言は「説明書」、読み上げは説明書のページの見出し（形は [`Badge`]）
 #[component]
 fn ManualBadge(to: Route) -> Element {
     rsx! {
+        Badge { to: to.clone(), label: to.text().heading.to_string(), "説明書" }
+    }
+}
+
+/// 見出しの右の、ほかのページへ移るバッジ（説明書、一覧）。`label` の `ink`。囲みはボタンと同じ `line-strong` の枠と
+/// `radius-8`（角の丸い枠は押せるものの印。ADR site-0020）。左右の空きは Sheet の欄の文字の左と同じ `space-2`。
+/// `label` があれば読み上げの名
+#[component]
+pub(crate) fn Badge(to: Route, label: Option<String>, children: Element) -> Element {
+    rsx! {
         Link {
-            to: to.clone(),
+            to,
             class: "inline-block rounded-8 border border-line-strong px-2 text-label text-ink",
-            "aria-label": to.text().heading,
-            "説明書"
+            "aria-label": label,
+            {children}
         }
     }
 }

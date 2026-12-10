@@ -173,10 +173,21 @@ impl<T: ListTool> ListState<T> {
     /// ので、保存から読み直した一覧（別のタブの変更、読み込み）も読み直す前と同じに比べる
     pub fn number_if_same(&self, id: u32, opened: &T) -> Option<usize> {
         let current = self.list.item(id)?;
-        if saved_form(&current.input) != saved_form(opened) {
+        if !same_saved(&current.input, opened) {
             return None;
         }
         self.list.number(id)
+    }
+
+    /// 開いた項目（id `id`、開いたときの入力 `opened`）の、`step` の向きの隣の項目（今の並び）。開いた項目が一覧に
+    /// もう無いとき（[`Self::number_if_same`] が `None`）と、端の項目のその向きは `None`
+    pub fn neighbour(&self, id: u32, opened: &T, step: Step) -> Option<&Item<T>> {
+        let number = self.number_if_same(id, opened)?;
+        let at = match step {
+            Step::Previous => number.checked_sub(2)?,
+            Step::Next => number,
+        };
+        self.list.items().get(at)
     }
 
     /// 一覧を変える 1 つの入口。変えたら保存する。足した項目と戻した項目と書き換えた項目は、その id を返す
@@ -229,6 +240,21 @@ impl<T: ListTool> ListState<T> {
         }
         None
     }
+}
+
+/// 開いた項目から隣の項目へ移る向き（Tool の画面の「前の…」「次の…」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// 一覧の並びの 1 つ前
+    Previous,
+    /// 一覧の並びの 1 つ後
+    Next,
+}
+
+/// 2 つの入力が保存の形で同じか。保存の形は数を有効数字 15 桁に丸めるので、保存から読み直した入力も読み直す前と
+/// 同じとみる
+pub(crate) fn same_saved<T: ListInput>(a: &T, b: &T) -> bool {
+    saved_form(a) == saved_form(b)
 }
 
 /// 入力の保存の形の値

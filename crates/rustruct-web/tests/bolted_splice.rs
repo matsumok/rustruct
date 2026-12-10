@@ -5,7 +5,8 @@ mod common;
 use charta::{Item, Paint, Pt, Scene};
 use common::markup::{self, elements};
 use common::{
-    Said, assert_in_order, element, flagged_heads, input_groups, paragraphs, said, text_of,
+    Said, assert_in_order, element, flagged_heads, heading_row, input_groups, list_steps,
+    paragraphs, said, step_buttons, text_of,
 };
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput, BeamSpliceSolution};
 use rustruct_calc::bolted_splice::column::{
@@ -26,10 +27,10 @@ use rustruct_types::steel::SteelClass;
 use rustruct_web::{
     BoltedSpliceOutcome, Differs, Dimension, Fetched, FlangeField, ListChange, Opening,
     PRIVATE_TABLES_PATH, STANDARD_TABLE_NAME, SectionKind, SpliceField, SpliceFigure, SpliceInputs,
-    SpliceListState, SpliceSolution, TableState, TableStatus, WebField, add_to_list, edit,
+    SpliceListState, SpliceSolution, Step, TableState, TableStatus, WebField, add_to_list, edit,
     grade_symbol, kind_symbol, list_json, member_symbol, member_tables, open, origin_label,
     read_list, read_response, render_path, render_path_with, rewrite_in_list, size_symbol,
-    standard_differs, table_path, tables_read,
+    standard_differs, step_in_list, table_path, tables_read,
 };
 
 /// `/tools` の分野の見出しは一覧の順（RC・Steel・Mechanics）で、Tool の無い分野（Timber・Dynamics）は出ない
@@ -952,7 +953,7 @@ fn a_hand_edit_turns_auto_off_and_turning_it_on_again_restores_the_standard() {
     assert_ne!(solution, beam::evaluate(&beam::check(&input).unwrap()));
     assert_eq!(
         text_of(&joint_result(|i| type_in(i, outer, "22"))),
-        "継手H-400×200×8×13　S10T M20入れた継手（検定）リストに足す継手リスト計算書"
+        "継手H-400×200×8×13　S10T M20入れた継手（検定）リストに足す計算書"
     );
     // オフの間は断面を変えても埋め直さない
     type_in(&mut inputs, SpliceField::RolledSection, "H-600×200×11×17");
@@ -4002,4 +4003,139 @@ fn the_manual_quotes_the_warnings_as_the_screen_does() {
     for text in warnings.iter().map(String::as_str).chain(tails) {
         assert!(shown.contains(text), "警告「{text}」が無い");
     }
+}
+
+// ---- 見出しの行の継手リストへのリンクと、開いた継手の前後へ移る（Issue #290）
+
+/// 継手リストへのリンク（今の件数）は画面の上の見出しの行に、見出しと説明書のバッジの後にあり、結果の「継手」の
+/// ボタンの組には無い
+#[test]
+fn the_link_to_the_list_sits_in_the_heading_row() {
+    let list = screen_list();
+    let html = render_path_with(SPLICE_PATH, list.list().clone());
+    let heading = heading_row(&html);
+    assert_in_order(
+        &text_of(heading),
+        &["高力ボルト継手", "説明書", "継手リスト（3）"],
+    );
+    assert!(
+        heading.contains("href=\"/tools/bolted-splice/list\""),
+        "{heading}"
+    );
+    let main = text_of(element(&html, "main"));
+    assert_eq!(main.matches("継手リスト").count(), 1, "{main}");
+}
+
+/// リストの 3 つの継手のどれかを開くと、「前の継手」「N / 3」「次の継手」が出る。1 つ目では前、3 つ目では次が
+/// 押せない
+#[test]
+fn an_opened_splice_shows_its_place_and_the_steps_to_its_neighbours() {
+    let list = screen_list();
+    for (at, splice) in list.list().items().iter().enumerate() {
+        let html = render_path_with(SPLICE_PATH, (list.clone(), Opening(splice.clone())));
+        let steps = list_steps(&html).expect("前後へ移る並び");
+        assert!(
+            text_of(steps).contains(&format!("{} / 3", at + 1)),
+            "{steps}"
+        );
+        assert_eq!(
+            step_buttons(&html),
+            [
+                ("前の継手".to_string(), at > 0),
+                ("次の継手".to_string(), at < 2)
+            ],
+            "{at}"
+        );
+    }
+}
+
+/// リストから開いていない画面には、前後へ移る並びも位置も無い
+#[test]
+fn a_splice_screen_not_opened_from_the_list_has_no_steps() {
+    for html in [
+        render_path(SPLICE_PATH),
+        render_path_with(SPLICE_PATH, screen_list()),
+    ] {
+        assert_eq!(list_steps(&html), None);
+        assert_eq!(step_buttons(&html), []);
+    }
+}
+
+/// 前・次へ移ると、リストの「開く」と同じにその継手の欄（と結果）と開いた継手に替わる。端の向きには移らない。
+/// 移った先の画面は、その継手の欄（柱継手の 3 番は部材が柱）
+#[test]
+fn stepping_opens_the_neighbouring_splice_as_the_list_does() {
+    let list = screen_list();
+    let items = list.list().items();
+    let (_, second) = open(&items[1]).expect("開ける");
+    let next = step_in_list(&list, &second, Step::Next).expect("次がある");
+    assert_eq!(next, Ok(open(&items[2]).expect("開ける")));
+    let previous = step_in_list(&list, &second, Step::Previous).expect("前がある");
+    assert_eq!(previous, Ok(open(&items[0]).expect("開ける")));
+    let (_, first) = open(&items[0]).expect("開ける");
+    assert_eq!(step_in_list(&list, &first, Step::Previous), None);
+    let (_, third) = open(&items[2]).expect("開ける");
+    assert_eq!(step_in_list(&list, &third, Step::Next), None);
+    let html = render_path_with(SPLICE_PATH, (list.clone(), Opening(items[2].clone())));
+    let main = element(&html, "main");
+    assert_eq!(pressed(main)[0], "柱");
+    assert_in_order(&text_of(main), &["3 / 3", "リストの 3 番を書き換える"]);
+}
+
+/// 開いた後に欄を替えて書き換えていないと、前・次のボタンはどちらも押せず、わけを添える。書き換えると（開いた継手が
+/// 今の継手になると）また押せる
+#[test]
+fn an_unsaved_change_holds_the_splice_steps_until_it_is_rewritten() {
+    let mut list = screen_list();
+    let second = list.list().items()[1].clone();
+    let (mut edited, opened) = open(&second).expect("開ける");
+    type_in(&mut edited, SpliceField::ShortMoment, "150");
+    let html = render_path_with(
+        SPLICE_PATH,
+        (list.clone(), (Opening(second.clone()), edited.clone())),
+    );
+    assert_eq!(
+        step_buttons(&html),
+        [
+            ("前の継手".to_string(), false),
+            ("次の継手".to_string(), false)
+        ]
+    );
+    let steps = list_steps(&html).expect("前後へ移る並び");
+    assert!(
+        text_of(steps).contains("書き換えるかリストに足してから移る"),
+        "{steps}"
+    );
+    let outcome = BoltedSpliceOutcome::from_opened(&edited, &TableState::default(), Some(&opened));
+    assert_eq!(rewrite_in_list(&mut list, &opened, &outcome), Some(2));
+    let rewritten = list.list().items()[1].clone();
+    let html = render_path_with(SPLICE_PATH, (list, (Opening(rewritten), edited)));
+    assert_eq!(
+        step_buttons(&html),
+        [
+            ("前の継手".to_string(), true),
+            ("次の継手".to_string(), true)
+        ]
+    );
+    assert!(
+        !text_of(element(&html, "main")).contains("書き換えるか"),
+        "{html}"
+    );
+}
+
+/// 隣の継手が画面で開けない（選べない呼び径）ときは開かず、リストの「開く」と同じわけ
+#[test]
+fn a_neighbouring_splice_the_screen_cannot_open_is_not_opened() {
+    let mut list = screen_list();
+    let mut other = list.list().items()[0].clone();
+    other.input.bolt.size = BoltSize::M24;
+    list.change(ListChange::Add(Box::new(other)));
+    let (_, third) = open(&list.list().items()[2]).expect("開ける");
+    let why = step_in_list(&list, &third, Step::Next)
+        .expect("次がある")
+        .expect_err("開けない");
+    assert_eq!(
+        why.to_string(),
+        "開けない（呼び径: M16・M20・M22 から選ぶ）"
+    );
 }

@@ -7,16 +7,16 @@
 
 mod common;
 use common::markup::{self, elements};
-use common::{assert_in_order, element, text_of};
+use common::{assert_in_order, element, heading_row, list_steps, step_buttons, text_of};
 use rustruct_calc::beam_shear::evaluate;
 use rustruct_types::beam_shear::{BeamBarKind, BeamInput};
 use rustruct_types::list::Item;
 use rustruct_types::quantity::Force;
 use rustruct_web::{
     BeamField, BeamInputs, BeamOutcome, CaseListState, ImportStep, ListChange, Opening, Picked,
-    add_case, beam_kind_symbol, edit_beam, export_file_name, import, list_json, open_case,
+    Step, add_case, beam_kind_symbol, edit_beam, export_file_name, import, list_json, open_case,
     render_beam_report, render_case_list_report, render_path, render_path_with, restored_inputs,
-    rewrite_case, saved_input_json,
+    rewrite_case, saved_input_json, step_case,
 };
 
 const PATH: &str = "/tools/beam-shear/list";
@@ -279,15 +279,14 @@ fn button(text: &str, primary: bool) -> (String, bool) {
     (text.to_string(), primary)
 }
 
-/// 画面の結果の下に「一覧に足す」が主ボタンで、案の一覧へのリンクに今の件数。値に読めない欄があれば使えず、わけを
-/// 添える
+/// 画面の結果の下に「一覧に足す」が主ボタンで、すぐ後に「計算書」（案の一覧へのリンクは見出しの行に移した。
+/// Issue #290）。値に読めない欄があれば使えず、わけを添える
 #[test]
-fn the_screen_offers_adding_to_the_list_with_its_count() {
+fn the_screen_offers_adding_to_the_list() {
     let html = render_path_with(TOOL_PATH, three());
     assert_eq!(case_buttons(&html), [button("一覧に足す", true)]);
     let text = text_of(element(&html, "main"));
-    assert_in_order(&text, &["検定値", "一覧に足す", "案の一覧（3）", "計算書"]);
-    assert!(html.contains("href=\"/tools/beam-shear/list\""), "{html}");
+    assert_in_order(&text, &["検定値", "一覧に足す計算書"]);
     let unreadable = render_path_with(TOOL_PATH, inputs(|i| i.set(BeamField::Width, "abc")));
     assert!(
         text_of(element(&unreadable, "main")).contains("読めない欄があるので足せない"),
@@ -590,5 +589,146 @@ fn an_earlier_spr_case_with_d16_does_not_open() {
     assert_eq!(
         why.to_string(),
         "開けない（あばら筋の呼び径「D16」は選べない）"
+    );
+}
+
+// ---- 見出しの行の一覧へのリンクと、開いた案の前後へ移る（Issue #290）
+
+/// 案の一覧へのリンク（今の件数）は画面の上の見出しの行に、見出しと説明書のバッジの後にあり、結果の下のボタンの
+/// 組には無い。SSG（件数がまだ無い）は数を出さない
+#[test]
+fn the_link_to_the_list_sits_in_the_heading_row_with_its_count() {
+    let html = render_path_with(TOOL_PATH, three());
+    let heading = heading_row(&html);
+    assert_in_order(
+        &text_of(heading),
+        &["梁のせん断保証設計", "説明書", "案の一覧（3）"],
+    );
+    assert!(
+        heading.contains("href=\"/tools/beam-shear/list\""),
+        "{heading}"
+    );
+    let main = text_of(element(&html, "main"));
+    assert_eq!(main.matches("案の一覧（3）").count(), 1, "{main}");
+    assert!(main.contains("一覧に足す計算書"), "{main}");
+    let ssg = render_path(TOOL_PATH);
+    assert!(text_of(heading_row(&ssg)).ends_with("案の一覧"), "{ssg}");
+}
+
+/// 一覧の 3 つの案のどれかを開くと、「前の案」「N / 3」「次の案」が出る。1 つ目では前、3 つ目では次が押せない
+#[test]
+fn an_opened_case_shows_its_place_and_the_steps_to_its_neighbours() {
+    let list = three();
+    for (at, item) in list.list().items().iter().enumerate() {
+        let html = render_path_with(TOOL_PATH, (list.clone(), Opening(item.clone())));
+        let steps = list_steps(&html).expect("前後へ移る並び");
+        assert!(
+            text_of(steps).contains(&format!("{} / 3", at + 1)),
+            "{steps}"
+        );
+        assert_eq!(
+            step_buttons(&html),
+            [
+                ("前の案".to_string(), at > 0),
+                ("次の案".to_string(), at < 2)
+            ],
+            "{at}"
+        );
+    }
+}
+
+/// 一覧から開いていない画面には、前後へ移る並びも位置も無い
+#[test]
+fn a_screen_not_opened_from_the_list_has_no_steps() {
+    for html in [render_path(TOOL_PATH), render_path_with(TOOL_PATH, three())] {
+        assert_eq!(list_steps(&html), None);
+        assert_eq!(step_buttons(&html), []);
+    }
+}
+
+/// 前・次へ移ると、一覧の「開く」と同じにその案の欄（と結果）と開いた案に替わる。端の向きには移らない。移った先の
+/// 画面は、その案の名称と検定値
+#[test]
+fn stepping_opens_the_neighbouring_case_as_the_list_does() {
+    let list = three();
+    let items = list.list().items();
+    let (_, second) = open_case(&items[1]).expect("開ける");
+    let next = step_case(&list, &second, Step::Next).expect("次がある");
+    assert_eq!(next, Ok(open_case(&items[2]).expect("開ける")));
+    let previous = step_case(&list, &second, Step::Previous).expect("前がある");
+    assert_eq!(previous, Ok(open_case(&items[0]).expect("開ける")));
+    let (_, first) = open_case(&items[0]).expect("開ける");
+    assert_eq!(step_case(&list, &first, Step::Previous), None);
+    let (inputs, third) = open_case(&items[2]).expect("開ける");
+    assert_eq!(step_case(&list, &third, Step::Next), None);
+    let html = render_path_with(TOOL_PATH, (list.clone(), Opening(items[2].clone())));
+    assert_eq!(
+        markup::count_tags(&html, "input", &[("aria-label", "名称"), ("value", "E")]),
+        1,
+        "{html}"
+    );
+    let ratio = BeamOutcome::from_inputs(&inputs).ratio_text();
+    assert!(
+        text_of(element(&html, "main")).contains(&ratio),
+        "{ratio}: {html}"
+    );
+}
+
+/// 開いた後に欄（名称も）を替えて書き換えていないと、前・次のボタンはどちらも押せず、わけを添える。書き換えると
+/// （開いた案が今の入力になると）また押せる
+#[test]
+fn an_unsaved_change_holds_the_steps_until_it_is_rewritten() {
+    let mut list = three();
+    let second = list.list().items()[1].clone();
+    let (opened_inputs, opened) = open_case(&second).expect("開ける");
+    let held = [("前の案".to_string(), false), ("次の案".to_string(), false)];
+    let edits: [fn(&mut BeamInputs); 2] = [
+        |i| i.set(BeamField::Qo, "1000"),
+        |i| i.set(BeamField::Name, "B2"),
+    ];
+    for edit in edits {
+        let mut edited = opened_inputs.clone();
+        edit(&mut edited);
+        let html = render_path_with(TOOL_PATH, (list.clone(), (Opening(second.clone()), edited)));
+        assert_eq!(step_buttons(&html), held);
+        let steps = list_steps(&html).expect("前後へ移る並び");
+        assert!(
+            text_of(steps).contains("書き換えるか一覧に足してから移る"),
+            "{steps}"
+        );
+    }
+    let mut edited = opened_inputs.clone();
+    edited.set(BeamField::Qo, "1000");
+    assert_eq!(
+        rewrite_case(&mut list, &opened, &BeamOutcome::from_inputs(&edited)),
+        Some(2)
+    );
+    let rewritten = list.list().items()[1].clone();
+    let html = render_path_with(TOOL_PATH, (list, (Opening(rewritten), edited)));
+    assert_eq!(
+        step_buttons(&html),
+        [("前の案".to_string(), true), ("次の案".to_string(), true)]
+    );
+    assert!(
+        !text_of(element(&html, "main")).contains("書き換えるか"),
+        "{html}"
+    );
+}
+
+/// 隣の案が画面で開けない（選べない種類）ときは開かず、一覧の「開く」と同じわけ
+#[test]
+fn a_neighbour_the_screen_cannot_open_is_not_opened() {
+    let mut list = three();
+    let mut other = BeamInput::from_item(&list.list().items()[0]);
+    other.name = "X".into();
+    other.stirrups.kind = BeamBarKind::Spr685;
+    list.change(ListChange::Add(Box::new(other.into_item())));
+    let (_, third) = open_case(&list.list().items()[2]).expect("開ける");
+    let why = step_case(&list, &third, Step::Next)
+        .expect("次がある")
+        .expect_err("開けない");
+    assert_eq!(
+        why.to_string(),
+        "開けない（あばら筋の種類「SPR685」は選べない）"
     );
 }

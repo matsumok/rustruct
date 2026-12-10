@@ -1,7 +1,8 @@
 //! 案の一覧（`/tools/beam-shear/list`、ADR beam-shear-0005）。梁のせん断保証設計の画面の「一覧に足す」で並べた案
 //! の一覧。言葉は `docs/tools/beam-shear/GLOSSARY.md`「案の一覧」。状態・保存・書き出しと読み込み・行の操作と行の
 //! Sheet・開いて書き換えるのはどの Tool も同じ一覧の仕組み（[`crate::list`]、ADR site-0029）で、ここは案の言葉と、
-//! 行の検定値のセル、表「案の諸元と検定値」、案の一覧の計算書の中身、画面の「一覧に足す」のボタンを持つ。
+//! 行の検定値のセル、表「案の諸元と検定値」、案の一覧の計算書の中身、画面の「一覧に足す」のボタンと、見出しの行の
+//! 案の一覧へのリンクと開いた案の前後へ移る並びを持つ。
 //!
 //! 案の名称は画面の名称の欄で、一覧では行の名称に持つ（`BeamInput::into_item`・`from_item`）。判定・検定値は保存せず、描くたびに確かめの入口と計算核（`evaluate`）で求める（導出できる値は保存しない）。
 
@@ -18,9 +19,10 @@ use super::report::ReportBody;
 use super::{BeamField, BeamInputs, BeamOutcome, field_text as number, inputs_of, ratio_text};
 use crate::Route;
 use crate::list::view::{
-    Done, ListButtons, ListPage, RowCells, ToolRows, list_report, use_list_page,
+    Done, ListButtons, ListLink, ListPage, ListSteps, RowCells, ToolRows, list_report, step_name,
+    use_list_page,
 };
-use crate::list::{ListChange, ListState, ListTool, use_list};
+use crate::list::{ListChange, ListState, ListTool, Step, same_saved, use_list};
 use crate::page::Page;
 use crate::report::{Layer, use_report_layer};
 use crate::sheet::{RowColumn, RowSheetName, RowWidth};
@@ -41,19 +43,23 @@ impl ListTool for BeamInput {
 /// 案の一覧の状態
 pub type CaseListState = ListState<BeamInput>;
 
-/// 一覧の「開く」で開いた案: 一覧の id と、開いたときの入力（名称は空。比べるのは保存の形で、名称は比べない）
+/// 一覧の「開く」で開いた案: 一覧の id と、開いたときの名称（前後の空白を落とす。欄を読むときと同じ）と入力（名称は
+/// 空。一覧の行と比べるのは保存の形で、名称は比べない）
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaseOpened {
     /// 一覧の id
     pub id: u32,
+    name: String,
     saved: Box<BeamInput>,
 }
 
 impl CaseOpened {
-    fn new(id: u32, saved: &BeamInput) -> Self {
+    /// 一覧の案 `item` を開いた
+    fn of(item: &Item<BeamInput>) -> Self {
         Self {
-            id,
-            saved: Box::new(saved.clone()),
+            id: item.id,
+            name: item.fields.name.trim().to_string(),
+            saved: Box::new(item.input.clone()),
         }
     }
 
@@ -62,6 +68,15 @@ impl CaseOpened {
     /// id が別の案に付いていれば（別のタブで消して足したか、読み込んだ）`None`
     pub fn number_in(&self, list: &CaseListState) -> Option<usize> {
         list.number_if_same(self.id, &self.saved)
+    }
+
+    /// 今の入力（`outcome`）が、開いた案（開いたか書き換えたときの名称と入力）から変わったか。入力は保存の形で比べる。
+    /// 値に読めない欄があれば変わったとみる
+    pub fn changed(&self, outcome: &BeamOutcome) -> bool {
+        outcome.input().is_none_or(|input| {
+            let item = input.clone().into_item();
+            item.fields.name != self.name || !same_saved(&item.input, &self.saved)
+        })
     }
 }
 
@@ -89,7 +104,19 @@ impl std::fmt::Display for CaseUnopenable {
 /// 案は開かない（[`CaseUnopenable`]）
 pub fn open_case(item: &Item<BeamInput>) -> Result<(BeamInputs, CaseOpened), CaseUnopenable> {
     let inputs = inputs_of(&BeamInput::from_item(item))?;
-    Ok((inputs, CaseOpened::new(item.id, &item.input)))
+    Ok((inputs, CaseOpened::of(item)))
+}
+
+/// 「前の案」「次の案」（ページの関数）。開いた案（`opened`）の一覧の今の並びの隣の案を、「開く」と同じ
+/// [`open_case`] で開く。開いた案が一覧にもう無いか（[`CaseOpened::number_in`]）、端の案のその向きは `None`。
+/// 画面で選べない種類・呼び名の案は開かない（[`CaseUnopenable`]）
+pub fn step_case(
+    list: &CaseListState,
+    opened: &CaseOpened,
+    step: Step,
+) -> Option<Result<(BeamInputs, CaseOpened), CaseUnopenable>> {
+    list.neighbour(opened.id, &opened.saved, step)
+        .map(open_case)
 }
 
 /// 「一覧に足す」（ページの関数）。値に読めた入力（`outcome.input`。名称は行の名称へ）を一覧の末尾に足し、足した
@@ -435,12 +462,11 @@ fn ListReportPreview(items: Vec<Item<BeamInput>>, printed: String) -> Element {
     }
 }
 
-/// 画面の結果の下の、「一覧に足す」のボタンと、その下の一言、案の一覧へのリンク。主ボタンは `ink` の塗りに `on-ink`
-/// の文字、枠のボタンは `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の案を開いていれば（`opened`
-/// が一覧にまだある）、「一覧の 3 番を書き換える」を前に置いて主ボタンにし、「一覧に足す」は枠のボタンにする。値に
-/// 読めない欄があればどちらも使えず、「読めない欄があるので足せない」。押した後は、次に入力を変えるまで「案の一覧の
-/// 4 番に足した」か「案の一覧の 3 番を書き換えた」（`done`）。リンクの数は今の件数で、WASM が起きる前は数を出さない。
-/// 部品は継手の画面と共通（[`ListButtons`]、ADR site-0026）
+/// 画面の結果の下の、「一覧に足す」のボタンと、その下の一言。主ボタンは `ink` の塗りに `on-ink` の文字、枠のボタンは
+/// `paper` の地に `line-strong` の枠で、どちらも `radius-8`。一覧の案を開いていれば（`opened` が一覧にまだある）、
+/// 「一覧の 3 番を書き換える」を前に置いて主ボタンにし、「一覧に足す」は枠のボタンにする。値に読めない欄があれば
+/// どちらも使えず、「読めない欄があるので足せない」。押した後は、次に入力を変えるまで「案の一覧の 4 番に足した」か
+/// 「案の一覧の 3 番を書き換えた」（`done`）。部品は継手の画面と共通（[`ListButtons`]、ADR site-0026）
 #[component]
 pub(super) fn CaseButtons(
     outcome: Memo<BeamOutcome>,
@@ -451,7 +477,6 @@ pub(super) fn CaseButtons(
     let mut opened = opened;
     let mut done = done;
     let can_add = outcome.read().input().is_some();
-    let count = list.read().as_ref().map(CaseListState::len);
     let rewrite = opened.read().as_ref().and_then(|opened| {
         list.read()
             .as_ref()
@@ -473,7 +498,10 @@ pub(super) fn CaseButtons(
         if let Some(number) = rewritten {
             let input = outcome.read().input().cloned();
             if let Some(input) = input {
-                opened.set(Some(CaseOpened::new(current.id, &input.into_item().input)));
+                opened.set(Some(CaseOpened::of(&Item {
+                    id: current.id,
+                    ..input.into_item()
+                })));
             }
             done.set(Some(Done::Rewritten(number)));
         }
@@ -482,14 +510,78 @@ pub(super) fn CaseButtons(
         ListButtons {
             list: BeamInput::LIST,
             word: "一覧",
-            to: Route::ToolsBeamShearList {},
             can_add,
             why_not: "読めない欄があるので足せない",
             rewrite,
             done: done(),
-            count,
             onadd,
             onrewrite,
+        }
+    }
+}
+
+/// 見出しの行の、案の一覧へのリンク。数は今の件数で、WASM が起きる前は数を出さない（[`ListLink`]）
+#[component]
+pub(super) fn CaseListLink() -> Element {
+    let list = use_list::<BeamInput>();
+    let count = list.read().as_ref().map(CaseListState::len);
+    rsx! {
+        ListLink { list: BeamInput::LIST, to: Route::ToolsBeamShearList {}, count }
+    }
+}
+
+/// 見出しの行の下の、開いた案の前後へ移る並び（[`ListSteps`]）。一覧の「開く」で来ていて、開いた案が一覧にまだある
+/// ときだけ出す。開いた後の入力を書き換えていない（[`CaseOpened::changed`]。一覧に足した直後は `done` があるので
+/// 除く）あいだは移れない。移ると [`step_case`] で開いた案の欄（`inputs`）と開いた案（`opened`）を替える。隣の案を
+/// 開けなければ、今の入力のまま知らせ（`notice`。「次の案は開けない（…）」）を出す。知らせは次に入力を変えるまで
+#[component]
+pub(super) fn CaseSteps(
+    inputs: Signal<BeamInputs>,
+    outcome: Memo<BeamOutcome>,
+    opened: Signal<Option<CaseOpened>>,
+    done: Signal<Option<Done>>,
+    notice: Signal<Option<String>>,
+) -> Element {
+    let list = use_list::<BeamInput>();
+    let (mut inputs, mut opened, mut notice) = (inputs, opened, notice);
+    let Some(current) = opened() else {
+        return rsx! {};
+    };
+    let place = list
+        .read()
+        .as_ref()
+        .and_then(|state| current.number_in(state).map(|number| (number, state.len())));
+    let Some((number, len)) = place else {
+        return rsx! {};
+    };
+    let unsaved = done().is_none() && current.changed(&outcome.read());
+    let onstep = move |step: Step| {
+        let moved = list
+            .read()
+            .as_ref()
+            .and_then(|state| step_case(state, &current, step));
+        match moved {
+            Some(Ok((next, next_opened))) => {
+                inputs.set(next);
+                opened.set(Some(next_opened));
+                notice.set(None);
+            }
+            Some(Err(why)) => {
+                notice.set(Some(format!("{}は{why}", step_name(BeamInput::ITEM, step))));
+            }
+            None => {}
+        }
+    };
+    rsx! {
+        ListSteps {
+            list: BeamInput::LIST,
+            item: BeamInput::ITEM,
+            word: "一覧",
+            number,
+            len,
+            unsaved,
+            notice: notice(),
+            onstep,
         }
     }
 }
