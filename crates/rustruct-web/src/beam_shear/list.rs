@@ -3,8 +3,7 @@
 //! Sheet・開いて書き換えるのはどの Tool も同じ一覧の仕組み（[`crate::list`]、ADR site-0029）で、ここは案の言葉と、
 //! 行の検定値のセル、表「案の諸元と検定値」、案の一覧の計算書の中身、画面の「一覧に足す」のボタンを持つ。
 //!
-//! 案の名称は画面の名称の欄で、一覧では行の名称に持つ（`BeamInput::into_item`・`from_item`）。判定・検定値・
-//! 適用式は保存せず、描くたびに確かめの入口と計算核（`evaluate`）で求める（導出できる値は保存しない）。
+//! 案の名称は画面の名称の欄で、一覧では行の名称に持つ（`BeamInput::into_item`・`from_item`）。判定・検定値は保存せず、描くたびに確かめの入口と計算核（`evaluate`）で求める（導出できる値は保存しない）。
 
 use std::rc::Rc;
 
@@ -124,18 +123,17 @@ fn evaluation_of(input: &BeamInput) -> Option<Evaluation> {
     input.check().ok().map(|beam| evaluate(&beam))
 }
 
-/// 主筋の字: 上端と下端の 2 行で、それぞれ本数と呼び名と種類（「上端 4+2-D25 SD390」。2 段目が 0 なら
-/// 「下端 4-D25 SD390」）。計算書の配筋の文字（「上端 6-D25（1 段目 4・2 段目 2）SD390」）と同じく部位・本数-呼び名・
-/// 種類の順で、段の内訳を「1 段目+2 段目」に詰める。表は中身の幅で組むので、行の中では折れない
+/// 主筋の字: 上端と下端の 2 行で、それぞれ 1 段目と 2 段目の本数を「/」でつないで呼び名を付ける（「上端 4/2-D25」。
+/// 2 段目が 0 なら「下端 4-D25」）。種類は書かない（計算書の配筋の文字は種類を書く）。表は中身の幅で組むので、
+/// 行の中では折れない
 fn main_bars_text(input: &BeamInput) -> String {
     let main = &input.main_bars;
     let bar = main.designation.name();
-    let kind = main.kind.symbol();
     let end = |name: &str, first: f64, second: f64| {
         if second == 0.0 {
-            format!("{name} {}-{bar} {kind}", number(first))
+            format!("{name} {}-{bar}", number(first))
         } else {
-            format!("{name} {}+{}-{bar} {kind}", number(first), number(second))
+            format!("{name} {}/{}-{bar}", number(first), number(second))
         }
     };
     format!(
@@ -164,8 +162,8 @@ fn case_columns() -> Vec<TableColumn> {
         TableColumn::name("名称"),
         TableColumn::name("判定"),
         TableColumn::number("検定値"),
-        TableColumn::name("適用式"),
         TableColumn::name("b×D").unit("mm"),
+        TableColumn::number("L").unit("mm"),
         TableColumn::number("Fc").unit("N/mm²"),
         TableColumn::name("主筋"),
         TableColumn::name("あばら筋"),
@@ -173,7 +171,7 @@ fn case_columns() -> Vec<TableColumn> {
     ]
 }
 
-/// 表「案の諸元と検定値」の 1 行。判定・検定値・適用式は計算核の値（検定値は画面と同じ字、`rounding::RATIO`）で、
+/// 表「案の諸元と検定値」の 1 行。判定・検定値は計算核の値（検定値は画面と同じ字、`rounding::RATIO`）で、
 /// 範囲の外の欄のある案は「—」
 fn case_row(number_in_list: usize, item: &Item<BeamInput>) -> Vec<Cell> {
     let input = &item.input;
@@ -183,16 +181,13 @@ fn case_row(number_in_list: usize, item: &Item<BeamInput>) -> Vec<Cell> {
         item.fields.name.clone().into(),
         Cell::Verdict(evaluation.as_ref().map(|e| e.judgement().passes())),
         evaluation.as_ref().map(|e| ratio_text(e.ratio())).into(),
-        evaluation
-            .as_ref()
-            .map(|e| e.formula().name().to_string())
-            .into(),
         format!(
             "{}×{}",
             number(input.b.as_mm()),
             number(input.depth.as_mm())
         )
         .into(),
+        number(input.span.as_mm()).into(),
         number(input.fc.as_n_per_mm2()).into(),
         main_bars_text(input).into(),
         stirrups_text(input).into(),
@@ -203,9 +198,9 @@ fn case_row(number_in_list: usize, item: &Item<BeamInput>) -> Vec<Cell> {
 /// 表「案の諸元と検定値」の全部の列（画面）
 const ALL_COLUMNS: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-/// 表「案の諸元と検定値」の、案の一覧の計算書で 2 つに分ける列。番号・名称と判定・検定値・適用式・備考、番号・名称と
-/// b×D・Fc・主筋・あばら筋
-const REPORT_HALVES: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 9], &[0, 1, 5, 6, 7, 8]];
+/// 表「案の諸元と検定値」の、案の一覧の計算書で 2 つに分ける列。番号・名称と判定・検定値・備考、番号・名称と
+/// b×D・L・Fc・主筋・あばら筋
+const REPORT_HALVES: [&[usize]; 2] = [&[0, 1, 2, 3, 9], &[0, 1, 4, 5, 6, 7, 8]];
 
 /// 表の列とセルの行から、番号 `at` の列だけを抜いた列とセルの行
 fn pick(
@@ -262,8 +257,8 @@ fn CaseTable(items: Vec<Item<BeamInput>>, report: bool) -> Element {
                 }
             }
             Notes {
-                li { "判定・検定値・適用式は開くたびに計算する。範囲の外の欄のある案は「—」" }
-                li { "主筋は 1 段目+2 段目の本数" }
+                li { "判定・検定値は開くたびに計算する。範囲の外の欄のある案は「—」" }
+                li { "主筋は 1 段目/2 段目の本数" }
                 for reason in unread {
                     li { class: "text-ng", {reason} }
                 }

@@ -83,22 +83,15 @@ fn table_rows(html: &str, caption: &str) -> Vec<Vec<String>> {
 
 const TABLE: &str = "案の諸元と検定値";
 
-/// 表の行ごとの名称・判定・検定値・適用式
-fn verdicts(html: &str) -> Vec<[String; 4]> {
+/// 表の行ごとの名称・判定・検定値
+fn verdicts(html: &str) -> Vec<[String; 3]> {
     table_rows(html, TABLE)
         .into_iter()
-        .map(|row| {
-            [
-                row[1].clone(),
-                row[2].clone(),
-                row[3].clone(),
-                row[4].clone(),
-            ]
-        })
+        .map(|row| [row[1].clone(), row[2].clone(), row[3].clone()])
         .collect()
 }
 
-fn strings(rows: &[[&str; 4]]) -> Vec<[String; 4]> {
+fn strings(rows: &[[&str; 3]]) -> Vec<[String; 3]> {
     rows.iter().map(|row| row.map(str::to_string)).collect()
 }
 
@@ -106,24 +99,25 @@ fn strings(rows: &[[&str; 4]]) -> Vec<[String; 4]> {
 /// 0.2974029264351359 で OK。検定値の字は画面の検定値と同じ規則（`rounding::RATIO`、小数 3 桁に +∞ の向きへ
 /// 切り上げ）で、B は 0.298
 #[test]
-fn adding_a_b_and_e_lists_three_rows_with_their_judgement_ratio_and_formula() {
+fn adding_a_b_and_e_lists_three_rows_with_their_judgement_and_ratio() {
     let html = render_path_with(PATH, three());
     assert_eq!(
         verdicts(&html),
         strings(&[
-            ["A", "OK", "0.523", "トラス・アーチの式"],
-            ["B", "OK", "0.298", "塑性理論の式（SPR）"],
-            ["E", "NG", "-0.329", "トラス・アーチの式"],
+            ["A", "OK", "0.523"],
+            ["B", "OK", "0.298"],
+            ["E", "NG", "-0.329"],
         ])
     );
     let rows = table_rows(&html, TABLE);
     assert_eq!(rows[0][0], "1");
     assert_eq!(
-        rows[0][5..],
+        rows[0][4..],
         [
             "500×800",
+            "6000",
             "36",
-            "上端 4+2-D25 SD390下端 4-D25 SD390",
+            "上端 4/2-D25下端 4-D25",
             "2-D13@100 SD295",
             ""
         ]
@@ -146,7 +140,7 @@ fn the_table_judgement_and_ratio_are_the_screen_ones_for_the_same_input() {
     }
 }
 
-/// 範囲の外の欄のある案（b が 0）も足せ、表の判定・検定値・適用式は「—」、行の検定値のセルは「—」と理由。
+/// 範囲の外の欄のある案（b が 0）も足せ、表の判定・検定値は「—」、行の検定値のセルは「—」と理由。
 /// 値に読めない字の欄（「読めない欄」）とは言葉を分けて「範囲の外の欄」
 #[test]
 fn a_case_out_of_range_is_listed_with_dashes() {
@@ -158,7 +152,7 @@ fn a_case_out_of_range_is_listed_with_dashes() {
     assert!(zero.evaluation.is_none());
     assert_eq!(add_case(&mut list, &zero), Some(4));
     let html = render_path_with(PATH, list.clone());
-    assert_eq!(verdicts(&html)[3], ["Z", "—", "—", "—"].map(str::to_string));
+    assert_eq!(verdicts(&html)[3], ["Z", "—", "—"].map(str::to_string));
     assert_eq!(
         sheet_ratios(&html)[3],
         "—範囲の外の欄があるので計算できない"
@@ -511,11 +505,12 @@ fn the_print_puts_the_table_then_only_the_detailed_cases_reports() {
     assert_eq!(
         heads,
         [
-            vec!["番号", "名称", "判定", "検定値", "適用式", "備考"],
+            vec!["番号", "名称", "判定", "検定値", "備考"],
             vec![
                 "番号",
                 "名称",
                 "b×D（mm）",
+                "L（mm）",
                 "Fc（N/mm²）",
                 "主筋",
                 "あばら筋"
