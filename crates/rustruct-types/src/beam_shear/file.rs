@@ -11,6 +11,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::table::StirrupTable;
 use super::{
     BeamBarKind, BeamInput, Ends, Layers, MainBars, SlabBars, Spr, StirrupBar, Stirrups, Ulbon,
 };
@@ -249,9 +250,11 @@ fn stirrup_bar(name: &str) -> Result<StirrupBar, BeamError> {
 fn stirrup_bar_of_kind(kind: BeamBarKind, name: &str) -> Result<StirrupBar, BeamError> {
     let bar = stirrup_bar(name)?;
     Ok(match bar {
-        StirrupBar::Deformed(designation) if kind.is_spr() => Spr::all()
-            .find(|spr| spr.deformed() == designation)
-            .map_or(bar, StirrupBar::Spr),
+        StirrupBar::Deformed(designation) if StirrupTable::of(kind) == StirrupTable::Spr => {
+            Spr::all()
+                .find(|spr| spr.deformed() == designation)
+                .map_or(bar, StirrupBar::Spr)
+        }
         _ => bar,
     })
 }

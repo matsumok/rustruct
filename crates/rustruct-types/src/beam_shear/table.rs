@@ -70,10 +70,11 @@ pub enum Ulbon {
     U13,
 }
 
-/// ウルボンの呼び名の表。呼び名 → 名・断面積 mm²・最外径 mm
-const ULBON_TABLE: [(Ulbon, &str, f64, f64); 2] = [
-    (Ulbon::U10, "U10", 90.0, 11.1),
-    (Ulbon::U13, "U13", 125.0, 13.1),
+/// ウルボンの呼び名の表。呼び名 → 名・断面積 mm²・最外径 mm・同じ数の異形棒鋼の呼び名（数を比べるだけで、値は
+/// 引かない）
+const ULBON_TABLE: [(Ulbon, &str, f64, f64, BarDesignation); 2] = [
+    (Ulbon::U10, "U10", 90.0, 11.1, BarDesignation::D10),
+    (Ulbon::U13, "U13", 125.0, 13.1, BarDesignation::D13),
 ];
 
 impl Ulbon {
@@ -87,7 +88,7 @@ impl Ulbon {
         self.row().1
     }
 
-    fn row(self) -> &'static (Ulbon, &'static str, f64, f64) {
+    fn row(self) -> &'static (Ulbon, &'static str, f64, f64, BarDesignation) {
         ULBON_TABLE
             .iter()
             .find(|row| row.0 == self)
@@ -164,15 +165,19 @@ impl StirrupBar {
         }
     }
 
-    /// 呼び名の数（D13・U13・T13 は 13）
-    pub fn number(self) -> u32 {
-        self.name()[1..].parse().expect("呼び名は頭の 1 字と数")
+    /// 同じ数の異形棒鋼の呼び名（D13・U13・T13 は D13）。表の行から引く
+    pub fn same_number(self) -> BarDesignation {
+        match self {
+            Self::Deformed(designation) => designation,
+            Self::Ulbon(ulbon) => ulbon.row().4,
+            Self::Spr(spr) => spr.deformed(),
+        }
     }
 }
 
-/// あばら筋の種類が引く呼び名の表
+/// あばら筋の種類が引く呼び名の表。種類と表の組の分け方はここだけに置き、入口の理由と保存の形の読み替えもこれを引く
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StirrupTable {
+pub(super) enum StirrupTable {
     Deformed,
     Ulbon,
     Spr,
@@ -180,7 +185,7 @@ enum StirrupTable {
 
 impl StirrupTable {
     /// 種類が UB で始まればウルボンの呼び名の表、SPR で始まれば SPR の呼び名の表、ほかは異形棒鋼の呼び名の表
-    fn of(kind: BeamBarKind) -> Self {
+    pub(super) fn of(kind: BeamBarKind) -> Self {
         if kind.is_ulbon() {
             Self::Ulbon
         } else if kind.is_spr() {
@@ -197,7 +202,7 @@ impl StirrupTable {
 pub fn stirrup(kind: BeamBarKind, bar: StirrupBar) -> Option<StirrupRow> {
     match (StirrupTable::of(kind), bar) {
         (StirrupTable::Ulbon, StirrupBar::Ulbon(ulbon)) => {
-            let &(_, _, area, outer) = ulbon.row();
+            let &(_, _, area, outer, _) = ulbon.row();
             Some(StirrupRow {
                 area: Area::mm2(area),
                 outer_diameter: Length::mm(outer),
@@ -218,11 +223,12 @@ pub fn stirrup_bars(kind: BeamBarKind) -> Vec<StirrupBar> {
     }
 }
 
-/// 種類 `kind` の呼び名の表の、数が `number` の呼び名（`stirrup_bar(UB1275, 13)` は U13）。表に無ければ `None`
-pub fn stirrup_bar(kind: BeamBarKind, number: u32) -> Option<StirrupBar> {
+/// 種類 `kind` の呼び名の表の、異形棒鋼の呼び名 `number` と同じ数の呼び名（`stirrup_bar(UB1275, D13)` は U13）。
+/// 表に無ければ `None`
+pub fn stirrup_bar(kind: BeamBarKind, number: BarDesignation) -> Option<StirrupBar> {
     stirrup_bars(kind)
         .into_iter()
-        .find(|bar| bar.number() == number)
+        .find(|bar| bar.same_number() == number)
 }
 
 /// 異形棒鋼の呼び名の表から、あばら筋の行

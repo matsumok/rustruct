@@ -305,9 +305,9 @@ pub fn edit_beam(inputs: &mut BeamInputs, field: BeamField, value: impl Into<Str
         return;
     }
     let kind = kind_of(inputs.choice(BeamField::StirrupKind));
-    let number = stirrup_bar_of(inputs.choice(BeamField::StirrupBar)).number();
+    let number = stirrup_bar_of(inputs.choice(BeamField::StirrupBar)).same_number();
     let bar = table::stirrup_bar(kind, number)
-        .or_else(|| table::stirrup_bar(kind, 13))
+        .or_else(|| table::stirrup_bar(kind, BarDesignation::D13))
         .expect("あばら筋の種類の呼び名の表に 13 がある");
     inputs.set(BeamField::StirrupBar, bar_symbol(bar).to_string());
 }

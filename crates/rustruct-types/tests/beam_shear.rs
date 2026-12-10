@@ -484,15 +484,26 @@ fn each_stirrup_kind_has_its_table_of_names() {
     assert_eq!(names(BeamBarKind::Spr785), ["T10", "T13"]);
     assert_eq!(names(BeamBarKind::Ub1275), ["U10", "U13"]);
     assert_eq!(
-        table::stirrup_bar(BeamBarKind::Ub1275, 13),
+        table::stirrup_bar(BeamBarKind::Ub1275, BarDesignation::D13),
         Some(StirrupBar::Ulbon(Ulbon::U13))
     );
     assert_eq!(
-        table::stirrup_bar(BeamBarKind::Spr785, 10),
+        table::stirrup_bar(BeamBarKind::Spr785, BarDesignation::D10),
         Some(StirrupBar::Spr(Spr::T10))
     );
-    assert_eq!(table::stirrup_bar(BeamBarKind::Spr785, 16), None);
-    assert_eq!(StirrupBar::Deformed(BarDesignation::D51).number(), 51);
+    assert_eq!(
+        table::stirrup_bar(BeamBarKind::Spr785, BarDesignation::D16),
+        None
+    );
+    assert_eq!(
+        StirrupBar::Deformed(BarDesignation::D51).same_number(),
+        BarDesignation::D51
+    );
+    assert_eq!(
+        StirrupBar::Ulbon(Ulbon::U10).same_number(),
+        BarDesignation::D10
+    );
+    assert_eq!(StirrupBar::Spr(Spr::T13).same_number(), BarDesignation::D13);
 }
 
 #[test]

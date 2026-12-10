@@ -5,6 +5,7 @@
 
 use rustruct_types::beam_shear::{BeamBarKind, BeamInput, CheckedBeam, StirrupBar, table};
 use rustruct_types::quantity::{Length, Stress};
+use rustruct_types::rebar::BarDesignation;
 
 use super::{Failure, Judgement, evaluate};
 
@@ -245,7 +246,8 @@ fn stirrup_inputs(beam: &CheckedBeam) -> Result<NamedInputs, Stop> {
 
 /// 候補のあばら筋の呼び名。種類の呼び名の表の数 13 の呼び名（SD295 は D13、SPR785 は T13、UB1275 は U13）
 fn plan_bar(kind: BeamBarKind) -> StirrupBar {
-    table::stirrup_bar(kind, 13).expect("あばら筋の候補の種類の呼び名の表に 13 がある")
+    table::stirrup_bar(kind, BarDesignation::D13)
+        .expect("あばら筋の候補の種類の呼び名の表に 13 がある")
 }
 
 fn fc_inputs(beam: &CheckedBeam) -> NamedInputs {

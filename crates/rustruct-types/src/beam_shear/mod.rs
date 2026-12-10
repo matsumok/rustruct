@@ -462,15 +462,13 @@ fn in_bar_table(designation: BarDesignation) -> Option<Reason> {
 
 /// あばら筋の呼び名: 種類で選んだ表（[`table::stirrup`]）にある。種類と合わない表の呼び名も、種類の表から選ぶ理由
 fn stirrup_designation(kind: BeamBarKind, designation: StirrupBar) -> Option<Reason> {
-    table::stirrup(kind, designation).is_none().then(|| {
-        if kind.is_ulbon() {
-            Reason::NotInUlbonTable
-        } else if kind.is_spr() {
-            Reason::NotInSprTable
-        } else {
-            Reason::NotInBarTable
-        }
-    })
+    table::stirrup(kind, designation)
+        .is_none()
+        .then(|| match table::StirrupTable::of(kind) {
+            table::StirrupTable::Ulbon => Reason::NotInUlbonTable,
+            table::StirrupTable::Spr => Reason::NotInSprTable,
+            table::StirrupTable::Deformed => Reason::NotInBarTable,
+        })
 }
 
 /// あばら筋の種類: [`table::STIRRUP_KINDS`] のどれか
