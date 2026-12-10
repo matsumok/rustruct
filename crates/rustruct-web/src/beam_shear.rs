@@ -6,7 +6,7 @@
 //! 検定値の書き方（`rounding::RATIO`）だけで、判定は計算核の判定をそのまま出し、画面で比べ直さない。
 //!
 //! 入力の組は「断面と Fc」「主筋」「スラブ筋」「あばら筋」「長さと端の条件と Qo」の 5 つで、主筋・スラブ筋・
-//! あばら筋は同じ形の欄（種類・径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
+//! あばら筋は同じ形の欄（種類・呼び径）が部位ごとに並ぶので組の上に部位の名を置く。結果は最後の組の下に、検定値と
 //! 判定、NG ならわけ、適用式の名だけを置き、その下の「計算書」で計算書の層（[`report`]）を開く。区切りの右の列に、
 //! 検定値に至る途中の値（[`intermediate`]）と逆算の節（[`inverse`]）を置く。
 //!
@@ -67,7 +67,7 @@ pub enum BeamField {
     Fc,
     /// 主筋の種類
     MainKind,
-    /// 主筋の径
+    /// 主筋の呼び径
     MainBar,
     TopFirst,
     TopSecond,
@@ -80,7 +80,7 @@ pub enum BeamField {
     FirstLayerLimit,
     /// スラブ筋の種類
     SlabKind,
-    /// スラブ筋の径
+    /// スラブ筋の呼び径
     SlabBar,
     SlabLayers,
     SlabSpacing,
@@ -88,7 +88,7 @@ pub enum BeamField {
     SlabSd,
     /// あばら筋の種類
     StirrupKind,
-    /// あばら筋の径
+    /// あばら筋の呼び径
     StirrupBar,
     Legs,
     Pitch,
@@ -142,7 +142,7 @@ impl Field for BeamField {
             Self::Depth => ("D（mm）", number(false, "800")),
             Self::Fc => ("Fc（N/mm²）", number(false, "36")),
             Self::MainKind => ("種類", main_kind_choice(BeamBarKind::Sd390)),
-            Self::MainBar => ("径", deformed_bar_choice(BarDesignation::D25)),
+            Self::MainBar => ("呼び径", deformed_bar_choice(BarDesignation::D25)),
             Self::TopFirst => ("上端 1 段目", number(false, "4")),
             Self::TopSecond => ("上端 2 段目", number(false, "2")),
             Self::BottomFirst => ("下端 1 段目", number(false, "4")),
@@ -152,14 +152,14 @@ impl Field for BeamField {
             Self::Dcs => ("dcs（mm）", number(true, "")),
             Self::FirstLayerLimit => ("1 段目上限", number(true, "")),
             Self::SlabKind => ("種類", main_kind_choice(BeamBarKind::Sd295)),
-            Self::SlabBar => ("径", deformed_bar_choice(BarDesignation::D13)),
+            Self::SlabBar => ("呼び径", deformed_bar_choice(BarDesignation::D13)),
             Self::SlabLayers => ("段数", number(false, "2")),
             Self::SlabSpacing => ("間隔（mm）", number(false, "200")),
             Self::SlabWidth => ("有効幅（mm）", number(false, "1000")),
             Self::SlabSd => ("sd（mm）", number(false, "60")),
             Self::StirrupKind => ("種類", stirrup_kind_choice(BeamBarKind::Sd295)),
             Self::StirrupBar => (
-                "径",
+                "呼び径",
                 stirrup_bar_choice(StirrupBar::Deformed(BarDesignation::D13)),
             ),
             Self::Legs => ("脚数", number(false, "2")),
@@ -186,16 +186,16 @@ impl Field for BeamField {
 }
 
 impl BeamField {
-    /// 部位を添えた欄の名（「主筋の種類」「あばら筋の径」）。部位の組の欄は名だけでは紛れるので部位を前に置き、
+    /// 部位を添えた欄の名（「主筋の種類」「あばら筋の呼び径」）。部位の組の欄は名だけでは紛れるので部位を前に置き、
     /// ほかの欄は欄の名
     pub fn part_name(self) -> String {
         match self {
             Self::MainKind => "主筋の種類".into(),
-            Self::MainBar => "主筋の径".into(),
+            Self::MainBar => "主筋の呼び径".into(),
             Self::SlabKind => "スラブ筋の種類".into(),
-            Self::SlabBar => "スラブ筋の径".into(),
+            Self::SlabBar => "スラブ筋の呼び径".into(),
             Self::StirrupKind => "あばら筋の種類".into(),
-            Self::StirrupBar => "あばら筋の径".into(),
+            Self::StirrupBar => "あばら筋の呼び径".into(),
             other => other.definition().name,
         }
     }
@@ -242,7 +242,7 @@ fn kind_of(symbol: char) -> BeamBarKind {
     from_symbol(BeamBarKind::ALL, beam_kind_symbol, symbol)
 }
 
-/// 径の選択肢の並び。異形棒鋼の呼び名の表の順（D10〜D51）に、ウルボンの呼び名の表の順（U10・U13）を続ける。
+/// 呼び径の選択肢の並び。異形棒鋼の呼び名の表の順（D10〜D51）に、ウルボンの呼び名の表の順（U10・U13）を続ける。
 /// 記号はこの並びの位置から作る
 fn bars() -> Vec<StirrupBar> {
     table::bar_designations()
@@ -251,7 +251,7 @@ fn bars() -> Vec<StirrupBar> {
         .collect()
 }
 
-/// 主筋とスラブ筋の径の選択の欄。選択肢は異形棒鋼の呼び名（D10〜D51）
+/// 主筋とスラブ筋の呼び径の選択の欄。選択肢は異形棒鋼の呼び名（D10〜D51）
 fn deformed_bar_choice(initial: BarDesignation) -> Kind {
     bar_choice(
         table::bar_designations().map(StirrupBar::Deformed),
@@ -259,7 +259,7 @@ fn deformed_bar_choice(initial: BarDesignation) -> Kind {
     )
 }
 
-/// あばら筋の径の選択の欄。選択肢は異形棒鋼の呼び名とウルボンの呼び名（U10・U13）。種類と合わない表の呼び名は
+/// あばら筋の呼び径の選択の欄。選択肢は異形棒鋼の呼び名とウルボンの呼び名（U10・U13）。種類と合わない表の呼び名は
 /// 入口が理由を返す
 fn stirrup_bar_choice(initial: StirrupBar) -> Kind {
     bar_choice(bars().into_iter(), initial)
@@ -272,31 +272,31 @@ fn bar_choice(options: impl Iterator<Item = StirrupBar>, initial: StirrupBar) ->
     }
 }
 
-/// 径の欄の記号
+/// 呼び径の欄の記号
 fn bar_symbol(bar: StirrupBar) -> char {
-    offered_bar_symbol(bar).expect("径は選択肢の並びに載る")
+    offered_bar_symbol(bar).expect("呼び径は選択肢の並びに載る")
 }
 
-/// 径の欄の記号。選択肢の並びに無い径（D4〜D8）は `None`
+/// 呼び径の欄の記号。選択肢の並びに無い呼び径（D4〜D8）は `None`
 fn offered_bar_symbol(bar: StirrupBar) -> Option<char> {
     bars().iter().position(|b| *b == bar).map(symbol_at)
 }
 
-/// 名（D13、U13 など）の径の欄の記号。並びに無い名は panic
+/// 名（D13、U13 など）の呼び径の欄の記号。並びに無い名は panic
 pub fn beam_bar_symbol(name: &str) -> char {
     let bar = bars()
         .into_iter()
         .find(|bar| bar.name() == name)
-        .unwrap_or_else(|| panic!("{name} は径の選択肢に無い"));
+        .unwrap_or_else(|| panic!("{name} は呼び径の選択肢に無い"));
     bar_symbol(bar)
 }
 
-/// 記号のあばら筋の径
+/// 記号のあばら筋の呼び径
 fn stirrup_bar_of(symbol: char) -> StirrupBar {
     from_symbol(&bars(), bar_symbol, symbol)
 }
 
-/// 記号の主筋とスラブ筋の径
+/// 記号の主筋とスラブ筋の呼び径
 fn deformed_bar_of(symbol: char) -> BarDesignation {
     let designations: Vec<BarDesignation> = table::bar_designations().collect();
     from_symbol(
@@ -581,7 +581,7 @@ fn offers(field: BeamField, symbol: char) -> bool {
 }
 
 /// 逆算の候補を画面の入力に移す（「採用」）。[`read_input`] の逆向きで、移すのは決めるものの
-/// 欄（あばら筋は種類・径・脚数・ピッチ、Fc、主筋は上端と下端の 1 段目・2 段目の本数）だけ。名称もほかの欄も元のまま
+/// 欄（あばら筋は種類・呼び径・脚数・ピッチ、Fc、主筋は上端と下端の 1 段目・2 段目の本数）だけ。名称もほかの欄も元のまま
 pub fn take_candidate(inputs: &mut BeamInputs, unknown: Unknown, candidate: &Candidate) {
     let input = &candidate.input;
     match unknown {
@@ -693,7 +693,7 @@ fn groups() -> Groups {
                 pair(F::Dcs, F::FirstLayerLimit),
             ],
             notes: vec![
-                both("種類と径は上端と下端で同じ"),
+                both("種類と呼び径は上端と下端で同じ"),
                 both("dt1 は縁から 1 段目の主筋の中心まで"),
                 both("dcs は側面の縁から主筋の中心まで。空欄は dt1"),
                 screen_only("1 段目上限は主筋の逆算で使う 1 段目の上限本数。空欄可"),
@@ -724,7 +724,7 @@ fn groups() -> Groups {
                 both(
                     "SD295 はトラス・アーチの式、SPR785 は塑性理論の式（SPR）、UB1275 は塑性理論の式（UB）",
                 ),
-                screen_only("UB1275 の径は U10・U13"),
+                screen_only("UB1275 の呼び径は U10・U13"),
                 both("σwy は空欄なら種類の F。塑性理論の式のときだけ使う"),
             ],
         },
