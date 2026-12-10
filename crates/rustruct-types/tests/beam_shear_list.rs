@@ -6,7 +6,7 @@ mod beam_shear_input;
 
 use beam_shear_input::input_a;
 use rustruct_types::beam_shear::{
-    BeamBarKind, BeamError, BeamInput, Ends, SavedInput, StirrupBar, Ulbon,
+    BeamBarKind, BeamError, BeamInput, Ends, Field, Reason, SavedInput, Spr, StirrupBar, Ulbon,
 };
 use rustruct_types::list::{FileError, FileOf, List, Rejected};
 use rustruct_types::quantity::{Force, Length, Stress};
@@ -223,4 +223,68 @@ fn the_saved_input_comes_back_with_its_name() {
     ] {
         assert_eq!(back(&other), None, "{other}");
     }
+}
+
+/// SPR785 のあばら筋の一覧（T13 の案と T10 の案）
+fn spr_list() -> List<BeamInput> {
+    let mut list = List::default();
+    for spr in [Spr::T13, Spr::T10] {
+        let mut input = input_a();
+        input.stirrups.kind = BeamBarKind::Spr785;
+        input.stirrups.designation = StirrupBar::Spr(spr);
+        list.add(input.into_item());
+    }
+    list
+}
+
+/// SPR785 の T10・T13 は呼び名の字「T10」「T13」で書き、読むと同じ一覧
+#[test]
+fn spr_names_are_written_and_read_back() {
+    let list = spr_list();
+    let text = json(&list);
+    let value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(value["items"][0]["input"]["stirrups"]["designation"], "T13");
+    assert_eq!(value["items"][1]["input"]["stirrups"]["designation"], "T10");
+    let loaded = read(&text).expect("読める");
+    assert_eq!(loaded.rejected, []);
+    assert_eq!(loaded.list, list);
+}
+
+/// 前に保存した SPR785 と D13・D10 の案（T10・T13 が無かったころの形）は、T13・T10 として読む
+#[test]
+fn an_earlier_spr_case_with_d13_or_d10_reads_as_t13_or_t10() {
+    let text = json(&spr_list())
+        .replace("\"T13\"", "\"D13\"")
+        .replace("\"T10\"", "\"D10\"");
+    assert!(!text.contains("\"T1"), "{text}");
+    let loaded = read(&text).expect("読める");
+    assert_eq!(loaded.rejected, []);
+    assert_eq!(loaded.list, spr_list());
+    let mut input = input_a();
+    input.stirrups.kind = BeamBarKind::Spr785;
+    input.stirrups.designation = StirrupBar::Spr(Spr::T13);
+    let saved = serde_json::to_string(&SavedInput::of(&input))
+        .expect("JSON")
+        .replace("\"T13\"", "\"D13\"");
+    let back = serde_json::from_str::<SavedInput>(&saved)
+        .ok()
+        .and_then(SavedInput::read);
+    assert_eq!(back, Some(input));
+}
+
+/// 前に保存した SPR785 と D16 の案は D16 のまま読み、確かめの入口が呼び名の欄の理由を言う
+#[test]
+fn an_earlier_spr_case_with_d16_is_read_and_left_to_the_check() {
+    let text = json(&spr_list()).replacen("\"T13\"", "\"D16\"", 1);
+    let loaded = read(&text).expect("読める");
+    assert_eq!(loaded.rejected, []);
+    let input = BeamInput::from_item(&loaded.list.items()[0]);
+    assert_eq!(
+        input.stirrups.designation,
+        StirrupBar::Deformed(rustruct_types::rebar::BarDesignation::D16)
+    );
+    let invalid = input.check().expect_err("範囲の外");
+    assert_eq!(invalid.len(), 1);
+    assert_eq!(invalid[0].field, Field::StirrupDesignation);
+    assert_eq!(invalid[0].reason, Reason::NotInSprTable);
 }

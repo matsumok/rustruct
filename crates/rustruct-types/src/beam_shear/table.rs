@@ -1,5 +1,5 @@
-//! 梁のせん断保証設計の表: 異形棒鋼の呼び名の表、ウルボンの呼び名の表、鉄筋の種類の表（ADR beam-shear-0001）。
-//! 呼び名は材料の [`BarDesignation`] を使い、断面積（mm² の整数）・周長・最外径はこの Tool の表に持つ
+//! 梁のせん断保証設計の表: 異形棒鋼の呼び名の表、ウルボンの呼び名の表、SPR の呼び名の表、鉄筋の種類の表
+//! （ADR beam-shear-0001）。異形棒鋼の呼び名は材料の [`BarDesignation`] を使い、断面積（mm² の整数）・周長・最外径はこの Tool の表に持つ
 //! （材料の公称断面積 506.7 などと値が違うため）。鉄筋の種類も、材料の鉄筋の種類（許容応力度のある 4 種）と別に、
 //! F・上限強度の倍率と高強度せん断補強筋を含む 21 種をこの Tool の表に持つ。
 //!
@@ -55,7 +55,7 @@ pub fn bar_designations() -> impl Iterator<Item = BarDesignation> {
     BAR_TABLE.iter().map(|row| row.0)
 }
 
-/// あばら筋の断面積と最外径（ウルボンの呼び名の表か、異形棒鋼の呼び名の表の行）
+/// あばら筋の断面積と最外径（ウルボンの呼び名の表か、異形棒鋼の呼び名の表の行。SPR の呼び名は異形棒鋼の行）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StirrupRow {
     pub area: Area,
@@ -100,39 +100,129 @@ pub fn ulbon_names() -> impl Iterator<Item = &'static str> {
     Ulbon::all().map(Ulbon::name)
 }
 
-/// あばら筋の呼び名。異形棒鋼の呼び名か、ウルボンの呼び名
+/// SPR の呼び名（T10・T13）。種類が SPR で始まるあばら筋の呼び名
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Spr {
+    T10,
+    T13,
+}
+
+/// SPR の呼び名の表。呼び名 → 名・断面積と最外径を引く異形棒鋼の呼び名（同じ数の D10・D13。値は異形棒鋼の表の
+/// 行のまま）
+const SPR_TABLE: [(Spr, &str, BarDesignation); 2] = [
+    (Spr::T10, "T10", BarDesignation::D10),
+    (Spr::T13, "T13", BarDesignation::D13),
+];
+
+impl Spr {
+    /// 表の順（T10・T13）
+    pub fn all() -> impl Iterator<Item = Self> {
+        SPR_TABLE.iter().map(|row| row.0)
+    }
+
+    /// 名（T10・T13）
+    pub fn name(self) -> &'static str {
+        self.row().1
+    }
+
+    /// 断面積と最外径を引く異形棒鋼の呼び名（T10 は D10、T13 は D13）
+    pub fn deformed(self) -> BarDesignation {
+        self.row().2
+    }
+
+    fn row(self) -> &'static (Spr, &'static str, BarDesignation) {
+        SPR_TABLE
+            .iter()
+            .find(|row| row.0 == self)
+            .expect("SPR の呼び名は表に載る")
+    }
+}
+
+/// SPR の呼び名の表の呼び名（T10・T13）
+pub fn spr_names() -> impl Iterator<Item = &'static str> {
+    Spr::all().map(Spr::name)
+}
+
+/// あばら筋の呼び名。異形棒鋼の呼び名か、ウルボンの呼び名か、SPR の呼び名
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StirrupBar {
     /// 異形棒鋼の呼び名（表にあるのは D10〜D51）
     Deformed(BarDesignation),
     /// ウルボンの呼び名
     Ulbon(Ulbon),
+    /// SPR の呼び名
+    Spr(Spr),
 }
 
 impl StirrupBar {
-    /// 名（D13、U13 など）
+    /// 名（D13、U13、T13 など）
     pub fn name(self) -> &'static str {
         match self {
             Self::Deformed(designation) => designation.name(),
             Self::Ulbon(ulbon) => ulbon.name(),
+            Self::Spr(spr) => spr.name(),
+        }
+    }
+
+    /// 呼び名の数（D13・U13・T13 は 13）
+    pub fn number(self) -> u32 {
+        self.name()[1..].parse().expect("呼び名は頭の 1 字と数")
+    }
+}
+
+/// あばら筋の種類が引く呼び名の表
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StirrupTable {
+    Deformed,
+    Ulbon,
+    Spr,
+}
+
+impl StirrupTable {
+    /// 種類が UB で始まればウルボンの呼び名の表、SPR で始まれば SPR の呼び名の表、ほかは異形棒鋼の呼び名の表
+    fn of(kind: BeamBarKind) -> Self {
+        if kind.is_ulbon() {
+            Self::Ulbon
+        } else if kind.is_spr() {
+            Self::Spr
+        } else {
+            Self::Deformed
         }
     }
 }
 
-/// あばら筋の行。種類が UB で始まればウルボンの呼び名の表、ほかは異形棒鋼の呼び名の表から引く。種類と合わない
-/// 表の呼び名（UB と D13、SD295 と U13）と、表に無い呼び名は `None`
+/// あばら筋の行。種類が UB で始まればウルボンの呼び名の表、SPR で始まれば SPR の呼び名の表（断面積と最外径は
+/// 異形棒鋼の同じ数の呼び名の行）、ほかは異形棒鋼の呼び名の表から引く。種類と合わない表の呼び名（UB と D13、SPR と
+/// D13、SD295 と U13・T13）と、表に無い呼び名は `None`
 pub fn stirrup(kind: BeamBarKind, bar: StirrupBar) -> Option<StirrupRow> {
-    match (kind.is_ulbon(), bar) {
-        (true, StirrupBar::Ulbon(ulbon)) => {
+    match (StirrupTable::of(kind), bar) {
+        (StirrupTable::Ulbon, StirrupBar::Ulbon(ulbon)) => {
             let &(_, _, area, outer) = ulbon.row();
             Some(StirrupRow {
                 area: Area::mm2(area),
                 outer_diameter: Length::mm(outer),
             })
         }
-        (false, StirrupBar::Deformed(designation)) => bar_row(designation),
+        (StirrupTable::Spr, StirrupBar::Spr(spr)) => bar_row(spr.deformed()),
+        (StirrupTable::Deformed, StirrupBar::Deformed(designation)) => bar_row(designation),
         _ => None,
     }
+}
+
+/// 種類 `kind` の呼び名の表の呼び名（細い順）。UB で始まれば U10・U13、SPR で始まれば T10・T13、ほかは D10〜D51
+pub fn stirrup_bars(kind: BeamBarKind) -> Vec<StirrupBar> {
+    match StirrupTable::of(kind) {
+        StirrupTable::Deformed => bar_designations().map(StirrupBar::Deformed).collect(),
+        StirrupTable::Ulbon => Ulbon::all().map(StirrupBar::Ulbon).collect(),
+        StirrupTable::Spr => Spr::all().map(StirrupBar::Spr).collect(),
+    }
+}
+
+/// 種類 `kind` の呼び名の表の、数が `number` の呼び名（`stirrup_bar(UB1275, 13)` は U13）。表に無ければ `None`
+pub fn stirrup_bar(kind: BeamBarKind, number: u32) -> Option<StirrupBar> {
+    stirrup_bars(kind)
+        .into_iter()
+        .find(|bar| bar.number() == number)
 }
 
 /// 異形棒鋼の呼び名の表から、あばら筋の行
@@ -234,7 +324,8 @@ impl BeamBarKind {
         self.has_head("UB")
     }
 
-    /// 記号の頭が SPR（大文字小文字を区別しない）。あばら筋なら適用式は塑性理論の式（SPR）
+    /// 記号の頭が SPR（大文字小文字を区別しない）。あばら筋の呼び名を SPR の呼び名の表（T10・T13）から選び、
+    /// 適用式は塑性理論の式（SPR）
     pub fn is_spr(self) -> bool {
         self.has_head("SPR")
     }

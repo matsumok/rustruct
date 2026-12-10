@@ -6,8 +6,9 @@ mod common;
 use common::assert_relative;
 use common::beam_shear::input_a;
 use rustruct_calc::beam_shear::{DEFAULT_TARGET, Inverse, Stop, Unknown, invert};
-use rustruct_types::beam_shear::{BeamInput, table};
+use rustruct_types::beam_shear::{BeamInput, Spr, StirrupBar, Ulbon, table};
 use rustruct_types::quantity::Force;
+use rustruct_types::rebar::BarDesignation;
 
 const TOLERANCE: f64 = 1e-12;
 
@@ -51,6 +52,35 @@ fn stirrups_pick_the_first_candidate_that_satisfies() {
         ],
         Some("4-U13 UB1275@100"),
     );
+}
+
+/// あばら筋の候補の入力の呼び名は、候補の名の呼び名（D13・T13・U13）と同じ型の呼び名
+#[test]
+fn stirrup_candidates_carry_the_bar_named_in_their_names() {
+    let inverse = inverted(Unknown::Stirrups, 0.9, |i| i.qo = Force::kn(1000.0)).unwrap();
+    let bars: Vec<StirrupBar> = inverse
+        .candidates()
+        .iter()
+        .map(|c| c.input.stirrups.designation)
+        .collect();
+    assert_eq!(
+        bars,
+        [
+            StirrupBar::Deformed(BarDesignation::D13),
+            StirrupBar::Spr(Spr::T13),
+            StirrupBar::Ulbon(Ulbon::U13),
+            StirrupBar::Ulbon(Ulbon::U13),
+            StirrupBar::Ulbon(Ulbon::U13),
+        ]
+    );
+    for candidate in inverse.candidates() {
+        let bar = candidate.input.stirrups.designation.name();
+        assert!(
+            candidate.name.contains(&format!("-{bar} ")),
+            "{}",
+            candidate.name
+        );
+    }
 }
 
 /// A の Qo 420。検定値は Fc に単調でないので全部を出す
