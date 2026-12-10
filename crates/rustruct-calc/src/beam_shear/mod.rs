@@ -2,9 +2,12 @@
 //! Qsu が上回るかを確かめる。言葉は `docs/tools/beam-shear/GLOSSARY.md`、範囲・表・適用式・判定の判断は
 //! ADR beam-shear-0001。
 //!
-//! 入口は [`evaluate`] の 1 つ。確かめた入力（`rustruct_types::beam_shear` の [`CheckedBeam`]）から、計算書の段
+//! 梁の入口は [`evaluate`] の 1 つ。確かめた入力（`rustruct_types::beam_shear` の [`CheckedBeam`]）から、計算書の段
 //! （[`Evaluation::stages`]）と、画面と逆算が使う値（Mu・Qd_Mu・側・pw・適用式の 2 つの強度と決定・Qsu・Qo・
 //! 検定値・適用式・判定）と、計算書の断面図が描く断面の配置と主筋のあき（[`Section`]）を返す。
+//! 梁の曲げ（スラブ筋の断面積と Mu上・Mu下の段と値）は [`flexure`] の 1 つで求める。確かめた曲げの欄の組
+//! （`rustruct_types::beam_shear` の `CheckedFlexure`）を受け、[`evaluate`] が呼び、柱梁接合部も使う
+//! （ADR beam-shear-0006）。
 //! 段の値は式の木（`rustruct_types::report`）から求め、返す値は段の値と同じもの。判定は [`judge`] の 1 つから出す。
 //! 内部の計算は長さ mm、応力 N/mm²、力 kN、モーメント kN·m の f64 で、途中で丸めない。丸めは [`rounding`] の規則だけ。
 
@@ -22,6 +25,7 @@ use rustruct_types::beam_shear::{BeamBarKind, CheckedBeam, Ends};
 use rustruct_types::quantity::{Area, Force, Moment};
 use rustruct_types::report::{Expr, Row, Stage, Step, Verdict};
 
+pub use flexure::{Flexure, flexure};
 pub use inverse::{Candidate, DEFAULT_TARGET, Inverse, Stop, Unknown, invert};
 pub use judge::{Failure, Judgement, RATIO_LIMIT, judge};
 pub use section::{BarCenter, Clearance, Layer, Section, StirrupOutline};
@@ -282,7 +286,8 @@ impl Evaluation {
 pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
     let input = beam.input();
     let formula = Formula::of(input.stirrups.kind);
-    let flexure = flexure::flexure(beam);
+    let flexure = flexure(beam.flexure());
+    let (qd_mu, qd_stage) = flexure::qd_mu(input, &flexure);
     let shear = strength::shear(beam, formula, &flexure);
     let section = section::section(beam, &flexure, &shear);
     let fc = beam.concrete().fc().as_n_per_mm2();
@@ -298,11 +303,11 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
         "必要な Qsu",
         sym::QSU_REQUIRED,
         "kN",
-        sym::leaf(&n) * sym::leaf(&flexure.qd_mu) + qo_leaf(),
+        sym::leaf(&n) * sym::leaf(&qd_mu) + qo_leaf(),
     );
     let ratio_step = Step::new(
         "検定値",
-        sym::leaf(&n) * sym::leaf(&flexure.qd_mu) / (sym::leaf(&shear.qsu) - qo_leaf()),
+        sym::leaf(&n) * sym::leaf(&qd_mu) / (sym::leaf(&shear.qsu) - qo_leaf()),
     )
     .as_result();
     let mut check_rows = vec![Row::Step(n), Row::Step(required)];
@@ -325,16 +330,17 @@ pub fn evaluate(beam: &CheckedBeam) -> Evaluation {
     if let Some(note) = fc_outside_range {
         shear_rows.insert(0, Row::Note(note.to_string()));
     }
-    let mut stages = flexure.stages;
+    let mut stages = flexure.stages.clone();
+    stages.push(qd_stage);
     stages.push(Stage::new("Qsu", shear_rows));
     stages.push(Stage::new("検定値", check_rows));
 
     Evaluation {
         formula,
-        slab_area: Area::mm2(flexure.slab_area.value()),
-        mu_top: Moment::knm(flexure.mu_top.value()),
-        mu_bottom: Moment::knm(flexure.mu_bottom.value()),
-        qd_mu: Force::kn(flexure.qd_mu.value()),
+        slab_area: flexure.slab_area(),
+        mu_top: flexure.mu_top(),
+        mu_bottom: flexure.mu_bottom(),
+        qd_mu: Force::kn(qd_mu.value()),
         side: shear.side,
         pw: shear.pw,
         strength: shear.strength,

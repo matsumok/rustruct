@@ -6,6 +6,10 @@
 //! [`CheckedBeam`] を返す。計算核は確かめた入力だけを受ける。
 //! 本数・段数・脚数・上限本数は、欄の読み取りが数として読んだまま `f64` で持ち、整数かどうかも入口が見る。
 //! Fc も数のまま持ち、入口が材料の [`Concrete`] にする（18〜100 の外の知らせは [`Concrete::warning`] が言う）。
+//!
+//! 梁の曲げ終局モーメントに要る欄は組 [`FlexureInput`] にまとまり、その確かめの入口 [`FlexureInput::check`] が
+//! 組の範囲を見る。梁の確かめはこの入口を呼ぶ（範囲の規則を 2 か所に書かない）。柱梁接合部の梁も同じ組と入口を
+//! 使う（ADR beam-shear-0006）。
 
 mod file;
 pub mod table;
@@ -84,6 +88,27 @@ pub struct SlabBars {
     pub kind: BeamBarKind,
     /// スラブ筋の重心の上端の縁からの距離 sd
     pub sd: Length,
+}
+
+/// 梁の曲げ終局モーメント（Mu上・Mu下）とスラブ筋の断面積に要る欄の組（確かめる前）。梁の入力からは
+/// [`BeamInput::flexure`] で取り出す。範囲は梁の同じ欄と同じで、確かめの入口 [`FlexureInput::check`] が見る
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlexureInput {
+    /// 梁せい D
+    pub depth: Length,
+    /// 主筋の種類。上限強度の倍率のある 8 種から
+    pub main_kind: BeamBarKind,
+    /// 主筋の呼び名
+    pub main_designation: BarDesignation,
+    /// 上端の本数
+    pub top: Layers,
+    /// 下端の本数
+    pub bottom: Layers,
+    /// 上端の縁から 1 段目の主筋の中心までの距離 dt1上
+    pub dt1_top: Length,
+    /// 下端の縁から 1 段目の主筋の中心までの距離 dt1下
+    pub dt1_bottom: Length,
+    pub slab_bars: SlabBars,
 }
 
 /// あばら筋
@@ -270,6 +295,34 @@ impl std::error::Error for InvalidInput {}
 pub struct CheckedBeam {
     input: BeamInput,
     concrete: Concrete,
+    flexure: CheckedFlexure,
+}
+
+/// 確かめた曲げの欄の組。[`FlexureInput::check`] だけが作る。本数・段数は整数
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CheckedFlexure {
+    input: FlexureInput,
+}
+
+impl CheckedFlexure {
+    pub fn input(&self) -> &FlexureInput {
+        &self.input
+    }
+
+    /// 上端の本数
+    pub fn top(&self) -> LayerCounts {
+        counts(self.input.top)
+    }
+
+    /// 下端の本数
+    pub fn bottom(&self) -> LayerCounts {
+        counts(self.input.bottom)
+    }
+
+    /// スラブ筋の段数
+    pub fn slab_layers(&self) -> u32 {
+        whole(self.input.slab_bars.layers)
+    }
 }
 
 /// 確かめた主筋の 1 段目と 2 段目の本数
@@ -289,19 +342,24 @@ impl CheckedBeam {
         self.concrete
     }
 
+    /// 確かめた曲げの欄の組
+    pub fn flexure(&self) -> &CheckedFlexure {
+        &self.flexure
+    }
+
     /// 上端の本数
     pub fn top(&self) -> LayerCounts {
-        counts(self.input.main_bars.top)
+        self.flexure.top()
     }
 
     /// 下端の本数
     pub fn bottom(&self) -> LayerCounts {
-        counts(self.input.main_bars.bottom)
+        self.flexure.bottom()
     }
 
     /// スラブ筋の段数
     pub fn slab_layers(&self) -> u32 {
-        whole(self.input.slab_bars.layers)
+        self.flexure.slab_layers()
     }
 
     /// あばら筋の脚数
@@ -328,61 +386,40 @@ fn whole(value: f64) -> u32 {
 }
 
 impl BeamInput {
+    /// 曲げの欄の組（D、主筋の種類・呼び名・本数・dt1上・dt1下、スラブ筋）
+    pub fn flexure(&self) -> FlexureInput {
+        let main = &self.main_bars;
+        FlexureInput {
+            depth: self.depth,
+            main_kind: main.kind,
+            main_designation: main.designation,
+            top: main.top,
+            bottom: main.bottom,
+            dt1_top: main.dt1_top,
+            dt1_bottom: main.dt1_bottom,
+            slab_bars: self.slab_bars,
+        }
+    }
+
     /// 範囲の外の欄をすべて欄の順に返すか、確かめた入力を返す。範囲は ADR beam-shear-0001 の「入力」。
+    /// 曲げの欄の組は [`FlexureInput::check`] が見て、組の外の欄の理由と合わせて欄の順に並べる。
     /// 上限の比べる相手（D、b）が範囲の外なら、その上限は比べない（相手の欄の理由だけを言う）
     pub fn check(&self) -> Result<CheckedBeam, Vec<InvalidInput>> {
         let b = self.b.as_mm();
-        let depth = self.depth.as_mm();
-        // 上限の相手が範囲の外なら、その上限は比べない
         let half_b = positive(b).is_none().then_some(b / 2.0);
-        let half_depth = positive(depth).is_none().then_some(depth / 2.0);
-        let whole_depth = half_depth.map(|_| depth);
         let concrete = Concrete::new(self.fc, ConcreteKind::Normal);
-        let main = &self.main_bars;
-        let slab = &self.slab_bars;
         let stirrups = &self.stirrups;
+        let flexure = self.flexure().check();
 
         let checks = [
             (Field::Width, positive(b)),
-            (Field::Depth, positive(depth)),
             (Field::Fc, concrete.is_err().then_some(Reason::NotPositive)),
-            (Field::MainKind, upper_factor(main.kind)),
-            (Field::MainDesignation, in_bar_table(main.designation)),
-            (Field::TopFirst, count(main.top.first, 1)),
-            (Field::TopSecond, count(main.top.second, 0)),
-            (Field::BottomFirst, count(main.bottom.first, 1)),
-            (Field::BottomSecond, count(main.bottom.second, 0)),
-            (
-                Field::Dt1Top,
-                positive(main.dt1_top.as_mm())
-                    .or_else(|| below(main.dt1_top.as_mm(), half_depth, Reason::NotBelowHalfDepth)),
-            ),
-            (
-                Field::Dt1Bottom,
-                positive(main.dt1_bottom.as_mm()).or_else(|| {
-                    below(
-                        main.dt1_bottom.as_mm(),
-                        half_depth,
-                        Reason::NotBelowHalfDepth,
-                    )
-                }),
-            ),
             (
                 Field::Dcs,
-                main.dcs.and_then(|dcs| {
+                self.main_bars.dcs.and_then(|dcs| {
                     positive(dcs.as_mm())
                         .or_else(|| below(dcs.as_mm(), half_b, Reason::NotBelowHalfWidth))
                 }),
-            ),
-            (Field::SlabLayers, count(slab.layers, 0)),
-            (Field::SlabDesignation, in_bar_table(slab.designation)),
-            (Field::SlabSpacing, positive(slab.spacing.as_mm())),
-            (Field::SlabWidth, non_negative(slab.effective_width.as_mm())),
-            (Field::SlabKind, upper_factor(slab.kind)),
-            (
-                Field::SlabSd,
-                non_negative(slab.sd.as_mm())
-                    .or_else(|| below(slab.sd.as_mm(), whole_depth, Reason::NotBelowDepth)),
             ),
             (Field::StirrupKind, stirrup_kind(stirrups.kind)),
             (
@@ -402,18 +439,71 @@ impl BeamInput {
                 self.first_layer_limit.and_then(|limit| count(limit, 1)),
             ),
         ];
-        let found: Vec<InvalidInput> = checks
-            .into_iter()
-            .filter_map(|(field, reason)| reason.map(|reason| InvalidInput { field, reason }))
-            .collect();
-        match concrete {
-            Ok(concrete) if found.is_empty() => Ok(CheckedBeam {
+        let mut found = found(checks);
+        if let Err(group) = &flexure {
+            found.extend_from_slice(group);
+            found.sort_by_key(|invalid| invalid.field);
+        }
+        match (concrete, flexure) {
+            (Ok(concrete), Ok(flexure)) if found.is_empty() => Ok(CheckedBeam {
                 input: self.clone(),
                 concrete,
+                flexure,
             }),
             _ => Err(found),
         }
     }
+}
+
+impl FlexureInput {
+    /// 範囲の外の欄をすべて欄の順に返すか、確かめた組を返す。範囲と理由は梁の同じ欄と同じ（ADR beam-shear-0001 の
+    /// 「入力」）。D が範囲の外なら、dt1 と sd の上限は比べない（D の欄の理由だけを言う）
+    pub fn check(&self) -> Result<CheckedFlexure, Vec<InvalidInput>> {
+        let depth = self.depth.as_mm();
+        let half_depth = positive(depth).is_none().then_some(depth / 2.0);
+        let whole_depth = half_depth.map(|_| depth);
+        let slab = &self.slab_bars;
+        let dt1 = |dt1: Length| {
+            positive(dt1.as_mm())
+                .or_else(|| below(dt1.as_mm(), half_depth, Reason::NotBelowHalfDepth))
+        };
+
+        let checks = [
+            (Field::Depth, positive(depth)),
+            (Field::MainKind, upper_factor(self.main_kind)),
+            (Field::MainDesignation, in_bar_table(self.main_designation)),
+            (Field::TopFirst, count(self.top.first, 1)),
+            (Field::TopSecond, count(self.top.second, 0)),
+            (Field::BottomFirst, count(self.bottom.first, 1)),
+            (Field::BottomSecond, count(self.bottom.second, 0)),
+            (Field::Dt1Top, dt1(self.dt1_top)),
+            (Field::Dt1Bottom, dt1(self.dt1_bottom)),
+            (Field::SlabLayers, count(slab.layers, 0)),
+            (Field::SlabDesignation, in_bar_table(slab.designation)),
+            (Field::SlabSpacing, positive(slab.spacing.as_mm())),
+            (Field::SlabWidth, non_negative(slab.effective_width.as_mm())),
+            (Field::SlabKind, upper_factor(slab.kind)),
+            (
+                Field::SlabSd,
+                non_negative(slab.sd.as_mm())
+                    .or_else(|| below(slab.sd.as_mm(), whole_depth, Reason::NotBelowDepth)),
+            ),
+        ];
+        let found = found(checks);
+        if found.is_empty() {
+            Ok(CheckedFlexure { input: *self })
+        } else {
+            Err(found)
+        }
+    }
+}
+
+/// 欄と理由の並びから、理由のある欄を並びの順に
+fn found<const N: usize>(checks: [(Field, Option<Reason>); N]) -> Vec<InvalidInput> {
+    checks
+        .into_iter()
+        .filter_map(|(field, reason)| reason.map(|reason| InvalidInput { field, reason }))
+        .collect()
 }
 
 /// 正の有限値でなければ理由

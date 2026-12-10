@@ -1,6 +1,7 @@
-//! 曲げ: スラブ筋の断面積、Mu上・Mu下、Qd_Mu の段
+//! 曲げ: スラブ筋の断面積と Mu上・Mu下の段（確かめた曲げの欄の組から。柱梁接合部も使う）と、梁の Qd_Mu の段
 
-use rustruct_types::beam_shear::{CheckedBeam, Ends, LayerCounts, table};
+use rustruct_types::beam_shear::{BeamInput, CheckedFlexure, Ends, LayerCounts, table};
+use rustruct_types::quantity::{Area, Moment, Stress};
 use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
 
 use super::ends_note;
@@ -13,6 +14,7 @@ const MOMENT_ARM: f64 = 0.9;
 const LAYER_GAP_FACTOR: f64 = 1.5;
 
 /// 1 つの端（上端か下端）の主筋の量
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct EndBars {
     /// 1 段目の本数の葉
     pub n1: Expr,
@@ -25,25 +27,69 @@ pub(super) struct EndBars {
     pub d: Step,
 }
 
-/// 曲げの段と、せん断の段が使う行
-pub(super) struct Flexure {
-    /// スラブ筋の断面積、Mu（上・下）、Qd_Mu の段
-    pub stages: Vec<Stage>,
+/// 梁の曲げの結果。[`flexure`] だけが作る。値は計算書の段の値と同じ丸めない値。梁のせん断の段と断面が使う行も持つ
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flexure {
+    /// スラブ筋の断面積、Mu（上・下）の段
+    pub(super) stages: Vec<Stage>,
     /// スラブ筋の断面積の行
-    pub slab_area: Step,
+    pub(super) slab_area: Step,
     /// 主筋の直径 db（呼び名の数）
-    pub db: f64,
+    pub(super) db: f64,
     /// 主筋の周長
-    pub phi1: Step,
+    pub(super) phi1: Step,
     /// 主筋の最外径
-    pub db_max: Step,
+    pub(super) db_max: Step,
     /// 段の間隔
-    pub gap: Step,
-    pub top: EndBars,
-    pub bottom: EndBars,
-    pub mu_top: Step,
-    pub mu_bottom: Step,
-    pub qd_mu: Step,
+    pub(super) gap: Step,
+    pub(super) top: EndBars,
+    pub(super) bottom: EndBars,
+    pub(super) sigma_y: Step,
+    pub(super) sigma_y_slab: Step,
+    pub(super) mu_top: Step,
+    pub(super) mu_bottom: Step,
+}
+
+impl Flexure {
+    /// 計算書の段: スラブ筋の断面積、Mu（上・下）。梁の計算書の最初の 2 つの段と同じ
+    pub fn stages(&self) -> &[Stage] {
+        &self.stages
+    }
+
+    /// 上端の主筋の断面積 at上（1 段目と 2 段目の和）
+    pub fn at_top(&self) -> Area {
+        Area::mm2(self.top.at.value())
+    }
+
+    /// 下端の主筋の断面積 at下（1 段目と 2 段目の和）
+    pub fn at_bottom(&self) -> Area {
+        Area::mm2(self.bottom.at.value())
+    }
+
+    /// 主筋の上限強度 σy（F × 上限強度の倍率）
+    pub fn sigma_y(&self) -> Stress {
+        Stress::n_per_mm2(self.sigma_y.value())
+    }
+
+    /// スラブ筋の断面積 as
+    pub fn slab_area(&self) -> Area {
+        Area::mm2(self.slab_area.value())
+    }
+
+    /// スラブ筋の上限強度 sσy（F × 上限強度の倍率）。スラブ筋の断面積が 0 なら 0
+    pub fn sigma_y_slab(&self) -> Stress {
+        Stress::n_per_mm2(self.sigma_y_slab.value())
+    }
+
+    /// Mu上（上端引張、スラブ筋を含む）
+    pub fn mu_top(&self) -> Moment {
+        Moment::knm(self.mu_top.value())
+    }
+
+    /// Mu下（下端引張、スラブ筋なし）
+    pub fn mu_bottom(&self) -> Moment {
+        Moment::knm(self.mu_bottom.value())
+    }
 }
 
 /// 1 つの端の記号と名
@@ -77,12 +123,13 @@ const BOTTOM: EndSymbols = EndSymbols {
     name: "下端",
 };
 
-pub(super) fn flexure(beam: &CheckedBeam) -> Flexure {
-    let input = beam.input();
-    let main = &input.main_bars;
+/// 梁の曲げ。確かめた曲げの欄の組から、スラブ筋の断面積と Mu（上・下）の段と値を求める。入力は確かめてあるので
+/// 失敗しない
+pub fn flexure(group: &CheckedFlexure) -> Flexure {
+    let input = group.input();
     let slab = &input.slab_bars;
     let depth = || Expr::sym(sym::D, input.depth.as_mm());
-    let bar = table::bar(main.designation).expect("主筋の呼び名は確かめてある");
+    let bar = table::bar(input.main_designation).expect("主筋の呼び名は確かめてある");
     let db = bar.db.as_mm();
 
     // スラブ筋の断面積
@@ -91,7 +138,7 @@ pub(super) fn flexure(beam: &CheckedBeam) -> Flexure {
         "スラブ筋の断面積",
         sym::AS,
         "mm²",
-        Expr::sym(sym::NS, f64::from(beam.slab_layers()))
+        Expr::sym(sym::NS, f64::from(group.slab_layers()))
             * Expr::sym(sym::AS1, slab_bar.area.as_mm2())
             * Expr::sym(sym::BE_SLAB, slab.effective_width.as_mm())
             / Expr::sym(sym::XS, slab.spacing.as_mm()),
@@ -155,14 +202,14 @@ pub(super) fn flexure(beam: &CheckedBeam) -> Flexure {
             d,
         }
     };
-    let top = end(&TOP, beam.top(), main.dt1_top.as_mm());
-    let bottom = end(&BOTTOM, beam.bottom(), main.dt1_bottom.as_mm());
+    let top = end(&TOP, group.top(), input.dt1_top.as_mm());
+    let bottom = end(&BOTTOM, group.bottom(), input.dt1_bottom.as_mm());
     let sigma_y = step(
         "主筋の上限強度",
         sym::SIGMA_Y,
         "N/mm²",
-        Expr::sym(sym::F_MAIN, main.kind.f().as_n_per_mm2())
-            * Expr::sym(sym::ALPHA, main.kind.upper_factor()),
+        Expr::sym(sym::F_MAIN, input.main_kind.f().as_n_per_mm2())
+            * Expr::sym(sym::ALPHA, input.main_kind.upper_factor()),
     );
     let slab_has_area = slab_area.value() > 0.0;
     let sigma_y_slab = step(
@@ -209,39 +256,20 @@ pub(super) fn flexure(beam: &CheckedBeam) -> Flexure {
             Row::Step(bars.d.clone()),
         ]);
     }
-    mu_rows.push(Row::Step(sigma_y));
+    mu_rows.push(Row::Step(sigma_y.clone()));
     if !slab_has_area {
         mu_rows.push(Row::Note("スラブ筋の断面積が 0 なので sσy = 0".into()));
     }
     mu_rows.extend([
-        Row::Step(sigma_y_slab),
+        Row::Step(sigma_y_slab.clone()),
         Row::Step(ds),
         Row::Step(mu_top.clone()),
         Row::Step(mu_bottom.clone()),
     ]);
     let mu_stage = Stage::new("Mu（上・下）", mu_rows);
 
-    // Qd_Mu
-    let span = || Expr::sym(sym::L, input.span.as_mm());
-    let qd_mu = step(
-        "曲げ終局時のせん断力",
-        sym::QD_MU,
-        "kN",
-        match input.ends {
-            Ends::Both => (leaf(&mu_top) + leaf(&mu_bottom)) * 1000.0 / span(),
-            Ends::Pinned => Expr::max([leaf(&mu_top), leaf(&mu_bottom)]) * 1000.0 / span(),
-        },
-    );
-    let qd_stage = Stage::new(
-        "Qd_Mu",
-        vec![
-            Row::Note(ends_note(input.ends).into()),
-            Row::Step(qd_mu.clone()),
-        ],
-    );
-
     Flexure {
-        stages: vec![slab_stage, mu_stage, qd_stage],
+        stages: vec![slab_stage, mu_stage],
         slab_area,
         db,
         phi1,
@@ -249,8 +277,33 @@ pub(super) fn flexure(beam: &CheckedBeam) -> Flexure {
         gap,
         top,
         bottom,
+        sigma_y,
+        sigma_y_slab,
         mu_top,
         mu_bottom,
-        qd_mu,
     }
+}
+
+/// 梁の曲げ終局時のせん断力 Qd_Mu の行と、その段（端の条件の注記と Qd_Mu）
+pub(super) fn qd_mu(input: &BeamInput, flexure: &Flexure) -> (Step, Stage) {
+    let span = || Expr::sym(sym::L, input.span.as_mm());
+    let qd_mu = step(
+        "曲げ終局時のせん断力",
+        sym::QD_MU,
+        "kN",
+        match input.ends {
+            Ends::Both => (leaf(&flexure.mu_top) + leaf(&flexure.mu_bottom)) * 1000.0 / span(),
+            Ends::Pinned => {
+                Expr::max([leaf(&flexure.mu_top), leaf(&flexure.mu_bottom)]) * 1000.0 / span()
+            }
+        },
+    );
+    let stage = Stage::new(
+        "Qd_Mu",
+        vec![
+            Row::Note(ends_note(input.ends).into()),
+            Row::Step(qd_mu.clone()),
+        ],
+    );
+    (qd_mu, stage)
 }
