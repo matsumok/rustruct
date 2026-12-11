@@ -252,7 +252,7 @@ pub struct CheckedDirection {
     upper_height: Length,
     left: Option<CheckedBeam>,
     right: Option<CheckedBeam>,
-    shape: Option<Shape>,
+    has_upper_column: bool,
 }
 
 impl CheckedDirection {
@@ -300,7 +300,7 @@ impl CheckedDirection {
 
     /// 形。梁の無い方向は `None`
     pub fn shape(&self) -> Option<Shape> {
-        self.shape
+        Shape::of(self.beam_count(), self.has_upper_column)
     }
 }
 
@@ -435,7 +435,6 @@ impl DirectionInput {
         if found.len() > before {
             return None;
         }
-        let beam_count = usize::from(left.is_some()) + usize::from(right.is_some());
         Some(CheckedDirection {
             column_depth,
             column_width,
@@ -443,7 +442,7 @@ impl DirectionInput {
             upper_height,
             left,
             right,
-            shape: Shape::of(beam_count, column.has_upper),
+            has_upper_column: column.has_upper,
         })
     }
 }
