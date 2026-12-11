@@ -5,7 +5,7 @@
 mod common;
 
 use common::assert_relative;
-use common::joint_shear::{case_1, case_3, case_4, case_5, case_6};
+use common::joint_shear::{case_1, case_2, case_3, case_4, case_5, case_6};
 use rustruct_calc::joint_shear::{DEFAULT_TARGET, Inverse, Stop, evaluate, invert};
 use rustruct_types::joint_shear::{Direction, JointInput};
 use rustruct_types::quantity::{Length, Stress};
@@ -51,7 +51,7 @@ fn assert_rows(inverse: &Inverse, rows: &[Expected]) {
 
 fn assert_satisfied(inverse: &Inverse, expected: [bool; 11]) {
     assert_eq!(inverse.candidates().len(), 11, "行数");
-    let actual: Vec<bool> = inverse.candidates().iter().map(|c| c.satisfied).collect();
+    let actual: Vec<bool> = inverse.candidates().iter().map(|c| c.satisfied()).collect();
     assert_eq!(actual, expected, "満たす");
 }
 
@@ -86,7 +86,7 @@ fn case_4_picks_fc60_at_the_default_target() {
         ],
     );
     assert_eq!(chosen_name(&inverse), Some("Fc60"));
-    assert_eq!(inverse.chosen().unwrap().fc, Stress::n_per_mm2(60.0));
+    assert_eq!(inverse.chosen().unwrap().fc(), Stress::n_per_mm2(60.0));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn a_direction_without_beams_is_left_out_of_the_condition() {
         ],
     );
     assert!(inverse.candidates().iter().all(|c| c.ratio_y.is_none()));
-    assert!(inverse.candidates()[0].satisfied);
+    assert!(inverse.candidates()[0].satisfied());
     assert_eq!(chosen_name(&inverse), Some("Fc36"));
 }
 
@@ -171,6 +171,12 @@ fn case_1_picks_fc36_and_its_fc48_row_is_the_core_ratio() {
 }
 
 #[test]
+fn case_2_picks_fc36() {
+    let inverse = inverted(&case_2(), DEFAULT_TARGET).expect("止まらない");
+    assert_eq!(chosen_name(&inverse), Some("Fc36"));
+}
+
+#[test]
 fn case_6_picks_fc36() {
     let inverse = inverted(&case_6(), DEFAULT_TARGET).expect("止まらない");
     assert_rows(
@@ -191,7 +197,6 @@ fn a_direction_with_qdju_not_positive_stops_the_inversion() {
     input.y.lower_height = Length::mm(1400.0);
     let stop = inverted(&input, DEFAULT_TARGET).expect_err("止まる");
     assert_eq!(stop, Stop::NotCheckable(Direction::X));
-    assert_eq!(stop.to_string(), "X 方向は Qdju ≦ 0 なので検定できない");
 }
 
 #[test]

@@ -3,30 +3,15 @@
 //! 候補は全部を計算して表にする。候補ごとの計算は [`evaluate`] で、「満たす」は [`DirectionCheck::judgement_with`]
 //! （[`judge`](super::judge) の上限 = 目標値）から出す。画面・計算書の判定と同じ関数なので、判断が分かれない。
 
-use std::fmt;
-
 use rustruct_types::joint_shear::{CheckedJoint, Direction, JointInput};
 use rustruct_types::quantity::Stress;
 
+use crate::beam_shear::FC_CANDIDATES;
+
 use super::{DirectionEvaluation, Judgement, evaluate};
 
-/// 目標値の既定。逆算で満たす検定値の上限
-pub const DEFAULT_TARGET: f64 = 0.9;
-
-/// Fc の候補 [N/mm²]。小さい方から見る
-const FC_CANDIDATES: [Stress; 11] = [
-    Stress::n_per_mm2(36.0),
-    Stress::n_per_mm2(42.0),
-    Stress::n_per_mm2(48.0),
-    Stress::n_per_mm2(54.0),
-    Stress::n_per_mm2(60.0),
-    Stress::n_per_mm2(70.0),
-    Stress::n_per_mm2(80.0),
-    Stress::n_per_mm2(90.0),
-    Stress::n_per_mm2(100.0),
-    Stress::n_per_mm2(110.0),
-    Stress::n_per_mm2(120.0),
-];
+/// 目標値の既定。梁の逆算と同じ値
+pub use crate::beam_shear::DEFAULT_TARGET;
 
 /// 逆算を止めるわけ。止めるときは候補を作らない
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,37 +22,36 @@ pub enum Stop {
     NotCheckable(Direction),
 }
 
-/// 「目標値は 0 より大きい有限の数」、「X 方向は Qdju ≦ 0 なので検定できない」
-impl fmt::Display for Stop {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TargetNotPositiveFinite => f.write_str("目標値は 0 より大きい有限の数"),
-            Self::NotCheckable(direction) => {
-                let name = match direction {
-                    Direction::X => "X",
-                    Direction::Y => "Y",
-                };
-                write!(f, "{name} 方向は Qdju ≦ 0 なので検定できない")
-            }
-        }
-    }
-}
-
 /// 候補の表の 1 行
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
     /// 候補の名（`Fc36`）
     pub name: String,
-    /// その候補の柱の Fc
-    pub fc: Stress,
     /// その候補を入れた入力。選んだ候補を入力に移すのにそのまま使う
     pub input: JointInput,
     /// X 方向の決定の組の検定値。丸めない値。梁の無い方向は `None`
     pub ratio_x: Option<f64>,
     /// Y 方向の決定の組の検定値。丸めない値。梁の無い方向は `None`
     pub ratio_y: Option<f64>,
-    /// 満たす。梁のある方向の決定の判定（上限 = 目標値）がすべて OK。梁の無い方向は条件に入れない
-    pub satisfied: bool,
+    /// X 方向の決定の組の判定（上限 = 目標値）。梁の無い方向は `None`
+    pub judgement_x: Option<Judgement>,
+    /// Y 方向の決定の組の判定（上限 = 目標値）。梁の無い方向は `None`
+    pub judgement_y: Option<Judgement>,
+}
+
+impl Candidate {
+    /// その候補の柱の Fc。入力から返す
+    pub fn fc(&self) -> Stress {
+        self.input.column.fc
+    }
+
+    /// 満たす。梁のある方向の決定の判定がすべて OK。梁の無い方向は条件に入れない
+    pub fn satisfied(&self) -> bool {
+        [self.judgement_x, self.judgement_y]
+            .into_iter()
+            .flatten()
+            .all(Judgement::passes)
+    }
 }
 
 /// 逆算の結果。候補は全部を並びの順に持つ
@@ -109,7 +93,7 @@ pub fn invert(joint: &CheckedJoint, target: f64) -> Result<Inverse, Stop> {
         .iter()
         .map(|&fc| candidate(joint, fc, target))
         .collect();
-    let chosen = candidates.iter().position(|candidate| candidate.satisfied);
+    let chosen = candidates.iter().position(Candidate::satisfied);
     Ok(Inverse {
         target,
         candidates,
@@ -130,18 +114,18 @@ fn candidate(joint: &CheckedJoint, fc: Stress, target: f64) -> Candidate {
         DirectionEvaluation::NoBeam => None,
         DirectionEvaluation::Checked(check) => Some(check.decisive().ratio()),
     };
-    let satisfied = [Direction::X, Direction::Y].into_iter().all(|direction| {
+    let judgement_of = |direction| {
         evaluation
             .direction(direction)
             .checked()
-            .is_none_or(|check| check.judgement_with(target).passes())
-    });
+            .map(|check| check.judgement_with(target))
+    };
     Candidate {
         name: format!("Fc{}", fc.as_n_per_mm2()),
-        fc,
         ratio_x: ratio_of(Direction::X),
         ratio_y: ratio_of(Direction::Y),
-        satisfied,
+        judgement_x: judgement_of(Direction::X),
+        judgement_y: judgement_of(Direction::Y),
         input,
     }
 }
