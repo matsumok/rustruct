@@ -842,17 +842,25 @@ fn the_plan_writes_a_nonzero_offset_and_the_joint_width_of_the_core() {
         "400×700",
         "ずれ -250",
         "Y 方向 Bj 725",
-        "柱 1,100×1,100",
+        "柱 1100×1100",
     ] {
         assert!(text.contains(line), "「{line}」が無い: {text}");
     }
     let mono = plan_mono_texts(&html);
-    for number in ["400×700", "-250", "725", "1,100×1,100"] {
+    for number in ["400×700", "-250", "725", "1100×1100"] {
         assert!(
             mono.iter().any(|t| t == number),
             "数「{number}」が等幅の text に無い: {mono:?}"
         );
     }
+}
+
+/// 平面図の寸法は、同じ頁の表と梁の計算書の配筋の文字と同じく桁を区切らない（案 4 の柱 1100×1100、梁 C の 600×900）
+#[test]
+fn the_plan_writes_dimensions_without_digit_grouping() {
+    let text = plan_text(&page(fields_of(&case_4())));
+    assert!(text.contains("柱 1100×1100"), "{text}");
+    assert!(!text.contains(','), "{text}");
 }
 
 /// 案 5: 梁は X の左の 1 本だけで、梁の無い Y の Bj は書かない
