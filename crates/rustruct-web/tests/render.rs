@@ -4,6 +4,8 @@
 mod common;
 use common::markup::{count_tags, elements, tags, title};
 use common::{assert_in_order, element, text_of};
+use rustruct_calc::joint_shear::TeeNotice;
+use rustruct_types::joint_shear::Reason;
 use rustruct_web::{NOT_FOUND_PATH, render_path, static_paths};
 
 #[test]
@@ -197,6 +199,7 @@ fn ssg_paths_are_the_static_routes_and_the_not_found_page() {
             "/tools/beam-shear/manual",
             "/tools/beam-shear/list",
             "/tools/joint-shear",
+            "/tools/joint-shear/manual",
             "/tools/joint-shear/list",
             "/tools/bolted-splice",
             "/tools/bolted-splice/manual",
@@ -256,6 +259,10 @@ fn title_is_page_name_then_site_name() {
         (
             "/tools/joint-shear",
             "柱梁接合部のせん断保証設計 · rustruct.matsumok.com",
+        ),
+        (
+            "/tools/joint-shear/manual",
+            "柱梁接合部のせん断保証設計の説明書 · rustruct.matsumok.com",
         ),
         (
             "/tools/joint-shear/list",
@@ -469,6 +476,7 @@ fn page_body_does_not_repeat_the_address() {
         "/tools/beam-shear/manual",
         "/tools/beam-shear/list",
         "/tools/joint-shear",
+        "/tools/joint-shear/manual",
         "/tools/joint-shear/list",
         "/tools/bolted-splice",
         "/tools/bolted-splice/manual",
@@ -505,6 +513,7 @@ fn badge_after_heading(html: &str) -> Option<(String, String, String)> {
 fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
     for (tool, heading) in [
         ("/tools/beam-shear", "梁のせん断保証設計"),
+        ("/tools/joint-shear", "柱梁接合部のせん断保証設計"),
         ("/tools/bolted-splice", "高力ボルト継手"),
         ("/tools/kirchhoff-plate", "Kirchhoff 板の曲げ"),
         ("/tools/slab-thickness", "必要スラブ厚さ"),
@@ -529,6 +538,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
         "/tools/bolted-splice/manual",
         "/tools/bolted-splice/list",
         "/tools/beam-shear/list",
+        "/tools/joint-shear/manual",
         "/tools/joint-shear/list",
         "/tools/kirchhoff-plate/manual",
         "/tools/slab-thickness/manual",
@@ -545,6 +555,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
 fn the_manual_is_headed_and_reached_through_its_tool_in_the_breadcrumb() {
     for (tool, heading) in [
         ("beam-shear", "梁のせん断保証設計の説明書"),
+        ("joint-shear", "柱梁接合部のせん断保証設計の説明書"),
         ("bolted-splice", "高力ボルト継手の説明書"),
         ("kirchhoff-plate", "Kirchhoff 板の曲げの説明書"),
         ("slab-thickness", "必要スラブ厚さの説明書"),
@@ -637,6 +648,56 @@ fn the_beam_shear_manual_has_its_sections_and_typeset_formulas() {
             !shown.contains(raw),
             "本文に組んでいない {raw} が残っている: {shown}"
         );
+    }
+}
+
+/// 柱梁接合部のせん断保証設計の説明書は Issue #307 の中身（入力の欄、梁の案から写す、形と係数、向きの組と決定、
+/// Tu・Tu′・Qcu・Qdju・Vju、偏心、検定値と判定、Qdju ≦ 0、T 形の知らせ、逆算、計算書、接合部の一覧と書き出しと
+/// 読み込み、範囲の外）の節の並びで、式は MathML に組まれ、知らせと確かめの理由は計算核と入口の文のまま
+#[test]
+fn the_joint_shear_manual_has_its_sections_and_typeset_formulas() {
+    let path = "/tools/joint-shear/manual";
+    assert_eq!(
+        manual_sections(path),
+        [
+            "1 この Tool で決めるもの",
+            "2 入力",
+            "3 梁の案から写す",
+            "4 形と係数",
+            "5 向きの組と Qdju",
+            "6 Vju と偏心",
+            "7 検定値と判定",
+            "8 逆算",
+            "9 丸め",
+            "10 計算書",
+            "11 接合部の一覧と保存",
+        ]
+    );
+    let html = render_path(path);
+    let article = element(element(&html, "main"), "article");
+    let display = count_tags(article, "math", &[("display", "block")]);
+    assert!(display > 0, "別行の式が無い");
+    assert!(count_tags(article, "math", &[]) > display, "文中の式が無い");
+    let shown = text_of(&strip_annotations(article));
+    for raw in ["$", "\\frac", "\\mathrm", "\\min"] {
+        assert!(
+            !shown.contains(raw),
+            "本文に組んでいない {raw} が残っている: {shown}"
+        );
+    }
+    let quoted = [
+        TeeNotice.to_string(),
+        Reason::WiderThanColumn.to_string(),
+        Reason::OffsetOutsideColumn.to_string(),
+        Reason::NoBeam.to_string(),
+    ];
+    for words in quoted.iter().map(String::as_str).chain([
+        "梁なし",
+        "Qdju ≦ 0 なので検定できない",
+        "梁が無いので検定しない",
+        "接合部の一覧",
+    ]) {
+        assert!(shown.contains(words), "説明書に「{words}」が無い: {shown}");
     }
 }
 
