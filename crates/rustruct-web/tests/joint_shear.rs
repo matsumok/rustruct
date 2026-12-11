@@ -1,6 +1,7 @@
-//! 柱梁接合部のせん断保証設計（Issue #301）: `/tools` の一覧と `/tools/joint-shear` のページ。
+//! 柱梁接合部のせん断保証設計（Issue #301・#302）: `/tools` の一覧と `/tools/joint-shear` のページ、梁の案から写す。
 //! 言葉は `docs/tools/joint-shear/GLOSSARY.md`。判定と検定値と途中の値は `rustruct-calc` が出し、ここでは表示の文字を
-//! 見る。期待値は仕様 #296 の作った入力（案 1〜6 と、足した入力）を元の計算に入れて出した値。
+//! 見る。期待値は仕様 #296 の作った入力（案 1〜6 と、足した入力）を元の計算に入れて出した値。梁の案の一覧は
+//! `render_path_with` で根の context に渡して描く。
 
 mod common;
 
@@ -9,15 +10,18 @@ mod common;
 #[allow(dead_code)]
 mod case;
 
-use case::{case_1, case_3, case_4, case_5};
+use case::{beam_c, beam_noslab, case_1, case_3, case_4, case_5, present};
 use common::{assert_in_order, element, markup, text_of};
 use rustruct_calc::joint_shear::evaluate;
-use rustruct_types::beam_shear::BeamBarKind;
-use rustruct_types::joint_shear::{ColumnField, Direction, JointInput, SavedInput, Side};
+use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, MainBars};
+use rustruct_types::joint_shear::{Beam, ColumnField, Direction, JointInput, SavedInput, Side};
+use rustruct_types::list::{Item, ListInput};
+use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
 use rustruct_web::{
-    JOINT_INPUT_KEY, JointBeamField, JointField, JointInputs, JointOutcome, JointUnopenable,
-    joint_inputs_of, joint_restored_inputs, joint_saved_json, render_path, render_path_with,
+    BeamInputs, BeamOutcome, CaseListState, JOINT_INPUT_KEY, JointBeamField, JointField,
+    JointInputs, JointOutcome, JointUnopenable, ListChange, copy_case, joint_inputs_of,
+    joint_restored_inputs, joint_saved_json, render_path, render_path_with,
 };
 
 const PATH: &str = "/tools/joint-shear";
@@ -418,4 +422,332 @@ fn an_input_with_a_designation_or_kind_not_offered_cannot_be_put_in_the_fields()
     );
     let saved = serde_json::to_string(&SavedInput::of(&input)).expect("JSON");
     assert_eq!(joint_restored_inputs(&saved), None);
+}
+
+/// 接合部の梁 `beam` の欄（b・D・主筋・dt1・スラブ筋・L）を持つ梁の案。名称は梁の名称で、写さない欄（Fc・あばら筋・
+/// 端の条件・Qo・dcs・1 段目の上限本数）は梁の画面の初期値。`change` で替えてから返す
+fn case_of(beam: &Beam, change: impl FnOnce(&mut BeamInput)) -> BeamInput {
+    let mut input = BeamOutcome::from_inputs(&BeamInputs::default())
+        .input()
+        .expect("梁の画面の初期値は読める")
+        .clone();
+    let flexure = &beam.flexure;
+    input.name = beam.name.clone();
+    input.b = beam.b;
+    input.depth = flexure.depth;
+    input.main_bars = MainBars {
+        kind: flexure.main_kind,
+        designation: flexure.main_designation,
+        top: flexure.top,
+        bottom: flexure.bottom,
+        dt1_top: flexure.dt1_top,
+        dt1_bottom: flexure.dt1_bottom,
+        dcs: input.main_bars.dcs,
+    };
+    input.slab_bars = flexure.slab_bars;
+    input.span = beam.span;
+    change(&mut input);
+    input
+}
+
+/// 梁の案 `cases` をこの順に足した梁の案の一覧
+fn case_list(cases: Vec<BeamInput>) -> CaseListState {
+    let mut list = CaseListState::default();
+    for case in cases {
+        list.change(ListChange::Add(Box::new(case.into_item())));
+    }
+    list
+}
+
+/// 作った入力の梁 C・NOSLAB の案をこの順に並べた梁の案の一覧
+fn c_and_noslab() -> CaseListState {
+    case_list(vec![
+        case_of(&beam_c(), |_| {}),
+        case_of(&beam_noslab(), |_| {}),
+    ])
+}
+
+/// 一覧の組 `group` の、写すボタンの文字と押せるか（`disabled` が無いか）
+fn copy_buttons(group: &str) -> Vec<(String, bool)> {
+    markup::elements(group, "button")
+        .into_iter()
+        .filter(|button| text_of(button).ends_with("に写す"))
+        .map(|button| {
+            let enabled = markup::tags(button)[0].get("disabled").is_none();
+            (text_of(button), enabled)
+        })
+        .collect()
+}
+
+/// 一覧の `number` 番（1 から）の案
+fn item(list: &CaseListState, number: usize) -> Item<BeamInput> {
+    list.list().items()[number - 1].clone()
+}
+
+/// 案 4 の柱（1100×1100、Fc 36、上の柱なし）と h下 3600 を入れ、梁をどれも「無し」にした欄。梁の欄は初期値のまま
+fn case_4_without_beams() -> JointInputs {
+    let mut inputs = JointInputs::default();
+    inputs.set(JointField::Column(ColumnField::Width), "1100");
+    inputs.set(JointField::Column(ColumnField::Depth), "1100");
+    inputs.set(JointField::Column(ColumnField::Fc), "36");
+    inputs.set(JointField::Column(ColumnField::Upper), "N");
+    for direction in [Direction::X, Direction::Y] {
+        inputs.set(JointField::LowerHeight(direction), "3600");
+        for side in [Side::Left, Side::Right] {
+            inputs.set(JointField::Presence(direction, side), "N");
+        }
+    }
+    inputs
+}
+
+/// 案 4 の柱と階高に、梁の案の一覧（1 番 C、2 番 NOSLAB）から X 左に C、Y 右に NOSLAB を写した欄
+fn case_4_copied(list: &CaseListState) -> JointInputs {
+    let inputs = copy_case(
+        &case_4_without_beams(),
+        Direction::X,
+        Side::Left,
+        &item(list, 1),
+    )
+    .expect("C は写せる");
+    copy_case(&inputs, Direction::Y, Side::Right, &item(list, 2)).expect("NOSLAB は写せる")
+}
+
+/// 案 4 を写して作る: 写した梁は作った入力の梁 C・NOSLAB（名称は行の名称）で、X 1.242993407691113 → 1.243 NG、
+/// Y 0.3991913896735873 → 0.400 OK
+#[test]
+fn copying_c_to_the_x_left_and_noslab_to_the_y_right_makes_case_4() {
+    let list = c_and_noslab();
+    let inputs = case_4_copied(&list);
+    let outcome = JointOutcome::from_inputs(&inputs);
+    let input = outcome.input().expect("写した欄は読める");
+    assert_eq!(input.x.left, present(beam_c()));
+    assert_eq!(input.y.right, present(beam_noslab()));
+    assert!(!input.x.right.present && !input.y.left.present);
+    assert_eq!(
+        result_rows(&render_path_with(PATH, (list, inputs))),
+        ["X1.243NG", "Y0.400OK"]
+    );
+}
+
+/// 「無し」の側に写すと「あり」になる。ずれは写さず接合部の欄のまま。ほかの梁の欄と有無は変わらない
+#[test]
+fn copying_into_an_absent_side_makes_it_present_and_keeps_its_offset() {
+    let list = c_and_noslab();
+    let offset = JointField::Beam(Direction::X, Side::Right, JointBeamField::Offset);
+    let mut before = case_4_without_beams();
+    before.set(offset, "50");
+    let after = copy_case(&before, Direction::X, Side::Right, &item(&list, 1)).expect("C は写せる");
+    assert_eq!(
+        after.choice(JointField::Presence(Direction::X, Side::Right)),
+        'Y'
+    );
+    assert_eq!(after.value(offset), "50");
+    assert_eq!(
+        after.value(JointField::Beam(
+            Direction::X,
+            Side::Right,
+            JointBeamField::Name
+        )),
+        "C"
+    );
+    for (direction, side) in [
+        (Direction::X, Side::Left),
+        (Direction::Y, Side::Left),
+        (Direction::Y, Side::Right),
+    ] {
+        let presence = JointField::Presence(direction, side);
+        assert_eq!(after.choice(presence), before.choice(presence));
+        for field in JointBeamField::ALL {
+            let field = JointField::Beam(direction, side, field);
+            assert_eq!(after.value(field), before.value(field), "{field:?}");
+        }
+    }
+}
+
+/// 写した後に梁の案の一覧で C の b を 650 に替えても、接合部の X 左の梁の b は 600 のままで、結果も変わらない
+/// （接合部は梁の案の名を持たず、連動しない）
+#[test]
+fn changing_a_case_after_copying_does_not_change_the_joint() {
+    let mut list = c_and_noslab();
+    let inputs = case_4_copied(&list);
+    let c = item(&list, 1);
+    list.change(ListChange::Rewrite {
+        id: c.id,
+        input: Box::new(BeamInput {
+            b: Length::mm(650.0),
+            ..c.input.clone()
+        }),
+        name: None,
+    });
+    assert_eq!(item(&list, 1).input.b, Length::mm(650.0));
+    let html = render_path_with(PATH, (list, inputs));
+    let x_left = section(&html, "X 方向 左の梁");
+    assert_eq!(
+        markup::count_tags(
+            x_left,
+            "input",
+            &[("aria-label", "b（mm）"), ("value", "600")]
+        ),
+        1,
+        "{x_left}"
+    );
+    assert_eq!(result_rows(&html), ["X1.243NG", "Y0.400OK"]);
+}
+
+/// 写さない欄（Fc・あばら筋・σwy の上書き・端の条件・Qo・dcs・1 段目の上限本数）が違う C の案を写しても、
+/// 接合部の欄と結果は同じ
+#[test]
+fn the_fields_not_copied_do_not_change_the_joint() {
+    let plain = c_and_noslab();
+    let other = case_list(vec![
+        case_of(&beam_c(), |c| {
+            c.fc = Stress::n_per_mm2(60.0);
+            c.stirrups.legs = 4.0;
+            c.stirrups.pitch = Length::mm(150.0);
+            c.stirrups.sigma_wy = Some(Stress::n_per_mm2(300.0));
+            c.ends = Ends::Pinned;
+            c.qo = Force::kn(300.0);
+            c.main_bars.dcs = Some(Length::mm(60.0));
+            c.first_layer_limit = Some(6.0);
+        }),
+        case_of(&beam_noslab(), |c| c.qo = Force::kn(-50.0)),
+    ]);
+    let (plain_inputs, other_inputs) = (case_4_copied(&plain), case_4_copied(&other));
+    assert_eq!(plain_inputs, other_inputs);
+    assert_eq!(
+        result_rows(&render_path_with(PATH, (other, other_inputs))),
+        result_rows(&render_path_with(PATH, (plain, plain_inputs)))
+    );
+}
+
+/// 写した欄の値は、梁の案の保存の形の値と同じ: b・D・主筋（種類・呼び名・本数・dt1上・dt1下）・スラブ筋・L。名称は
+/// 行の名称。端数のある値で見る
+#[test]
+fn the_copied_values_are_the_values_of_the_case_in_its_saved_form() {
+    let list = case_list(vec![case_of(&beam_c(), |c| {
+        c.b = Length::mm(612.5);
+        c.depth = Length::mm(887.5);
+        c.main_bars.top.second = 3.0;
+        c.main_bars.dt1_top = Length::mm(82.5);
+        c.main_bars.dt1_bottom = Length::mm(77.5);
+        c.slab_bars.spacing = Length::mm(187.5);
+        c.slab_bars.effective_width = Length::mm(2412.5);
+        c.slab_bars.sd = Length::mm(47.5);
+        c.span = Length::mm(7012.5);
+    })]);
+    let case = item(&list, 1);
+    let inputs =
+        copy_case(&case_4_without_beams(), Direction::X, Side::Left, &case).expect("C は写せる");
+    let outcome = JointOutcome::from_inputs(&inputs);
+    let joint = serde_json::to_value(SavedInput::of(outcome.input().expect("写した欄は読める")))
+        .expect("JSON");
+    let copied = &joint["input"]["x"]["left"];
+    let beam = serde_json::to_value(case.input.record()).expect("JSON");
+    assert_eq!(copied["name"], "C");
+    for key in ["b_mm", "depth_mm", "slab_bars", "span_mm"] {
+        assert_eq!(copied[key], beam[key], "{key}");
+    }
+    for key in [
+        "kind",
+        "designation",
+        "top",
+        "bottom",
+        "dt1_top_mm",
+        "dt1_bottom_mm",
+    ] {
+        assert_eq!(copied["main_bars"][key], beam["main_bars"][key], "{key}");
+    }
+}
+
+/// 梁の案があれば、X・Y の方向の組に、選ぶ欄「梁の案」（番号と名称。初めは 1 番）と「左の梁に写す」「右の梁に写す」
+#[test]
+fn each_direction_offers_the_cases_to_copy_to_its_left_and_right_beams() {
+    let html = render_path_with(PATH, c_and_noslab());
+    for direction in ["X 方向", "Y 方向"] {
+        let group = section(&html, direction);
+        assert_eq!(
+            markup::count_tags(group, "button", &[("aria-label", "梁の案")]),
+            1,
+            "{direction}: {group}"
+        );
+        assert_in_order(
+            &text_of(group),
+            &["梁の案", "1 C", "左の梁に写す", "右の梁に写す", "h下（mm）"],
+        );
+        assert_eq!(
+            copy_buttons(group),
+            [
+                ("左の梁に写す".to_string(), true),
+                ("右の梁に写す".to_string(), true)
+            ],
+            "{direction}"
+        );
+    }
+}
+
+/// 梁の案の一覧が空なら、選ぶ欄の代わりに梁のせん断保証設計の画面への案内
+#[test]
+fn an_empty_case_list_points_to_the_beam_page() {
+    let html = render_path_with(PATH, CaseListState::default());
+    for direction in ["X 方向", "Y 方向"] {
+        let group = section(&html, direction);
+        assert!(
+            text_of(group).contains(
+                "梁の案はまだ無い。梁のせん断保証設計の画面の「一覧に足す」で足すと、ここで写せる"
+            ),
+            "{direction}: {group}"
+        );
+        assert!(group.contains("href=\"/tools/beam-shear\""), "{group}");
+        assert_eq!(
+            markup::count_tags(group, "button", &[("aria-label", "梁の案")]),
+            0
+        );
+    }
+}
+
+/// SSG の HTML では梁の案の一覧がまだ無いので、選ぶ欄も案内も出さない（WASM が起きてから出す）
+#[test]
+fn the_ssg_html_has_neither_the_case_choice_nor_the_pointer() {
+    let html = render_path(PATH);
+    assert_eq!(
+        markup::count_tags(&html, "button", &[("aria-label", "梁の案")]),
+        0
+    );
+    assert!(!html.contains("写す"), "{html}");
+    assert!(!html.contains("梁の案はまだ無い"), "{html}");
+}
+
+/// 接合部の欄の選択肢に無い種類（倍率の無い SHD685）の案は写さず、写すボタンを使えなくしてわけを出す
+#[test]
+fn a_case_with_a_kind_not_offered_is_not_copied() {
+    let list = case_list(vec![case_of(&beam_c(), |c| {
+        c.main_bars.kind = BeamBarKind::Shd685;
+    })]);
+    assert_eq!(
+        copy_case(
+            &case_4_without_beams(),
+            Direction::X,
+            Side::Left,
+            &item(&list, 1)
+        ),
+        Err(JointUnopenable {
+            field: JointField::Beam(Direction::X, Side::Left, JointBeamField::MainKind),
+            value: "SHD685",
+        })
+    );
+    let html = render_path_with(PATH, list);
+    let group = section(&html, "X 方向");
+    assert!(
+        markup::elements(group, "p")
+            .into_iter()
+            .any(|p| text_of(p) == "写せない（主筋「SHD685」は選べない）"),
+        "{group}"
+    );
+    assert_eq!(
+        copy_buttons(group),
+        [
+            ("左の梁に写す".to_string(), false),
+            ("右の梁に写す".to_string(), false)
+        ]
+    );
 }

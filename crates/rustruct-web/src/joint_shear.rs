@@ -1,5 +1,6 @@
 //! Tool「柱梁接合部のせん断保証設計」（`/tools/joint-shear`）。言葉は `docs/tools/joint-shear/GLOSSARY.md`、範囲・
-//! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003。
+//! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003、
+//! 梁の案から写すことは ADR joint-shear-0004。
 //!
 //! 欄を読んで確かめる前の入力（`JointInput`）を作り、確かめは `rustruct-types` の入口 `JointInput::check`、計算と
 //! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
@@ -9,11 +10,14 @@
 //! 入力の組は「接合部と柱」「X 方向」「Y 方向」と、梁のある側ごとの「X 方向 左の梁」などの組。梁の有無は方向の組に
 //! 置き、「無し」の側の梁の組は出さない（欄は読まず、値は残す）。h上 の欄は出したまま、上の柱なしでは読まない。結果は
 //! 最後の組の下に、X・Y の検定値と判定の表と、T 形と Qdju ≦ 0 の知らせを置く。区切りの右の列に、方向ごとの途中の値
-//! （[`intermediate`]）を置く。今の入力はブラウザに自動で保存し、開き直すと戻す（[`saved`]）。
+//! （[`intermediate`]）を置く。今の入力はブラウザに自動で保存し、開き直すと戻す（[`saved`]）。方向の組の見出しの下に、
+//! 梁のせん断保証設計の案の一覧から梁の欄に写す所を置く（[`copy`]）。
 
+mod copy;
 mod intermediate;
 mod saved;
 
+pub use copy::copy_case;
 pub use saved::{JOINT_INPUT_KEY, joint_restored_inputs, joint_saved_json};
 
 use dioxus::prelude::*;
@@ -434,6 +438,18 @@ pub struct JointUnopenable {
     pub value: &'static str,
 }
 
+/// 「主筋「SHD685」は選べない」（欄の名と字）
+impl std::fmt::Display for JointUnopenable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}「{}」は選べない",
+            self.field.definition().name,
+            self.value
+        )
+    }
+}
+
 /// 選択の欄 `field` の選択肢に記号 `symbol` があるか
 fn offers(field: JointField, symbol: char) -> bool {
     match field.definition().kind {
@@ -446,7 +462,6 @@ fn offers(field: JointField, symbol: char) -> bool {
 /// 単位の換算の 2 進の誤差を落とした f64 の最短の書き方。種類と呼び名の欄の選択肢に無い入力（倍率の無い種類、
 /// 呼び名 D4〜D8）は欄に入れられないので、その欄と値（[`JointUnopenable`]。梁の `inputs_of` と同じ）
 pub fn joint_inputs_of(input: &JointInput) -> Result<JointInputs, JointUnopenable> {
-    use JointBeamField as B;
     let mut inputs = JointInputs::new();
     let presence = |present: bool| if present { PRESENT } else { ABSENT }.to_string();
     let column = &input.column;
@@ -481,44 +496,78 @@ pub fn joint_inputs_of(input: &JointInput) -> Result<JointInputs, JointUnopenabl
                 JointField::Presence(direction, side),
                 presence(entry.present),
             );
-            let field = |field| JointField::Beam(direction, side, field);
             let beam = &entry.beam;
-            let flexure = &beam.flexure;
-            let slab = &flexure.slab_bars;
-            let choices = [
-                (
-                    B::MainKind,
-                    Some(beam_kind_symbol(flexure.main_kind)),
-                    flexure.main_kind.symbol(),
-                ),
-                (
-                    B::MainBar,
-                    offered_bar_symbol(beam::StirrupBar::Deformed(flexure.main_designation)),
-                    flexure.main_designation.name(),
-                ),
-                (
-                    B::SlabKind,
-                    Some(beam_kind_symbol(slab.kind)),
-                    slab.kind.symbol(),
-                ),
-                (
-                    B::SlabBar,
-                    offered_bar_symbol(beam::StirrupBar::Deformed(slab.designation)),
-                    slab.designation.name(),
-                ),
-            ];
-            for (part, symbol, value) in choices {
-                let symbol = symbol.filter(|symbol| offers(field(part), *symbol)).ok_or(
-                    JointUnopenable {
-                        field: field(part),
-                        value,
-                    },
-                )?;
-                inputs.set(field(part), symbol.to_string());
+            let place = BeamPlace { direction, side };
+            for (field, text) in place.texts(&beam.name, beam.b, &beam.flexure, beam.span)? {
+                inputs.set(field, text);
             }
-            let texts = [
-                (B::Name, beam.name.clone()),
-                (B::Width, field_text(beam.b.as_mm())),
+            inputs.set(
+                place.field(JointBeamField::Offset),
+                field_text(beam.offset.as_mm()),
+            );
+        }
+    }
+    Ok(inputs)
+}
+
+/// 梁の置き場（方向と側）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BeamPlace {
+    direction: Direction,
+    side: Side,
+}
+
+impl BeamPlace {
+    /// この梁の欄
+    fn field(self, field: JointBeamField) -> JointField {
+        JointField::Beam(self.direction, self.side, field)
+    }
+
+    /// この梁の、ずれを除く欄と字: 名称 `name`、b、曲げの欄の組（D・主筋・dt1・スラブ筋）、L。数は
+    /// [`field_text`] の字。種類と呼び名の欄の選択肢に無い値があれば、どの欄の字も返さずにその欄と値
+    fn texts(
+        self,
+        name: &str,
+        b: Length,
+        flexure: &FlexureInput,
+        span: Length,
+    ) -> Result<Vec<(JointField, String)>, JointUnopenable> {
+        use JointBeamField as B;
+        let slab = &flexure.slab_bars;
+        let choices = [
+            (
+                B::MainKind,
+                Some(beam_kind_symbol(flexure.main_kind)),
+                flexure.main_kind.symbol(),
+            ),
+            (
+                B::MainBar,
+                offered_bar_symbol(beam::StirrupBar::Deformed(flexure.main_designation)),
+                flexure.main_designation.name(),
+            ),
+            (
+                B::SlabKind,
+                Some(beam_kind_symbol(slab.kind)),
+                slab.kind.symbol(),
+            ),
+            (
+                B::SlabBar,
+                offered_bar_symbol(beam::StirrupBar::Deformed(slab.designation)),
+                slab.designation.name(),
+            ),
+        ];
+        let mut texts = Vec::new();
+        for (part, symbol, value) in choices {
+            let field = self.field(part);
+            let symbol = symbol
+                .filter(|symbol| offers(field, *symbol))
+                .ok_or(JointUnopenable { field, value })?;
+            texts.push((field, symbol.to_string()));
+        }
+        texts.extend(
+            [
+                (B::Name, name.to_string()),
+                (B::Width, field_text(b.as_mm())),
                 (B::Depth, field_text(flexure.depth.as_mm())),
                 (B::TopFirst, field_text(flexure.top.first)),
                 (B::TopSecond, field_text(flexure.top.second)),
@@ -530,15 +579,12 @@ pub fn joint_inputs_of(input: &JointInput) -> Result<JointInputs, JointUnopenabl
                 (B::SlabSpacing, field_text(slab.spacing.as_mm())),
                 (B::SlabWidth, field_text(slab.effective_width.as_mm())),
                 (B::SlabSd, field_text(slab.sd.as_mm())),
-                (B::Span, field_text(beam.span.as_mm())),
-                (B::Offset, field_text(beam.offset.as_mm())),
-            ];
-            for (part, text) in texts {
-                inputs.set(field(part), text);
-            }
-        }
+                (B::Span, field_text(span.as_mm())),
+            ]
+            .map(|(part, text)| (self.field(part), text)),
+        );
+        Ok(texts)
     }
-    Ok(inputs)
 }
 
 /// 検定値の書き方。丸めは `rounding::RATIO`（小数 3 桁に +∞ の向きへ切り上げ。梁と同じ規則）
@@ -546,17 +592,19 @@ fn ratio_text(ratio: f64) -> String {
     fixed(rounding::RATIO.apply(ratio), 3)
 }
 
-/// 入力の組: 見出し（部位の組だけ）、Sheet の行、注記
+/// 入力の組: 見出し（部位の組だけ）、Sheet の行、注記、梁の案から写す方向
 #[derive(Debug, Clone, PartialEq)]
 struct Group {
     /// 組の上に置く見出し。接合部と柱の組には置かない
     caption: Option<String>,
     rows: Vec<Row<JointField>>,
     notes: Vec<String>,
+    /// 見出しと Sheet の間に「梁の案から写す」（[`copy::CaseCopy`]）を置く方向。方向の組だけ
+    copy: Option<Direction>,
 }
 
-/// 入力の組を画面の並びに。接合部と柱、X 方向、X 方向の梁のある側の梁、Y 方向、Y 方向の梁。「無し」の側では梁の
-/// 組を出さない。h上 の欄はいつも出し、上の柱なしでは読まないことを注記で言う（梁の σwy の欄と同じ出し方。
+/// 入力の組を画面の並びに。接合部と柱、X 方向、X 方向の梁のある側の梁、Y 方向、Y 方向の梁。方向の組は見出しの下に
+/// 梁の案から写す所を置く（ADR joint-shear-0004）。「無し」の側では梁の組を出さない。h上 の欄はいつも出し、上の柱なしでは読まないことを注記で言う（梁の σwy の欄と同じ出し方。
 /// ADR joint-shear-0003）
 fn groups(inputs: &JointInputs) -> Vec<Group> {
     let pair = |a, b| Row::Fields(vec![a, b]);
@@ -577,6 +625,7 @@ fn groups(inputs: &JointInputs) -> Vec<Group> {
             "柱の b は X 方向、D は Y 方向の寸法".into(),
             "Fc は下の柱の Fc を入れる".into(),
         ],
+        copy: None,
     }];
     for direction in [Direction::X, Direction::Y] {
         let name = direction_name(direction);
@@ -614,6 +663,7 @@ fn groups(inputs: &JointInputs) -> Vec<Group> {
                 ),
             ],
             notes,
+            copy: Some(direction),
         });
         for side in [Side::Left, Side::Right] {
             if inputs.choice(JointField::Presence(direction, side)) != PRESENT {
@@ -623,6 +673,7 @@ fn groups(inputs: &JointInputs) -> Vec<Group> {
                 caption: Some(format!("{name} 方向 {}", side_name(side))),
                 rows: beam_rows(direction, side),
                 notes: Vec::new(),
+                copy: None,
             });
         }
     }
@@ -682,7 +733,7 @@ pub(crate) fn JointShearPage() -> Element {
 }
 
 /// 入力の組 1 つ。部位の組（見出しのあるもの）は組の上に見出しを置く（`docs/design/README.md`「ツール画面の約束」）。
-/// `children` は組の下の結果
+/// 方向の組は見出しと Sheet の間に梁の案から写す所を置く（間はどちらも `space-2`）。`children` は組の下の結果
 #[component]
 fn GroupSheet(
     inputs: Signal<JointInputs>,
@@ -703,6 +754,9 @@ fn GroupSheet(
         Some(caption) => rsx! {
             Block {
                 Caption { {caption} }
+                if let Some(direction) = group.copy {
+                    copy::CaseCopy { inputs, direction }
+                }
                 {sheet}
             }
         },
