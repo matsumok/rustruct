@@ -64,6 +64,9 @@ mod list;
 /// Tool「梁のせん断保証設計」のページ。
 mod beam_shear;
 
+/// Tool「柱梁接合部のせん断保証設計」のページ。
+mod joint_shear;
+
 /// Tool「高力ボルト継手」のページ。
 mod bolted_splice;
 
@@ -120,6 +123,11 @@ pub use bolted_splice::{render_report, render_report_with};
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};
 pub use inputs::InputRecord;
+pub use joint_shear::{
+    JOINT_INPUT_KEY, JointBeamField, JointField, JointInputs, JointInverseField,
+    JointInverseInputs, JointInverseOutcome, JointInverseState, JointOutcome, JointUnopenable,
+    copy_case, joint_inputs_of, joint_restored_inputs, joint_saved_json, take_joint_candidate,
+};
 pub use kirchhoff_plate::{
     InputField, MAXIMUM_ROWS, Material, MaximumRow, PlateFigure, PlateInputs, PlateOutcome,
     PlateReadout, Quantity, material, switch_material,
