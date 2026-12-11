@@ -12,17 +12,24 @@ mod case;
 use case::{case_1, case_3, case_4, case_5};
 use common::{assert_in_order, element, markup, text_of};
 use rustruct_calc::joint_shear::evaluate;
-use rustruct_types::joint_shear::{ColumnField, Direction, JointInput, Side};
+use rustruct_types::beam_shear::BeamBarKind;
+use rustruct_types::joint_shear::{ColumnField, Direction, JointInput, SavedInput, Side};
+use rustruct_types::rebar::BarDesignation;
 use rustruct_web::{
-    JOINT_INPUT_KEY, JointBeamField, JointField, JointInputs, JointOutcome, joint_inputs_of,
-    joint_restored_inputs, joint_saved_json, render_path, render_path_with,
+    JOINT_INPUT_KEY, JointBeamField, JointField, JointInputs, JointOutcome, JointUnopenable,
+    joint_inputs_of, joint_restored_inputs, joint_saved_json, render_path, render_path_with,
 };
 
 const PATH: &str = "/tools/joint-shear";
 
+/// 作った入力 `input` を入れた欄（作った入力の種類と呼び名はどれも選択肢にある）
+fn fields_of(input: &JointInput) -> JointInputs {
+    joint_inputs_of(input).expect("作った入力は欄に入る")
+}
+
 /// 作った入力 `input` を欄に入れ、`change` で打った後の欄
 fn inputs_of(input: &JointInput, change: impl FnOnce(&mut JointInputs)) -> JointInputs {
-    let mut inputs = joint_inputs_of(input);
+    let mut inputs = fields_of(input);
     change(&mut inputs);
     inputs
 }
@@ -124,7 +131,7 @@ fn the_initial_case_1_shows_ok_with_0_333_and_0_315() {
 /// 案 3: X は T 形で 0.5412247840760381 → 0.542 OK と T 形の知らせ、Y は 0.5636505161665146 → 0.564 OK
 #[test]
 fn case_3_shows_the_tee_notice_for_x_and_ok_in_both_directions() {
-    let html = page(joint_inputs_of(&case_3()));
+    let html = page(fields_of(&case_3()));
     assert_eq!(result_rows(&html), ["X0.542OK", "Y0.564OK"]);
     assert_eq!(
         result_notes(&html),
@@ -135,14 +142,14 @@ fn case_3_shows_the_tee_notice_for_x_and_ok_in_both_directions() {
 /// 案 4: X 1.242993407691113 → 1.243 NG、Y 0.3991913896735873 → 0.400 OK
 #[test]
 fn case_4_shows_ng_for_x_and_ok_for_y() {
-    let html = page(joint_inputs_of(&case_4()));
+    let html = page(fields_of(&case_4()));
     assert_eq!(result_rows(&html), ["X1.243NG", "Y0.400OK"]);
 }
 
 /// 案 5: Y はどこにも梁が無いので「梁なし」で、途中の値は「—」
 #[test]
 fn case_5_has_no_beam_in_y_and_no_intermediate_values_there() {
-    let html = page(joint_inputs_of(&case_5()));
+    let html = page(fields_of(&case_5()));
     assert_eq!(result_rows(&html), ["X0.596OK", "Y—梁なし"]);
     let y = intermediate_values(&html, "Y");
     assert_eq!(y.len(), 13, "{y:?}");
@@ -229,7 +236,7 @@ fn the_screen_judgement_is_the_judgement_of_the_calculation_core() {
     };
     for input in [case_1(), case_3(), case_4(), case_5(), low(case_4())] {
         let core = evaluate(&input.check().expect("作った入力は範囲の中"));
-        let outcome = JointOutcome::from_inputs(&joint_inputs_of(&input));
+        let outcome = JointOutcome::from_inputs(&fields_of(&input));
         for direction in [Direction::X, Direction::Y] {
             assert_eq!(
                 outcome.judgement(direction),
@@ -268,10 +275,15 @@ fn the_intermediate_values_of_case_1_x_are_the_values_of_the_calculation_core() 
     );
 }
 
-/// 案 3 は上の柱が無いので h_上 を読まない。何を入れても（空欄・0・文字）わけが出ず、結果は変わらない
+/// 案 3 は上の柱が無いので h_上 を読まない。欄は X・Y とも出したままで、何を入れても（空欄・0・文字）わけが出ず、結果は変わらない
 #[test]
 fn without_the_upper_column_the_upper_height_is_not_read() {
-    let before = page(joint_inputs_of(&case_3()));
+    let before = page(fields_of(&case_3()));
+    assert_eq!(
+        markup::count_tags(&before, "input", &[("aria-label", "h上（mm）")]),
+        2,
+        "h上 の欄は上の柱なしでも出す（使えない項目は隠さない）: {before}"
+    );
     for text in ["", "0", "abc"] {
         let html = page(inputs_of(&case_3(), |i| {
             for direction in [Direction::X, Direction::Y] {
@@ -291,7 +303,7 @@ fn without_the_upper_column_the_upper_height_is_not_read() {
 /// 「無し」の側の梁の欄は読まない。読めない字を入れてもわけが出ず、結果は変わらない
 #[test]
 fn the_fields_of_an_absent_beam_are_not_read() {
-    let before = page(joint_inputs_of(&case_5()));
+    let before = page(fields_of(&case_5()));
     let html = page(inputs_of(&case_5(), |i| {
         i.set(
             JointField::Beam(Direction::X, Side::Right, JointBeamField::Width),
@@ -380,4 +392,30 @@ fn a_direction_that_cannot_be_checked_shows_only_the_values_that_do_not_depend_o
             "—", "L", "0.4", "0.85", "9.829", "—", "—", "—", "—", "0", "850", "825", "2,343"
         ]
     );
+}
+
+/// 欄の選択肢に無い呼び名（主筋 D6）と種類（倍率の無い SHD685）の入力は欄に入れられず、その欄と字を言う。保存の値に
+/// あれば戻さない（初期の入力で始める）
+#[test]
+fn an_input_with_a_designation_or_kind_not_offered_cannot_be_put_in_the_fields() {
+    let mut input = case_1();
+    input.y.right.beam.flexure.main_designation = BarDesignation::D6;
+    assert_eq!(
+        joint_inputs_of(&input),
+        Err(JointUnopenable {
+            field: JointField::Beam(Direction::Y, Side::Right, JointBeamField::MainBar),
+            value: "D6",
+        })
+    );
+    let mut input = case_1();
+    input.x.left.beam.flexure.slab_bars.kind = BeamBarKind::Shd685;
+    assert_eq!(
+        joint_inputs_of(&input),
+        Err(JointUnopenable {
+            field: JointField::Beam(Direction::X, Side::Left, JointBeamField::SlabKind),
+            value: "SHD685",
+        })
+    );
+    let saved = serde_json::to_string(&SavedInput::of(&input)).expect("JSON");
+    assert_eq!(joint_restored_inputs(&saved), None);
 }

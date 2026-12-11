@@ -124,8 +124,8 @@ pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};
 pub use inputs::InputRecord;
 pub use joint_shear::{
-    JOINT_INPUT_KEY, JointBeamField, JointField, JointInputs, JointOutcome, joint_inputs_of,
-    joint_restored_inputs, joint_saved_json,
+    JOINT_INPUT_KEY, JointBeamField, JointField, JointInputs, JointOutcome, JointUnopenable,
+    joint_inputs_of, joint_restored_inputs, joint_saved_json,
 };
 pub use kirchhoff_plate::{
     InputField, MAXIMUM_ROWS, Material, MaximumRow, PlateFigure, PlateInputs, PlateOutcome,

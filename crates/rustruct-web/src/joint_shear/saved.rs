@@ -22,10 +22,10 @@ pub fn joint_saved_json(outcome: &JointOutcome) -> Option<String> {
     })
 }
 
-/// 保存の値 `text` を欄の字に戻す。戻せない値は無し
+/// 保存の値 `text` を欄の字に戻す。戻せない値（欄の選択肢に無い種類・呼び名を含む）は無し
 pub fn joint_restored_inputs(text: &str) -> Option<JointInputs> {
     let input = serde_json::from_str::<SavedInput>(text).ok()?.read()?;
-    Some(joint_inputs_of(&input))
+    joint_inputs_of(&input).ok()
 }
 
 /// 今の入力を保存し、開いたときに戻す（ブラウザだけ。ネイティブは何もしない）。初めの 1 回は保存を戻すだけで
