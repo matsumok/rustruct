@@ -9,7 +9,8 @@
 //!
 //! 梁の曲げ終局モーメントに要る欄は組 [`FlexureInput`] にまとまり、その確かめの入口 [`FlexureInput::check`] が
 //! 組の範囲を見る。梁の確かめはこの入口を呼ぶ（範囲の規則を 2 か所に書かない）。柱梁接合部の梁も同じ組と入口を
-//! 使う（ADR beam-shear-0006）。
+//! 使う（ADR beam-shear-0006）。柱梁接合部の梁が持つ組の外の欄 b と L も、範囲を [`check_width`]・[`check_span`] の
+//! 1 か所で見て、梁の確かめと柱梁接合部の確かめが呼ぶ。
 
 mod file;
 pub mod table;
@@ -412,7 +413,7 @@ impl BeamInput {
         let flexure = self.flexure().check();
 
         let checks = [
-            (Field::Width, positive(b)),
+            (Field::Width, check_width(self.b)),
             (Field::Fc, concrete.is_err().then_some(Reason::NotPositive)),
             (
                 Field::Dcs,
@@ -432,7 +433,7 @@ impl BeamInput {
                 Field::SigmaWy,
                 stirrups.sigma_wy.and_then(|s| positive(s.as_n_per_mm2())),
             ),
-            (Field::Span, positive(self.span.as_mm())),
+            (Field::Span, check_span(self.span)),
             (Field::Qo, finite(self.qo.as_kn())),
             (
                 Field::FirstLayerLimit,
@@ -496,6 +497,16 @@ impl FlexureInput {
             Err(found)
         }
     }
+}
+
+/// 梁幅 b の範囲（> 0）。外れたら理由。梁の確かめと、柱梁接合部の梁の確かめが使う
+pub fn check_width(b: Length) -> Option<Reason> {
+    positive(b.as_mm())
+}
+
+/// 内法長さ L の範囲（> 0）。外れたら理由。梁の確かめと、柱梁接合部の梁の確かめが使う
+pub fn check_span(span: Length) -> Option<Reason> {
+    positive(span.as_mm())
 }
 
 /// 欄と理由の並びから、理由のある欄を並びの順に
