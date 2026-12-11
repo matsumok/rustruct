@@ -436,8 +436,8 @@ enum Head {
     },
     /// まとまりの見出し。`span` 列にまたがる
     Group { text: &'static str, span: u32 },
-    /// 選ぶ印の列の見出し。文字は無く、列の幅（`w-7`）を決める
-    Pick,
+    /// 選ぶ印の列の見出し。文字は無く、列の幅（`w-7`）を決める。`rows` はまとまりの見出しの行とのまたぎ
+    Pick { rows: Option<u32> },
 }
 
 /// 列の定義から見出しの行を組む。括弧書きの列は前の列の見出しとまとまりに入る
@@ -448,7 +448,11 @@ fn heads(columns: &[TableColumn]) -> Heads {
     let mut group: Option<&'static str> = None;
     for (index, column) in columns.iter().enumerate() {
         if column.kind == Kind::Pick {
-            heads.push(Head::Pick);
+            if has_groups {
+                groups.push(Head::Pick { rows: Some(2) });
+            } else {
+                heads.push(Head::Pick { rows: None });
+            }
             continue;
         }
         if column.kind == Kind::Paren {
@@ -547,8 +551,8 @@ impl Head {
                     }
                 }
             },
-            Self::Pick => rsx! {
-                th { class: "w-7 py-2" }
+            Self::Pick { rows } => rsx! {
+                th { rowspan: *rows, class: "w-7 py-2" }
             },
             Self::Group { text, span } => rsx! {
                 th {
@@ -1069,6 +1073,38 @@ mod tests {
             text_of(&html[html.find("<tbody").unwrap()..]),
             format!("11.2{FIGURE_SPACE}21.15NG")
         );
+    }
+
+    /// 選ぶ印の列とまとまりのある列を持つ表は、印の列の見出しをまとまりの行に 2 行またいで置き、列見出しの行は
+    /// 列の順のまま（印の列の分だけ右にずれない）
+    #[test]
+    fn a_pick_column_heads_across_both_rows_when_the_table_has_groups() {
+        let html = render(
+            vec![
+                TableColumn::pick("採る行"),
+                TableColumn::name("候補"),
+                TableColumn::number("X").group("検定値"),
+                TableColumn::number("Y").group("検定値"),
+            ],
+            vec![vec![
+                Cell::Pick {
+                    checked: false,
+                    label: "甲".into(),
+                },
+                "甲".into(),
+                some("1.2"),
+                some("0.8"),
+            ]],
+            false,
+        );
+        let head = &html[..html.find("<tbody").expect("tbody がある")];
+        let rows: Vec<&str> = head.split("<tr").skip(1).collect();
+        assert_eq!(rows.len(), 2, "{head}");
+        assert_eq!(rows[0].matches("rowspan=2").count(), 2, "{head}");
+        assert_in_order(rows[0], &["w-7", "候補", "colspan=2", "検定値"]);
+        assert_eq!(rows[1].matches("<th").count(), 2, "{head}");
+        assert_in_order(rows[1], &["X", "Y"]);
+        assert!(!rows[1].contains("w-7"), "{head}");
     }
 
     /// まとまりのある表で、まとまりの無い列に添えた括弧書きは、その列の 2 行またぐ見出しを分け合う
