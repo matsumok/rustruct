@@ -15,7 +15,7 @@ mod file;
 
 use std::fmt;
 
-pub use file::{JointError, JointRecord, SavedInput};
+pub use file::{JointError, JointRecord, SavedInput, UnknownSymbol};
 
 use crate::beam_shear::{self, CheckedFlexure, FlexureInput};
 use crate::concrete::{Concrete, ConcreteKind};
