@@ -11,3 +11,7 @@ pub const RATIO: Rounding = crate::beam_shear::rounding::RATIO;
 /// 計算書の式の中の値と途中の行の値の表示（有効 4 桁、規則 A。ADR site-0027）は Tool をまたぐ規則で、
 /// `rustruct-types` の `rounding_rules` に置く。ここから同じ名前で呼べるようにする
 pub use rustruct_types::rounding_rules::REPORT_VALUE;
+
+/// 平面図の寸法（柱と梁の b・D、ずれ、Bj）の字の桁。途中の値の e・Bj と図の Bj が同じ字になるよう、計算書の途中の
+/// 行と同じ規則（[`REPORT_VALUE`]。有効 4 桁、規則 A）にする（ADR joint-shear-0005）
+pub const PLAN_DIMENSION: Rounding = REPORT_VALUE;
