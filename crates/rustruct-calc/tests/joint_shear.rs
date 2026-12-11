@@ -419,6 +419,19 @@ fn case_1_x_checks_all_sixteen_orientations_and_the_first_of_a_tie_decides() {
     assert_eq!(check.decisive(), &combinations[11]);
 }
 
+/// 決定の組の位置は全部の組の並びの中の位置で、同じ値なら先の組（案 1 の X は 12 番目の 左の梁 上/上・右の梁 下/下）
+#[test]
+fn the_decisive_index_points_at_the_first_of_a_tie() {
+    let check = direction_of(case_1, Direction::X, |_| {});
+    assert_eq!(check.decisive_index(), 11);
+    assert_eq!(
+        check.combinations()[check.decisive_index()]
+            .orientations()
+            .to_string(),
+        "左の梁 上/上・右の梁 下/下"
+    );
+}
+
 /// 案 3 の X の 16 通りの検定値（並びの順）
 #[test]
 fn case_3_x_checks_all_sixteen_orientations() {
@@ -784,7 +797,7 @@ fn the_ratio_stage_ends_with_the_judgement() {
     }
 }
 
-/// Qdju ≦ 0 の決定の検定値の段は、OK も NG も書かず「検定できない」の注記で終わる
+/// Qdju ≦ 0 の決定の検定値の段は、OK も NG も書かず「Qdju ≦ 0 なので検定できない」の注記で終わる
 #[test]
 fn the_ratio_stage_of_an_uncheckable_direction_writes_neither_ok_nor_ng() {
     let check = direction_of(case_4, Direction::X, case_4_low);
@@ -792,7 +805,7 @@ fn the_ratio_stage_of_an_uncheckable_direction_writes_neither_ok_nor_ng() {
     assert!(!rows.iter().any(|row| matches!(row, Row::Verdict(_))));
     assert_eq!(
         rows.last(),
-        Some(&Row::Note("判定: 検定できない（Qdju ≦ 0）".into()))
+        Some(&Row::Note("判定: Qdju ≦ 0 なので検定できない".into()))
     );
 }
 

@@ -239,6 +239,11 @@ impl DirectionCheck {
         &self.combinations[self.decisive]
     }
 
+    /// 決定の組の [`Self::combinations`] の中の位置（計算書の全部の組の表の決定の印）
+    pub fn decisive_index(&self) -> usize {
+        self.decisive
+    }
+
     /// 判定（上限 [`RATIO_LIMIT`]）。決定の組の判定で、決定の Qdju ≦ 0 なら「検定できない」
     pub fn judgement(&self) -> Judgement {
         self.decisive().judgement()

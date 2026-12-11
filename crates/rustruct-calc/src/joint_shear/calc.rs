@@ -365,7 +365,7 @@ fn combination(
             Judgement::Fail { limit } => {
                 Row::Verdict(Verdict::fail("判定", format!("検定値 > {limit}")))
             }
-            Judgement::NotCheckable => Row::Note(format!("判定: {judgement}")),
+            Judgement::NotCheckable => Row::Note("判定: Qdju ≦ 0 なので検定できない".into()),
         },
     ];
 
