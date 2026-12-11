@@ -1,6 +1,6 @@
 //! Tool「柱梁接合部のせん断保証設計」（`/tools/joint-shear`）。言葉は `docs/tools/joint-shear/GLOSSARY.md`、範囲・
 //! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003、
-//! 梁の案から写すことは ADR joint-shear-0004、平面図は ADR joint-shear-0005。
+//! 梁の案から写すことは ADR joint-shear-0004、平面図は ADR joint-shear-0005、逆算の画面は ADR joint-shear-0006。
 //!
 //! 欄を読んで確かめる前の入力（`JointInput`）を作り、確かめは `rustruct-types` の入口 `JointInput::check`、計算と
 //! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
@@ -12,23 +12,27 @@
 //! 最後の組の下に、X・Y の検定値と判定の表と、T 形と Qdju ≦ 0 の知らせを置く。区切りの右の列に、方向ごとの途中の値
 //! （[`intermediate`]）を置く。今の入力はブラウザに自動で保存し、開き直すと戻す（[`saved`]）。方向の組の見出しの下に、
 //! 梁のせん断保証設計の案の一覧から梁の欄に写す所を置く（[`copy`]）。区切りの右の列の上に、平面図（[`figure`]。
-//! ADR joint-shear-0005）を置く。
+//! ADR joint-shear-0005）を置き、途中の値の下に柱の Fc の逆算の節（[`inverse`]。ADR joint-shear-0006）を置く。
 
 mod copy;
 mod figure;
 mod intermediate;
+mod inverse;
 mod saved;
 
 pub use copy::copy_case;
+pub use inverse::{JointInverseField, JointInverseInputs, JointInverseOutcome, JointInverseState};
 pub use saved::{JOINT_INPUT_KEY, joint_restored_inputs, joint_saved_json};
 
 use dioxus::prelude::*;
 use numerus::fixed;
-use rustruct_calc::joint_shear::{DirectionEvaluation, Evaluation, Judgement, evaluate, rounding};
+use rustruct_calc::joint_shear::{
+    Candidate, DirectionEvaluation, Evaluation, Judgement, evaluate, rounding,
+};
 use rustruct_types::beam_shear::{self as beam, BeamBarKind, FlexureInput, Layers, SlabBars};
 use rustruct_types::joint_shear::{
-    self as joint, Beam, BeamEntry, Column as ColumnInput, ColumnField, Direction, DirectionField,
-    DirectionInput, InvalidInput, JointInput, Side,
+    self as joint, Beam, BeamEntry, CheckedJoint, Column as ColumnInput, ColumnField, Direction,
+    DirectionField, DirectionInput, InvalidInput, JointInput, Side,
 };
 use rustruct_types::quantity::Length;
 use rustruct_types::rebar::BarDesignation;
@@ -40,7 +44,7 @@ use crate::beam_shear::{
 use crate::chart;
 use crate::data;
 use crate::inputs::{
-    Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row,
+    Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, use_inputs,
 };
 use crate::page::Page;
 use crate::table::{
@@ -305,6 +309,8 @@ pub struct JointOutcome {
     pub record: InputRecord<JointField>,
     /// 計算核の結果。理由が 1 つも無いときだけ
     evaluation: Option<Evaluation>,
+    /// 確かめた入力。理由が 1 つも無いときだけ。逆算はこれの柱の Fc を候補に替えて計算する
+    joint: Option<CheckedJoint>,
     /// 読む欄の字をどれも値に読めた入力（範囲の外の値を含みうる）。ブラウザに保存するのはこのときだけ
     input: Option<JointInput>,
 }
@@ -322,15 +328,33 @@ impl JointOutcome {
             reading.invalid(invalid, field_of, &[]);
         }
         let record = reading.finish();
-        let evaluation = checked
-            .ok()
-            .filter(|_| !record.has_reasons())
-            .map(|joint| evaluate(&joint));
+        let joint = checked.ok().filter(|_| !record.has_reasons());
+        let evaluation = joint.as_ref().map(evaluate);
         Self {
             record,
             evaluation,
+            joint,
             input: read,
         }
+    }
+
+    /// 確かめた入力。読めない欄か範囲の外の欄があれば無し
+    pub fn checked(&self) -> Option<&CheckedJoint> {
+        self.joint.as_ref()
+    }
+
+    /// 結果を出せないわけ（`done` は出せないこと、「、逆算はできない」など）。値に読めない字の欄があれば「読めない
+    /// 欄があるので…」、読めたが確かめの入口が範囲の外とした欄があれば「範囲の外の欄があるので…」。結果があれば無し
+    pub fn why_not(&self, done: &str) -> Option<String> {
+        if self.evaluation.is_some() {
+            return None;
+        }
+        let fields = if self.input.is_some() {
+            "範囲の外の欄"
+        } else {
+            "読めない欄"
+        };
+        Some(format!("{fields}があるので{done}"))
     }
 
     /// 計算核の結果。読めない欄か範囲の外の欄があれば無し
@@ -432,6 +456,15 @@ fn read_beam(reading: &mut Reading<'_, JointField>, direction: Direction, side: 
         span: mm(reading, field(B::Span)),
         offset: Length::mm(reading.optional_number(field(B::Offset)).unwrap_or(0.0)),
     }
+}
+
+/// 逆算の候補を画面の入力に移す（「採用」）。[`read_input`] の逆向きで、移すのは柱の Fc の欄だけ。字は
+/// [`field_text`]。ほかの欄は元のまま
+pub fn take_joint_candidate(inputs: &mut JointInputs, candidate: &Candidate) {
+    inputs.set(
+        JointField::Column(ColumnField::Fc),
+        field_text(candidate.fc().as_n_per_mm2()),
+    );
 }
 
 /// 画面の選択の欄の選択肢に無い種類・呼び名の入力で、欄に入れられない（保存やファイルから読んだ入力）。`value` は
@@ -706,7 +739,7 @@ fn beam_rows(direction: Direction, side: Side) -> Vec<Row<JointField>> {
 }
 
 /// `/tools/joint-shear`。左の列に入力の組を並べて最後の組の下に結果（X・Y の検定値と判定）を置き、区切りの右の列に
-/// 平面図と方向ごとの途中の値を置く（iPad・PC は 2 列、スマホは縦に積む。`docs/design/README.md`「ツール画面の約束」）。
+/// 平面図と方向ごとの途中の値と逆算の節（[`inverse`]）を置く（iPad・PC は 2 列、スマホは縦に積む。`docs/design/README.md`「ツール画面の約束」）。
 /// 入力を読むのは入力が変わったときの 1 回だけ。根の context に値の置き場があれば（テストの継ぎ目）それで始め、
 /// 無ければ初期値で始めてブラウザに保存した今の入力を戻す（[`saved`]）
 #[component]
@@ -714,6 +747,9 @@ pub(crate) fn JointShearPage() -> Element {
     let inputs = use_signal(|| try_consume_context::<JointInputs>().unwrap_or_default());
     let outcome = use_memo(move || JointOutcome::from_inputs(&inputs.read()));
     saved::use_saved_input(inputs, outcome);
+    let inverse_inputs = use_inputs::<JointInverseField>();
+    let inverse =
+        use_memo(move || JointInverseOutcome::from_inputs(&outcome.read(), &inverse_inputs.read()));
     let record = outcome.read().record.clone();
     let groups = groups(&inputs.read());
     let last = groups.len() - 1;
@@ -733,6 +769,7 @@ pub(crate) fn JointShearPage() -> Element {
                 Column {
                     PlanBlock { outcome: outcome() }
                     intermediate::IntermediateBlocks { outcome: outcome() }
+                    inverse::InverseSection { joint_inputs: inputs, inputs: inverse_inputs, outcome: inverse() }
                 }
             }
         }

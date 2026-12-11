@@ -1,5 +1,5 @@
-//! 柱梁接合部のせん断保証設計（Issue #301・#302・#303）: `/tools` の一覧と `/tools/joint-shear` のページ、梁の案から
-//! 写す、平面図。
+//! 柱梁接合部のせん断保証設計（Issue #301・#302・#303・#304）: `/tools` の一覧と `/tools/joint-shear` のページ、梁の
+//! 案から写す、平面図、柱の Fc の逆算。
 //! 言葉は `docs/tools/joint-shear/GLOSSARY.md`。判定と検定値と途中の値は `rustruct-calc` が出し、ここでは表示の文字を
 //! 見る。期待値は仕様 #296 の作った入力（案 1〜6 と、足した入力）を元の計算に入れて出した値。梁の案の一覧は
 //! `render_path_with` で根の context に渡して描く。
@@ -874,4 +874,327 @@ fn the_plan_is_not_drawn_while_a_field_is_unreadable() {
     let plan = section(&html, "平面図（mm）");
     assert!(!plan.contains("<svg"), "{plan}");
     assert!(text_of(plan).contains('—'), "{plan}");
+}
+
+// 柱の Fc の逆算（Issue #304）。候補と「満たす」は計算核の `invert`（「満たす」は `judge` の上限 = 目標値）のまま。
+// 検定値の字は小数 3 桁に +∞ の向きへ切り上げ（`rounding::RATIO`）。期待値は仕様 #296 の案 4・案 5 の逆算の値
+
+use case::{case_2, case_6};
+use rustruct_calc::joint_shear::{DEFAULT_TARGET, Inverse, judge};
+use rustruct_web::{
+    JointInverseField, JointInverseInputs, JointInverseOutcome, JointInverseState,
+    take_joint_candidate,
+};
+
+/// 目標値を `target` の字にした逆算の欄
+fn target(target: &str) -> JointInverseInputs {
+    let mut inverse = JointInverseInputs::default();
+    inverse.set(JointInverseField::Target, target);
+    inverse
+}
+
+/// 欄 `inputs` と逆算の欄 `inverse` で描いたページの HTML
+fn inverse_page(inputs: JointInputs, inverse: JointInverseInputs) -> String {
+    render_path_with(PATH, (inputs, inverse))
+}
+
+/// 逆算の節（見出し「逆算」の一まとまり）の文字
+fn inverse_text(html: &str) -> String {
+    text_of(section(html, "逆算"))
+}
+
+/// 候補の表の 1 行の見え方: 候補の名、X・Y の検定値の字と `ng` か、選ぶ印が付いているか
+#[derive(Debug, PartialEq)]
+struct Shown {
+    name: String,
+    x: (String, bool),
+    y: (String, bool),
+    picked: bool,
+}
+
+fn shown(name: &str, x: (&str, bool), y: (&str, bool), picked: bool) -> Shown {
+    Shown {
+        name: name.into(),
+        x: (x.0.into(), x.1),
+        y: (y.0.into(), y.1),
+        picked,
+    }
+}
+
+/// 候補の表（ページで選ぶ印（`role="radio"`）を持つ表は候補の表だけ）。無ければ `None`
+fn candidate_table(html: &str) -> Option<&str> {
+    let tables: Vec<&str> = markup::elements(element(html, "main"), "table")
+        .into_iter()
+        .filter(|table| table.contains("role=\"radio\""))
+        .collect();
+    assert!(tables.len() <= 1, "候補の表が 2 つ以上: {html}");
+    tables.first().copied()
+}
+
+/// 候補の表の本体の行ごとの見え方。列は選ぶ印・候補・X・Y。小数点を揃える数字幅の空白は除く
+fn candidate_rows(html: &str) -> Vec<Shown> {
+    let table = candidate_table(html).expect("候補の表が無い");
+    markup::elements(element(table, "tbody"), "tr")
+        .into_iter()
+        .map(|row| {
+            let cells = markup::elements(row, "td");
+            assert_eq!(cells.len(), 4, "列が選ぶ印・候補・X・Y でない: {row}");
+            let picked = markup::tags(cells[0]).iter().any(|tag| {
+                tag.get("role") == Some("radio")
+                    && tag.get("aria-checked").map(|v| v.trim_matches('"')) == Some("true")
+            });
+            let ratio = |cell: &str| {
+                (
+                    text_of(cell).replace('\u{2007}', ""),
+                    markup::count_tags(cell, "td", &[("data-state", "error")]) == 1,
+                )
+            };
+            Shown {
+                name: text_of(cells[1]),
+                x: ratio(cells[2]),
+                y: ratio(cells[3]),
+                picked,
+            }
+        })
+        .collect()
+}
+
+/// 「採用」のボタンが使えない状態か
+fn adopt_disabled(html: &str) -> bool {
+    let button = markup::elements(section(html, "逆算"), "button")
+        .into_iter()
+        .find(|button| text_of(button) == "採用")
+        .expect("採用のボタンが無い");
+    markup::tags(button)[0].get("disabled").is_some()
+}
+
+/// 逆算の節は右の列の途中の値の後に置き、見出し「逆算」、目標値の欄、候補の表「Fc の候補」、「採用」の順。候補の表
+/// の列見出しは 選ぶ印（字は無い）・候補・X の検定値・Y の検定値で、「満たすか」の列は無い
+#[test]
+fn the_inverse_section_follows_the_intermediate_values_with_the_target_and_the_fc_candidates() {
+    let html = render_path(PATH);
+    assert_in_order(
+        &text_of(element(&html, "main")),
+        &["Y 方向の途中の値", "逆算", "目標値", "Fc の候補", "採用"],
+    );
+    let heads: Vec<String> = markup::elements(candidate_table(&html).expect("候補の表"), "th")
+        .into_iter()
+        .map(text_of)
+        .collect();
+    assert_eq!(heads, ["", "候補", "X の検定値", "Y の検定値"]);
+    assert!(!inverse_text(&html).contains("満たすか"));
+}
+
+/// 案 4（目標値 0.9）: 11 行。Fc36〜Fc54 は X が目標値を超えて満たさない（X の検定値が `ng`）。5 行目 Fc60（X
+/// 0.869310050233999 → 0.870、Y 0.2791817598250381 → 0.280）に印が付き、「採用」が使える
+#[test]
+fn case_4_lists_eleven_candidates_and_picks_fc60_on_the_fifth_row() {
+    let html = page(fields_of(&case_4()));
+    let ok = |ratio| (ratio, false);
+    let ng = |ratio| (ratio, true);
+    assert_eq!(
+        candidate_rows(&html),
+        [
+            shown("Fc36", ng("1.243"), ok("0.400"), false),
+            shown("Fc42", ng("1.116"), ok("0.359"), false),
+            shown("Fc48", ng("1.017"), ok("0.327"), false),
+            shown("Fc54", ng("0.936"), ok("0.301"), false),
+            shown("Fc60", ok("0.870"), ok("0.280"), true),
+            shown("Fc70", ok("0.781"), ok("0.251"), false),
+            shown("Fc80", ok("0.711"), ok("0.229"), false),
+            shown("Fc90", ok("0.655"), ok("0.211"), false),
+            shown("Fc100", ok("0.608"), ok("0.196"), false),
+            shown("Fc110", ok("0.569"), ok("0.183"), false),
+            shown("Fc120", ok("0.536"), ok("0.172"), false),
+        ]
+    );
+    assert!(!adopt_disabled(&html), "印があるのに採用が使えない");
+    assert!(!inverse_text(&html).contains("満たす候補が無い"));
+}
+
+/// 案 5: Y はどこにも梁が無いので Y の列はどの行も「—」。X だけで見て Fc36 に印が付く
+#[test]
+fn case_5_writes_a_dash_for_y_and_picks_fc36() {
+    let rows = candidate_rows(&page(fields_of(&case_5())));
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    assert!(rows.iter().all(|r| r.y == ("—".into(), false)), "{rows:?}");
+    assert_eq!(rows[0], shown("Fc36", ("0.596", false), ("—", false), true));
+    assert_eq!(rows.iter().filter(|r| r.picked).count(), 1, "{rows:?}");
+}
+
+/// 案 4 の目標値 0.5: どの候補も満たさないので印はどれにも付かず、「満たす候補が無い」と書き、「採用」は使えない
+#[test]
+fn case_4_at_a_target_of_0_5_says_no_candidate_satisfies() {
+    let html = inverse_page(fields_of(&case_4()), target("0.5"));
+    let rows = candidate_rows(&html);
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    assert!(rows.iter().all(|r| !r.picked), "{rows:?}");
+    assert_in_order(&inverse_text(&html), &["採用", "満たす候補が無い"]);
+    assert!(adopt_disabled(&html), "印が無いのに採用が使える");
+}
+
+/// 案 4 の h_下 を X・Y とも 1400: X は決定の組の Qdju ≦ 0 で、Qdju は柱の Fc によらないので逆算を止め、節にわけを
+/// 書いて候補の表を出さない
+#[test]
+fn case_4_with_a_low_lower_height_stops_with_the_reason_and_no_table() {
+    let html = page(inputs_of(&case_4(), |inputs| {
+        for direction in [Direction::X, Direction::Y] {
+            inputs.set(JointField::LowerHeight(direction), "1400");
+        }
+    }));
+    let text = inverse_text(&html);
+    assert!(
+        text.contains("X 方向は Qdju ≦ 0 なので検定できない"),
+        "{text}"
+    );
+    assert!(candidate_table(&html).is_none(), "候補の表がある");
+    assert!(!text.contains("Fc の候補"), "{text}");
+    assert!(!text.contains("採用"), "{text}");
+}
+
+/// 目標値は 0 より大きい数。0 なら計算核が止め、目標値の欄にわけを出して候補の表を出さない
+#[test]
+fn a_zero_target_names_the_reason_on_the_target_field() {
+    let html = inverse_page(JointInputs::default(), target("0"));
+    let reasons: Vec<String> = markup::elements(section(&html, "逆算"), "p")
+        .into_iter()
+        .map(text_of)
+        .collect();
+    assert!(
+        reasons
+            .iter()
+            .any(|p| p == "目標値: 0 より大きい値を入れる"),
+        "{reasons:?}"
+    );
+    assert!(candidate_table(&html).is_none(), "候補の表がある");
+}
+
+/// 接合部の入力に読めない欄か範囲の外の欄があれば逆算しない。わけは 2 つを分けて言う
+#[test]
+fn an_unreadable_or_out_of_range_joint_field_stops_the_inverse() {
+    let width = JointField::Column(ColumnField::Width);
+    let html = page(inputs_of(&case_1(), |i| i.set(width, "0")));
+    assert!(
+        inverse_text(&html).contains("範囲の外の欄があるので、逆算はできない"),
+        "{html}"
+    );
+    let html = page(inputs_of(&case_1(), |i| i.set(width, "x")));
+    assert!(
+        inverse_text(&html).contains("読めない欄があるので、逆算はできない"),
+        "{html}"
+    );
+    assert!(candidate_table(&html).is_none(), "候補の表がある");
+}
+
+/// 目標値の欄の初期値は計算核の既定（0.9）
+#[test]
+fn the_target_starts_at_the_core_default() {
+    let inverse = JointInverseInputs::default();
+    assert_eq!(
+        inverse.number(JointInverseField::Target),
+        Ok(DEFAULT_TARGET)
+    );
+}
+
+/// ページの逆算と同じ入力の計算核の逆算
+fn core_inverse(input: &JointInput, target: f64) -> Inverse {
+    rustruct_calc::joint_shear::invert(&input.check().expect("作った入力は範囲の中"), target)
+        .expect("止まらない")
+}
+
+/// 逆算の候補・選んだ候補は計算核の `invert` のまま。ページの表の検定値の `ng` は、候補の入力を計算核で評価した
+/// 決定の組を `judge`（上限 = 目標値）に通して満たさない方向だけで、印は計算核の選んだ候補。案 1〜6（目標値 0.9）
+/// と案 4 の 0.5、案 3 の 0.3
+#[test]
+fn the_inverse_satisfied_comes_from_the_judge_of_the_calculation_core() {
+    let cases: [(JointInput, &str, f64); 8] = [
+        (case_1(), "0.9", 0.9),
+        (case_2(), "0.9", 0.9),
+        (case_3(), "0.9", 0.9),
+        (case_4(), "0.9", 0.9),
+        (case_5(), "0.9", 0.9),
+        (case_6(), "0.9", 0.9),
+        (case_4(), "0.5", 0.5),
+        (case_3(), "0.3", 0.3),
+    ];
+    for (input, text, limit) in cases {
+        let core = core_inverse(&input, limit);
+        let page_outcome = JointInverseOutcome::from_inputs(
+            &JointOutcome::from_inputs(&fields_of(&input)),
+            &target(text),
+        );
+        let JointInverseState::Listed(listed) = &page_outcome.state else {
+            panic!("{text} の候補の表が無い: {:?}", page_outcome.state);
+        };
+        assert_eq!(listed, &core, "目標値 {text}");
+        let rows = candidate_rows(&inverse_page(fields_of(&input), target(text)));
+        assert_eq!(rows.len(), core.candidates().len());
+        for (row, candidate) in rows.iter().zip(core.candidates()) {
+            let evaluation = evaluate(&candidate.input.check().expect("候補は範囲の中"));
+            let fails = |direction| {
+                evaluation
+                    .direction(direction)
+                    .checked()
+                    .is_some_and(|check| {
+                        let decisive = check.decisive();
+                        !judge(decisive.qdju(), decisive.ratio(), limit).passes()
+                    })
+            };
+            assert_eq!(row.x.1, fails(Direction::X), "{} の X", candidate.name);
+            assert_eq!(row.y.1, fails(Direction::Y), "{} の Y", candidate.name);
+            assert_eq!(
+                row.picked,
+                core.chosen() == Some(candidate),
+                "{}",
+                candidate.name
+            );
+            assert_eq!(
+                candidate.satisfied(),
+                !fails(Direction::X) && !fails(Direction::Y),
+                "{}",
+                candidate.name
+            );
+        }
+    }
+}
+
+/// 「採用」で、柱の Fc の欄が印の付いた候補（初めは計算核の選んだ候補）の Fc になり（ほかの欄はそのまま）、結果の
+/// X の検定値が候補の X の検定値と同じ字になる。案 4 は Fc60 で 0.870
+#[test]
+fn taking_the_chosen_candidate_writes_fc_60_and_the_result_shows_its_ratio() {
+    let before = fields_of(&case_4());
+    let outcome = JointInverseOutcome::from_inputs(
+        &JointOutcome::from_inputs(&before),
+        &JointInverseInputs::default(),
+    );
+    let JointInverseState::Listed(listed) = &outcome.state else {
+        panic!("候補の表が無い: {:?}", outcome.state);
+    };
+    let chosen = listed.chosen().expect("選んだ候補");
+    let mut taken = before.clone();
+    take_joint_candidate(&mut taken, chosen);
+    let fc = JointField::Column(ColumnField::Fc);
+    assert_eq!(taken.value(fc), "60");
+    let mut only_fc = before.clone();
+    only_fc.set(fc, "60");
+    assert_eq!(taken, only_fc, "Fc のほかの欄が替わった");
+    let html = page(taken);
+    assert_eq!(result_rows(&html), ["X0.870OK", "Y0.280OK"]);
+    let row = candidate_rows(&page(before))
+        .into_iter()
+        .find(|row| row.picked)
+        .expect("印の付いた行");
+    assert_eq!(row.x.0, "0.870");
+}
+
+/// 印を満たさない候補に付け替えて「採用」しても、その候補の Fc になる。案 4 の Fc を 60 にした入力で 1 行目の Fc36 を
+/// 採用すると、案 4 の結果（X 1.243 NG、Y 0.400 OK）に戻る
+#[test]
+fn taking_a_candidate_that_does_not_satisfy_writes_its_fc() {
+    let fc = JointField::Column(ColumnField::Fc);
+    let mut taken = inputs_of(&case_4(), |inputs| inputs.set(fc, "60"));
+    let core = core_inverse(&case_4(), DEFAULT_TARGET);
+    take_joint_candidate(&mut taken, &core.candidates()[0]);
+    assert_eq!(taken.value(fc), "36");
+    assert_eq!(result_rows(&page(taken)), ["X1.243NG", "Y0.400OK"]);
 }
