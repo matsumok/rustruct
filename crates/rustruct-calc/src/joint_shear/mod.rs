@@ -3,7 +3,7 @@
 //! `docs/tools/joint-shear/GLOSSARY.md`、範囲・向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は
 //! ADR joint-shear-0001。
 //!
-//! 入口は [`evaluate`] の 1 つ。確かめた入力（`rustruct_types::joint_shear` の [`CheckedJoint`]）から、方向ごとに、
+//! 入口は [`evaluate`] と、柱の Fc の逆算 [`invert`]（規則は ADR joint-shear-0002）。確かめた入力（`rustruct_types::joint_shear` の [`CheckedJoint`]）から、方向ごとに、
 //! 梁が無ければ「梁なし」、あれば全部の向きの組の検定（[`Combination`]: 向きの組・計算書の段・値）と、決定の組・
 //! 判定・T 形の知らせを返す（[`DirectionCheck`]）。
 //! 梁の曲げ（at・σy・スラブ筋の断面積・sσy・Mu上・Mu下）は梁のせん断保証設計の計算核の
@@ -13,6 +13,7 @@
 //! 式の順は答え合わせの元の計算に合わせる。
 
 mod calc;
+mod inverse;
 mod judge;
 mod orientation;
 pub mod rounding;
@@ -24,6 +25,7 @@ use rustruct_types::joint_shear::{CheckedJoint, Direction, Shape, Side};
 use rustruct_types::quantity::{Force, Length, Moment, Stress};
 use rustruct_types::report::Stage;
 
+pub use inverse::{Candidate, DEFAULT_TARGET, Inverse, Stop, invert};
 pub use judge::{Judgement, RATIO_LIMIT, judge};
 pub use orientation::{BeamBending, Bending, Orientations};
 /// 計算書の行の記号のうち、画面の途中の値にも出る量。画面は行の記号をこの定数で引く（字を写さない）
