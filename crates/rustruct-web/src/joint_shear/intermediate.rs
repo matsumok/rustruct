@@ -5,7 +5,7 @@
 //! 2 組ずつ並べ、単位は欄の名前に書く。値は計算核の `DirectionCheck` のまま出し、画面で計算し直さない。数の字は
 //! 計算書の途中の行と同じ（`rounding::REPORT_VALUE`。有効 4 桁で末尾の 0 を落とす）。梁なしの方向と、結果の無い
 //! ときは「—」。決定の組の Qdju ≦ 0 で検定できない方向は、決定の向きの組と組で変わる力（Tu・Tu′・Qcu・Qdju）を
-//! 「—」にし、組によらない量だけを出す（ADR joint-shear-0002）。
+//! 「—」にし、組によらない量だけを出す（ADR joint-shear-0003）。
 
 use dioxus::prelude::*;
 use rustruct_calc::joint_shear::{

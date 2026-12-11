@@ -1,5 +1,5 @@
 //! Tool「柱梁接合部のせん断保証設計」（`/tools/joint-shear`）。言葉は `docs/tools/joint-shear/GLOSSARY.md`、範囲・
-//! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0002。
+//! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003。
 //!
 //! 欄を読んで確かめる前の入力（`JointInput`）を作り、確かめは `rustruct-types` の入口 `JointInput::check`、計算と
 //! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
@@ -519,7 +519,7 @@ struct Group {
 }
 
 /// 入力の組を画面の並びに。接合部と柱、X 方向、X 方向の梁のある側の梁、Y 方向、Y 方向の梁。上の柱なしでは h上 の
-/// 欄を、「無し」の側では梁の組を出さない（ADR joint-shear-0002）
+/// 欄を、「無し」の側では梁の組を出さない（ADR joint-shear-0003）
 fn groups(inputs: &JointInputs) -> Vec<Group> {
     let pair = |a, b| Row::Fields(vec![a, b]);
     let has_upper = inputs.choice(JointField::Column(ColumnField::Upper)) == PRESENT;
