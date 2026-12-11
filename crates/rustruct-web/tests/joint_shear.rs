@@ -783,10 +783,21 @@ fn a_case_value_the_beam_check_refuses_is_copied_as_it_is() {
     assert_eq!(result_rows(&html), ["X——", "Y——"]);
 }
 
-/// 平面図の一まとまりの、図の文字（SVG の `text` の並び）。図が無ければ空
-fn plan_texts(html: &str) -> Vec<String> {
+/// 平面図の一まとまりの、図の文字（SVG の `text` を並びの順に空白でつないだもの）。1 行の言葉と数は書体ごとに
+/// 別の `text` なので、つないで行の字にして見る。図が無ければ空
+fn plan_text(html: &str) -> String {
     markup::elements(section(html, "平面図（mm）"), "text")
         .into_iter()
+        .map(text_of)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 平面図の、等幅で書いた `text` の字
+fn plan_mono_texts(html: &str) -> Vec<String> {
+    markup::elements(section(html, "平面図（mm）"), "text")
+        .into_iter()
+        .filter(|text| text.contains("IBM Plex Mono"))
         .map(text_of)
         .collect()
 }
@@ -799,8 +810,8 @@ fn the_plan_of_case_1_names_every_beam_the_column_and_both_joint_widths() {
     let plan = section(&html, "平面図（mm）");
     assert!(plan.contains("role=\"img\""), "{plan}");
     assert!(plan.contains("<svg"), "{plan}");
-    let texts = plan_texts(&html);
-    for text in [
+    let text = plan_text(&html);
+    for line in [
         "X 左 A",
         "X 右 A",
         "500×800",
@@ -811,15 +822,12 @@ fn the_plan_of_case_1_names_every_beam_the_column_and_both_joint_widths() {
         "X 方向 Bj 700",
         "Y 方向 Bj 675",
     ] {
-        assert!(
-            texts.iter().any(|t| t == text),
-            "「{text}」が無い: {texts:?}"
-        );
+        assert!(text.contains(line), "「{line}」が無い: {text}");
     }
-    assert!(!texts.iter().any(|t| t.starts_with("ずれ")), "{texts:?}");
+    assert!(!text.contains("ずれ"), "{text}");
 }
 
-/// 案 4 の Y の右の梁のずれ −250: その梁にずれを書き、Y の Bj は計算核の 725
+/// 案 4 の Y の右の梁のずれ −250: その梁にずれを書き、Y の Bj は計算核の 725。数は言葉と別の等幅の文字
 #[test]
 fn the_plan_writes_a_nonzero_offset_and_the_joint_width_of_the_core() {
     let html = page(inputs_of(&case_4(), |inputs| {
@@ -828,17 +836,21 @@ fn the_plan_writes_a_nonzero_offset_and_the_joint_width_of_the_core() {
             "-250",
         )
     }));
-    let texts = plan_texts(&html);
-    for text in [
+    let text = plan_text(&html);
+    for line in [
         "Y 右 NOSLAB",
         "400×700",
         "ずれ -250",
         "Y 方向 Bj 725",
         "柱 1,100×1,100",
     ] {
+        assert!(text.contains(line), "「{line}」が無い: {text}");
+    }
+    let mono = plan_mono_texts(&html);
+    for number in ["400×700", "-250", "725", "1,100×1,100"] {
         assert!(
-            texts.iter().any(|t| t == text),
-            "「{text}」が無い: {texts:?}"
+            mono.iter().any(|t| t == number),
+            "数「{number}」が等幅の text に無い: {mono:?}"
         );
     }
 }
@@ -846,13 +858,10 @@ fn the_plan_writes_a_nonzero_offset_and_the_joint_width_of_the_core() {
 /// 案 5: 梁は X の左の 1 本だけで、梁の無い Y の Bj は書かない
 #[test]
 fn the_plan_of_case_5_draws_only_the_x_left_beam_and_no_y_joint_width() {
-    let texts = plan_texts(&page(fields_of(&case_5())));
-    assert!(texts.iter().any(|t| t == "X 左 NOSLAB"), "{texts:?}");
+    let text = plan_text(&page(fields_of(&case_5())));
+    assert!(text.contains("X 左 NOSLAB"), "{text}");
     for absent in ["X 右", "Y 左", "Y 右", "Y 方向 Bj"] {
-        assert!(
-            !texts.iter().any(|t| t.starts_with(absent)),
-            "「{absent}」がある: {texts:?}"
-        );
+        assert!(!text.contains(absent), "「{absent}」がある: {text}");
     }
 }
 

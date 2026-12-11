@@ -848,13 +848,16 @@ fn ResultBlock(outcome: JointOutcome) -> Element {
     }
 }
 
+/// 画面の平面図の高さの上限。幅の 1 単位と同じにして、図を 1 単位の正方形に収める（ADR joint-shear-0005）
+const PLAN_HEIGHT: f64 = COLUMN_WIDTH;
+
 /// 平面図。見出し「平面図（mm）」の下に図と注記。読めない欄か範囲の外の欄があれば、図を描かずに「—」（Bj の範囲は
 /// 計算核の値なので、読めた柱と梁だけを描くことはしない。ADR joint-shear-0005）
 #[component]
 fn PlanBlock(outcome: JointOutcome) -> Element {
     let figure = outcome
         .evaluation()
-        .map(|evaluation| PlanFigure::within(evaluation.plan(), COLUMN_WIDTH));
+        .map(|evaluation| PlanFigure::within(evaluation.plan(), PLAN_HEIGHT));
     rsx! {
         Block {
             Caption { "平面図（mm）" }

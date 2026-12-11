@@ -25,6 +25,8 @@ const LINE_HEIGHT: f64 = TEXT_SIZE + 3.0;
 const TEXT_GAP: f64 = 4.0;
 /// 図と下の行の間
 const LINES_GAP: f64 = 8.0;
+/// 1 行の中の言葉と数の間、下の行の言葉の列と数の列の間
+const SEGMENT_GAP: f64 = 4.0;
 
 /// 接合部の平面図。図の名（「平面図（mm）」）と注記はページが置く
 #[derive(Debug, Clone, PartialEq)]
@@ -69,40 +71,65 @@ fn heading(beam: &PlanBeam) -> String {
     }
 }
 
-/// 梁の文字の行: 位置と名称、b×D（等幅）、ずれが 0 でなければ「ずれ 100」
-fn beam_lines(beam: &PlanBeam) -> Vec<(String, Font)> {
+/// 文字の 1 行: 言葉（`Font::Sans`）と数（`Font::Mono`）の切れの並び。表と図に書く数は等幅
+/// （`docs/design/README.md`「数」）なので、1 行の中で書体を分け、切れを `Font::width` の見込みと
+/// [`SEGMENT_GAP`] の空きで横に並べる
+type Line = Vec<(String, Font)>;
+
+/// 言葉の切れ
+fn words(text: impl Into<String>) -> (String, Font) {
+    (text.into(), Font::Sans)
+}
+
+/// 数の切れ
+fn digits(text: impl Into<String>) -> (String, Font) {
+    (text.into(), Font::Mono)
+}
+
+/// 行の字（読み上げ）。切れの間は空白
+fn line_text(line: &Line) -> String {
+    line.iter()
+        .map(|(text, _)| text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 行の幅の見込み
+fn line_width(line: &Line) -> f64 {
+    let gaps = line.len().saturating_sub(1) as f64 * SEGMENT_GAP;
+    line.iter()
+        .map(|(text, font)| font.width(text, TEXT_SIZE))
+        .sum::<f64>()
+        + gaps
+}
+
+/// 梁の文字の行: 位置と名称、b×D、ずれが 0 でなければ「ずれ 100」
+fn beam_lines(beam: &PlanBeam) -> Vec<Line> {
     let mut lines = vec![
-        (heading(beam), Font::Sans),
-        (size(beam.b.as_mm(), beam.depth.as_mm()), Font::Mono),
+        vec![words(heading(beam))],
+        vec![digits(size(beam.b.as_mm(), beam.depth.as_mm()))],
     ];
     let offset = beam.offset.as_mm();
     if offset != 0.0 {
-        lines.push((format!("ずれ {}", number(offset)), Font::Sans));
+        lines.push(vec![words("ずれ"), digits(number(offset))]);
     }
     lines
 }
 
-/// 柱の行「柱 900×900」
-fn column_line(plan: &Plan) -> String {
+/// 図の下の行の言葉と数: 柱「柱」「900×900」と、梁のある方向ごとの「X 方向 Bj」「700」
+fn summary_rows(plan: &Plan) -> Vec<(String, String)> {
     let Rect { x, y } = plan.column;
-    format!(
-        "柱 {}",
-        size(x.to.as_mm() - x.from.as_mm(), y.to.as_mm() - y.from.as_mm())
-    )
-}
-
-/// 方向ごとの Bj の行「X 方向 Bj 700」。梁の無い方向は無し
-fn joint_width_lines(plan: &Plan) -> Vec<String> {
-    plan.joint_widths
-        .iter()
-        .map(|width| {
-            format!(
-                "{} 方向 {BJ} {}",
-                direction_name(width.direction),
-                number(width.bj.as_mm())
-            )
-        })
-        .collect()
+    let column = (
+        "柱".to_string(),
+        size(x.to.as_mm() - x.from.as_mm(), y.to.as_mm() - y.from.as_mm()),
+    );
+    let widths = plan.joint_widths.iter().map(|width| {
+        (
+            format!("{} 方向 {BJ}", direction_name(width.direction)),
+            number(width.bj.as_mm()),
+        )
+    });
+    std::iter::once(column).chain(widths).collect()
 }
 
 /// 読み上げの文言。「平面図。柱 900×900。X 左 A 500×800、…。X 方向 Bj 700、Y 方向 Bj 675」
@@ -112,17 +139,21 @@ fn label(plan: &Plan) -> String {
         .iter()
         .map(|beam| {
             beam_lines(beam)
-                .into_iter()
-                .map(|(text, _)| text)
+                .iter()
+                .map(line_text)
                 .collect::<Vec<_>>()
                 .join(" ")
         })
         .collect();
-    let mut parts = vec!["平面図".to_string(), column_line(plan)];
+    let mut summary = summary_rows(plan)
+        .into_iter()
+        .map(|(words, number)| format!("{words} {number}"));
+    let mut parts = vec!["平面図".to_string()];
+    parts.extend(summary.next());
     if !beams.is_empty() {
         parts.push(beams.join("、"));
     }
-    let widths = joint_width_lines(plan);
+    let widths: Vec<String> = summary.collect();
     if !widths.is_empty() {
         parts.push(widths.join("、"));
     }
@@ -130,30 +161,70 @@ fn label(plan: &Plan) -> String {
 }
 
 /// 行の塊の幅と高さ
-fn block_size(lines: &[(String, Font)]) -> [f64; 2] {
-    let width = lines
-        .iter()
-        .map(|(text, font)| font.width(text, TEXT_SIZE))
-        .fold(0.0, f64::max);
+fn block_size(lines: &[Line]) -> [f64; 2] {
+    let width = lines.iter().map(line_width).fold(0.0, f64::max);
     let count = lines.len() as f64;
     [width, count * LINE_HEIGHT - (LINE_HEIGHT - TEXT_SIZE)]
 }
 
-/// 上の縁が `top` の行の塊。`x` は寄せ `anchor` の基準
-fn block(lines: Vec<(String, Font)>, x: f64, top: f64, anchor: Anchor) -> Vec<Item> {
-    lines
-        .into_iter()
+/// 上の縁が `top` の行の塊。`x` は行の寄せ `anchor` の基準で、行の中の切れは左から順に並べる
+fn block(lines: Vec<Line>, x: f64, top: f64, anchor: Anchor) -> Vec<Item> {
+    let mut items = Vec::new();
+    for (at, line) in lines.into_iter().enumerate() {
+        let y = top + at as f64 * LINE_HEIGHT + TEXT_SIZE / 2.0;
+        let width = line_width(&line);
+        let mut left = match anchor {
+            Anchor::Start => x,
+            Anchor::Middle => x - width / 2.0,
+            Anchor::End => x - width,
+        };
+        for (text, font) in line {
+            let advance = font.width(&text, TEXT_SIZE);
+            items.push(Item::Text {
+                x: left,
+                y,
+                text,
+                size: TEXT_SIZE,
+                font,
+                fill: Paint::role("ink"),
+                anchor: Anchor::Start,
+                rotate: 0.0,
+                halo: None,
+            });
+            left += advance + SEGMENT_GAP;
+        }
+    }
+    items
+}
+
+/// 図の下の行を 2 列の表に: 左の列に言葉（左寄せ）、右の列に数（等幅の右寄せ）。左の縁が `x`、上の縁が `top`
+fn summary_items(rows: Vec<(String, String)>, x: f64, top: f64) -> Vec<Item> {
+    let widest = |font: Font, pick: fn(&(String, String)) -> &String| {
+        rows.iter()
+            .map(|row| font.width(pick(row), TEXT_SIZE))
+            .fold(0.0, f64::max)
+    };
+    let numbers_right =
+        x + widest(Font::Sans, |row| &row.0) + SEGMENT_GAP + widest(Font::Mono, |row| &row.1);
+    let text = |x: f64, y: f64, text: String, font: Font, anchor: Anchor| Item::Text {
+        x,
+        y,
+        text,
+        size: TEXT_SIZE,
+        font,
+        fill: Paint::role("ink"),
+        anchor,
+        rotate: 0.0,
+        halo: None,
+    };
+    rows.into_iter()
         .enumerate()
-        .map(|(at, (text, font))| Item::Text {
-            x,
-            y: top + at as f64 * LINE_HEIGHT + TEXT_SIZE / 2.0,
-            text,
-            size: TEXT_SIZE,
-            font,
-            fill: Paint::role("ink"),
-            anchor,
-            rotate: 0.0,
-            halo: None,
+        .flat_map(|(at, (words, number))| {
+            let y = top + at as f64 * LINE_HEIGHT + TEXT_SIZE / 2.0;
+            [
+                text(x, y, words, Font::Sans, Anchor::Start),
+                text(numbers_right, y, number, Font::Mono, Anchor::End),
+            ]
         })
         .collect()
 }
@@ -242,11 +313,7 @@ fn drawn(plan: &Plan, scale: f64) -> Vec<Item> {
         items.extend(beam_items(beam, scale, length));
     }
     let [lo, hi] = bounds(&items);
-    let lines = std::iter::once(column_line(plan))
-        .chain(joint_width_lines(plan))
-        .map(|text| (text, Font::Sans))
-        .collect();
-    items.extend(block(lines, lo[0], hi[1] + LINES_GAP, Anchor::Start));
+    items.extend(summary_items(summary_rows(plan), lo[0], hi[1] + LINES_GAP));
     items
 }
 
