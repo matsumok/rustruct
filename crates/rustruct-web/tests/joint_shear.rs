@@ -467,7 +467,7 @@ fn c_and_noslab() -> CaseListState {
     ])
 }
 
-/// 一覧の組 `group` の、写すボタンの文字と押せるか（`disabled` が無いか）
+/// 方向の組 `group` の、写すボタンの文字と押せるか（`disabled` が無いか）
 fn copy_buttons(group: &str) -> Vec<(String, bool)> {
     markup::elements(group, "button")
         .into_iter()
@@ -750,4 +750,34 @@ fn a_case_with_a_kind_not_offered_is_not_copied() {
             ("右の梁に写す".to_string(), false)
         ]
     );
+}
+
+/// 梁の確かめを通らない値（b 0）の案も字のまま写し、接合部の確かめがその欄にわけを出す。結果は「—」
+#[test]
+fn a_case_value_the_beam_check_refuses_is_copied_as_it_is() {
+    let list = case_list(vec![case_of(&beam_c(), |c| c.b = Length::mm(0.0))]);
+    let inputs = copy_case(
+        &case_4_without_beams(),
+        Direction::X,
+        Side::Left,
+        &item(&list, 1),
+    )
+    .expect("C は写せる");
+    assert_eq!(
+        inputs.value(JointField::Beam(
+            Direction::X,
+            Side::Left,
+            JointBeamField::Width
+        )),
+        "0"
+    );
+    let html = render_path_with(PATH, (list, inputs));
+    let x_left = section(&html, "X 方向 左の梁");
+    assert!(
+        markup::elements(x_left, "p")
+            .into_iter()
+            .any(|p| text_of(p) == "b（mm）: 0 より大きい値を入れる"),
+        "{x_left}"
+    );
+    assert_eq!(result_rows(&html), ["X——", "Y——"]);
 }

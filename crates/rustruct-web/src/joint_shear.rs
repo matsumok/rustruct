@@ -604,8 +604,8 @@ struct Group {
 }
 
 /// 入力の組を画面の並びに。接合部と柱、X 方向、X 方向の梁のある側の梁、Y 方向、Y 方向の梁。方向の組は見出しの下に
-/// 梁の案から写す所を置く（ADR joint-shear-0004）。「無し」の側では梁の組を出さない。h上 の欄はいつも出し、上の柱なしでは読まないことを注記で言う（梁の σwy の欄と同じ出し方。
-/// ADR joint-shear-0003）
+/// 梁の案から写す所を置く（ADR joint-shear-0004）。「無し」の側では梁の組を出さない。h上 の欄はいつも出し、上の柱
+/// なしでは読まないことを注記で言う（梁の σwy の欄と同じ出し方。ADR joint-shear-0003）
 fn groups(inputs: &JointInputs) -> Vec<Group> {
     let pair = |a, b| Row::Fields(vec![a, b]);
     let mut groups = vec![Group {
@@ -733,7 +733,8 @@ pub(crate) fn JointShearPage() -> Element {
 }
 
 /// 入力の組 1 つ。部位の組（見出しのあるもの）は組の上に見出しを置く（`docs/design/README.md`「ツール画面の約束」）。
-/// 方向の組は見出しと Sheet の間に梁の案から写す所を置く（間はどちらも `space-2`）。`children` は組の下の結果
+/// 方向の組は見出しの下に `space-2` 空けて梁の案から写す所を置き、その下に `space-4` 空けて Sheet を置く（写す所の
+/// 選ぶ欄とボタンを 1 つのまとまりに読ませ、方向の Sheet と分ける）。`children` は組の下の結果
 #[component]
 fn GroupSheet(
     inputs: Signal<JointInputs>,
@@ -754,10 +755,15 @@ fn GroupSheet(
         Some(caption) => rsx! {
             Block {
                 Caption { {caption} }
-                if let Some(direction) = group.copy {
-                    copy::CaseCopy { inputs, direction }
+                match group.copy {
+                    Some(direction) => rsx! {
+                        div { class: "flex flex-col gap-4",
+                            copy::CaseCopy { inputs, direction }
+                            {sheet}
+                        }
+                    },
+                    None => sheet,
                 }
-                {sheet}
             }
         },
         None => sheet,
