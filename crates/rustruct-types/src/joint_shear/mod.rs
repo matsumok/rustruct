@@ -9,8 +9,13 @@
 //! （[`BeamField::Shared`]、[`Reason::Shared`]）。接合部の確かめは、梁の b ≦ 柱幅 bc と |ずれ| ≦ (bc − b)/2、
 //! 柱と階高の範囲、どこかに梁があることだけを見る。
 //! 柱の Fc は数のまま持ち、入口が材料の [`Concrete`] にする（18〜100 の外の知らせは [`Concrete::warning`] が言う）。
+//! 保存の形（ブラウザの保存と、接合部の一覧の項目の `input`）は [`SavedInput`] と [`JointRecord`]。
+
+mod file;
 
 use std::fmt;
+
+pub use file::{JointError, JointRecord, SavedInput, UnknownSymbol};
 
 use crate::beam_shear::{self, CheckedFlexure, FlexureInput};
 use crate::concrete::{Concrete, ConcreteKind};
@@ -46,7 +51,7 @@ pub struct Column {
 pub struct DirectionInput {
     /// 下の柱の階高 h_下
     pub lower_height: Length,
-    /// 上の柱の階高 h_上。上の柱なしは読まず 0
+    /// 上の柱の階高 h_上。上の柱なしは確かめで読まず、確かめた方向では 0（値は保存のために持つ）
     pub upper_height: Length,
     /// 左の梁（座標の小さい側）
     pub left: BeamEntry,

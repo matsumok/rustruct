@@ -756,7 +756,7 @@ impl TableColumn {
 
 impl Cell {
     /// 描く文字。値の無いセルと判定できないセルは「—」。式と判定の印は描く形が別なので `Table` が見ない
-    fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         match self {
             Self::Value(Some(value)) => value,
             Self::Value(None) | Self::Verdict(None) => NO_VALUE,
@@ -769,7 +769,7 @@ impl Cell {
     }
 
     /// 否の判定か（`ng` の印を付ける）
-    fn fails(&self) -> bool {
+    pub(crate) fn fails(&self) -> bool {
         matches!(
             self,
             Self::Verdict(Some(false)) | Self::Fails(_) | Self::Exceeds(_)
