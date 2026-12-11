@@ -15,16 +15,28 @@
 //! 梁のせん断保証設計の案の一覧から梁の欄に写す所を置く（[`copy`]）。区切りの右の列の上に、平面図（[`figure`]。
 //! ADR joint-shear-0005）を置き、途中の値の下に柱の Fc の逆算の節（[`inverse`]。ADR joint-shear-0006）を置く。
 //! 結果の下の「計算書」で、本文を置き換える計算書の層（[`report`]。ADR joint-shear-0007）を開く。
+//!
+//! 結果の下の「一覧に足す」は、その時の入力を接合部の一覧（[`list`]、`/tools/joint-shear/list`、ADR joint-shear-0008）
+//! の末尾に足す。一覧の「開く」で開いた接合部は欄に入れ（[`joint_inputs_of`]）、「一覧の N 番を書き換える」で一覧に
+//! 戻す。
 
 mod copy;
 mod figure;
 mod intermediate;
 mod inverse;
+mod list;
 mod report;
 mod saved;
 
 pub use copy::copy_case;
 pub use inverse::{JointInverseField, JointInverseInputs, JointInverseOutcome, JointInverseState};
+pub(crate) use list::JointShearListPage;
+#[cfg(not(target_arch = "wasm32"))]
+pub use list::render_list_report as render_joint_list_report;
+pub use list::{
+    JOINT_LIST_KEY, JointListState, JointNotOpenable, JointOpened, JointScreen, add_joint,
+    open_joint, rewrite_joint, step_joint,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use report::render_report as render_joint_report;
 pub use saved::{JOINT_INPUT_KEY, joint_restored_inputs, joint_saved_json};
@@ -51,6 +63,8 @@ use crate::data;
 use crate::inputs::{
     Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, use_inputs,
 };
+use crate::list::OpenSlot;
+use crate::list::view::Done;
 use crate::page::Page;
 use crate::table::{
     Block, Caption, Cell, Column, Columns, Divider, NO_VALUE, Notes, Table, TableColumn,
@@ -746,13 +760,42 @@ fn beam_rows(direction: Direction, side: Side) -> Vec<Row<JointField>> {
 /// `/tools/joint-shear`。左の列に入力の組を並べて最後の組の下に結果（X・Y の検定値と判定）と「計算書」のボタンを置き、区切りの右の列に
 /// 平面図と方向ごとの途中の値と逆算の節（[`inverse`]）を置く（iPad・PC は 2 列、スマホは縦に積む。`docs/design/README.md`「ツール画面の約束」）。
 /// 計算書の層（[`report`]）を開いている間は、本文の代わりに層を描く。
-/// 入力を読むのは入力が変わったときの 1 回だけ。根の context に値の置き場があれば（テストの継ぎ目）それで始め、
-/// 無ければ初期値で始めてブラウザに保存した今の入力を戻す（[`saved`]）
+/// 入力を読むのは入力が変わったときの 1 回だけ。
+///
+/// 結果の下は「一覧に足す」（[`list::JointButtons`]）、その下に「計算書」（梁の画面と同じ並び）。見出しの行に接合部の
+/// 一覧へのリンク（[`list::JointListLink`]）。一覧の「開く」で来たときは（アプリの context の [`OpenSlot`] に接合部が
+/// ある）、その接合部を [`open_joint`] で欄に入れて始め、開いた接合部を覚えて、一覧にまだあるあいだ「一覧の N 番を
+/// 書き換える」と、見出しの行の下に前後の接合部へ移る並び（[`list::JointSteps`]。移るのも [`open_joint`]）を出す。
+/// 開けない接合部（[`JointNotOpenable`]）は開かない。開いた接合部が無ければ、ブラウザに保存した今の入力で始める
+/// （[`saved`]）。根の context に値の置き場があれば（テストの継ぎ目）、開いた接合部の後に打った字としてそれで始める
 #[component]
 pub(crate) fn JointShearPage() -> Element {
-    let inputs = use_signal(|| try_consume_context::<JointInputs>().unwrap_or_default());
+    let opening = use_hook(|| {
+        consume_context::<OpenSlot<JointInput>>()
+            .take()
+            .and_then(|item| open_joint(&item).ok())
+    });
+    let inputs = use_signal(|| {
+        try_consume_context::<JointInputs>()
+            .or_else(|| opening.as_ref().map(|(inputs, _)| inputs.clone()))
+            .unwrap_or_default()
+    });
     let outcome = use_memo(move || JointOutcome::from_inputs(&inputs.read()));
-    saved::use_saved_input(inputs, outcome);
+    saved::use_saved_input(inputs, outcome, opening.is_some());
+    let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
+    let mut done = use_signal(|| None::<Done>);
+    let mut notice = use_signal(|| None::<String>);
+    let signals = list::JointSignals {
+        inputs,
+        opened,
+        done,
+        notice,
+    };
+    use_effect(move || {
+        inputs.read();
+        done.set(None);
+        notice.set(None);
+    });
     let inverse_inputs = use_inputs::<JointInverseField>();
     let inverse =
         use_memo(move || JointInverseOutcome::from_inputs(&outcome.read(), &inverse_inputs.read()));
@@ -764,13 +807,21 @@ pub(crate) fn JointShearPage() -> Element {
     let groups = groups(&inputs.read());
     let last = groups.len() - 1;
     rsx! {
-        Page { route: Route::ToolsJointShear {},
+        Page {
+            route: Route::ToolsJointShear {},
+            list: rsx! {
+                list::JointListLink {}
+            },
+            steps: rsx! {
+                list::JointSteps { signals }
+            },
             Columns {
                 Column {
                     for (at , group) in groups.into_iter().enumerate() {
                         GroupSheet { inputs, group, record: record.clone(),
                             if at == last {
                                 ResultBlock { outcome: outcome() }
+                                list::JointButtons { outcome, signals }
                                 report::ReportOpener { layer: report, why_not: outcome.read().why_not("開けない") }
                             }
                         }
