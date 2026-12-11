@@ -123,6 +123,9 @@ pub use bolted_splice::{render_report, render_report_with};
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};
 pub use inputs::InputRecord;
+/// 柱梁接合部のせん断保証設計の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use joint_shear::render_joint_report;
 pub use joint_shear::{
     JOINT_INPUT_KEY, JointBeamField, JointField, JointInputs, JointInverseField,
     JointInverseInputs, JointInverseOutcome, JointInverseState, JointOutcome, JointUnopenable,

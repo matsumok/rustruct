@@ -16,8 +16,9 @@ use numerus::fixed;
 use rustruct_calc::beam_shear::{
     Clearance, Evaluation, Governing, MU_BOTTOM, MU_TOP, PW, Q_BU, Q_SU, QD_MU, QSU, VBU, VU,
 };
-use rustruct_types::beam_shear::{CheckedBeam, LayerCounts};
+use rustruct_types::beam_shear::{BeamBarKind, CheckedBeam, LayerCounts};
 use rustruct_types::quantity::Area;
+use rustruct_types::rebar::BarDesignation;
 use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
 
 use super::figure::SectionFigure;
@@ -369,50 +370,30 @@ fn entered_text(inputs: &BeamInputs, field: BeamField) -> Option<String> {
     }
 }
 
-/// 配筋の文字: 上端・下端（「上端 6-D25（1 段目 4・2 段目 2）SD390」。2 段目が無ければ段の内訳を書かない）、
+/// 配筋の文字: 上端・下端（「上端 6-D25（1 段目 4・2 段目 2）SD390」。[`main_bars_text`]）、
 /// あばら筋（「あばら筋 2-D13@100 SD295」。σwy を入れたら添える）、スラブ筋（「スラブ筋 2-D13@200（有効幅 1000、
-/// 1270 mm²）SD295」。断面積が 0 なら「スラブ筋 なし」）、断面と Fc（「断面 500×800（b×D）Fc36」）。
+/// 1270 mm²）SD295」か「スラブ筋 なし」。[`slab_bars_text`]）、断面と Fc（「断面 500×800（b×D）Fc36」）。
 /// 入れた寸法と強度は入れたとおりの字（[`entered_text`]）、本数は確かめた整数、スラブ筋の断面積は計算核の値を有効
 /// 4 桁で、どれも桁を区切らない（図面の配筋の書き方）
 fn arrangement(beam: &CheckedBeam, inputs: &BeamInputs, slab_area: Area) -> Vec<String> {
     let input = beam.input();
     let text = |field| entered_text(inputs, field).unwrap_or_default();
     let main = &input.main_bars;
-    let end = |name: &str, counts: LayerCounts| {
-        let bar = main.designation.name();
-        let kind = main.kind.symbol();
-        let total = counts.first + counts.second;
-        if counts.second == 0 {
-            format!("{name} {total}-{bar} {kind}")
-        } else {
-            format!(
-                "{name} {total}-{bar}（1 段目 {}・2 段目 {}）{kind}",
-                counts.first, counts.second
-            )
-        }
-    };
     let stirrups = &input.stirrups;
     let sigma_wy = stirrups
         .sigma_wy
         .map(|_| format!("（σwy {} N/mm²）", text(BeamField::SigmaWy)))
         .unwrap_or_default();
     let slab = &input.slab_bars;
-    let slab_line = if slab_area.as_mm2() > 0.0 {
-        format!(
-            "スラブ筋 {}-{}@{}（有効幅 {}、{} mm²）{}",
-            beam.slab_layers(),
-            slab.designation.name(),
-            text(BeamField::SlabSpacing),
-            text(BeamField::SlabWidth),
-            report_number(slab_area.as_mm2()).replace(',', ""),
-            slab.kind.symbol()
-        )
-    } else {
-        "スラブ筋 なし".into()
-    };
     vec![
-        end("上端", beam.top()),
-        end("下端", beam.bottom()),
+        format!(
+            "上端 {}",
+            main_bars_text(beam.top(), main.designation, main.kind)
+        ),
+        format!(
+            "下端 {}",
+            main_bars_text(beam.bottom(), main.designation, main.kind)
+        ),
         format!(
             "あばら筋 {}-{}@{} {}{sigma_wy}",
             beam.legs(),
@@ -420,7 +401,17 @@ fn arrangement(beam: &CheckedBeam, inputs: &BeamInputs, slab_area: Area) -> Vec<
             text(BeamField::Pitch),
             stirrups.kind.symbol()
         ),
-        slab_line,
+        format!(
+            "スラブ筋 {}",
+            slab_bars_text(
+                beam.slab_layers(),
+                slab.designation,
+                &text(BeamField::SlabSpacing),
+                &text(BeamField::SlabWidth),
+                slab_area,
+                slab.kind
+            )
+        ),
         format!(
             "断面 {}×{}（b×D）Fc{}",
             text(BeamField::Width),
@@ -428,6 +419,48 @@ fn arrangement(beam: &CheckedBeam, inputs: &BeamInputs, slab_area: Area) -> Vec<
             text(BeamField::Fc)
         ),
     ]
+}
+
+/// 一方の端の主筋の書き方（「6-D25（1 段目 4・2 段目 2）SD390」。2 段目が無ければ段の内訳を書かない「4-D25 SD390」）。
+/// 柱梁接合部の計算書も同じ書き方
+pub(crate) fn main_bars_text(
+    counts: LayerCounts,
+    designation: BarDesignation,
+    kind: BeamBarKind,
+) -> String {
+    let bar = designation.name();
+    let kind = kind.symbol();
+    let total = counts.first + counts.second;
+    if counts.second == 0 {
+        format!("{total}-{bar} {kind}")
+    } else {
+        format!(
+            "{total}-{bar}（1 段目 {}・2 段目 {}）{kind}",
+            counts.first, counts.second
+        )
+    }
+}
+
+/// スラブ筋の書き方（「2-D13@200（有効幅 1000、1270 mm²）SD295」）。間隔 `spacing` と有効幅 `width` は入れたとおりの
+/// 字、断面積 `area` は計算核の値を有効 4 桁で桁を区切らずに。断面積が 0 なら「なし」。柱梁接合部の計算書も同じ書き方
+pub(crate) fn slab_bars_text(
+    layers: u32,
+    designation: BarDesignation,
+    spacing: &str,
+    width: &str,
+    area: Area,
+    kind: BeamBarKind,
+) -> String {
+    if area.as_mm2() > 0.0 {
+        format!(
+            "{layers}-{}@{spacing}（有効幅 {width}、{} mm²）{}",
+            designation.name(),
+            report_number(area.as_mm2()).replace(',', ""),
+            kind.symbol()
+        )
+    } else {
+        "なし".into()
+    }
 }
 
 /// 層を開いた状態の計算書（テストの継ぎ目。閉じる操作は何もしない）

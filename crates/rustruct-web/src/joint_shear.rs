@@ -1,6 +1,7 @@
 //! Tool「柱梁接合部のせん断保証設計」（`/tools/joint-shear`）。言葉は `docs/tools/joint-shear/GLOSSARY.md`、範囲・
 //! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003、
-//! 梁の案から写すことは ADR joint-shear-0004、平面図は ADR joint-shear-0005、逆算の画面は ADR joint-shear-0006。
+//! 梁の案から写すことは ADR joint-shear-0004、平面図は ADR joint-shear-0005、逆算の画面は ADR joint-shear-0006、
+//! 計算書は ADR joint-shear-0007。
 //!
 //! 欄を読んで確かめる前の入力（`JointInput`）を作り、確かめは `rustruct-types` の入口 `JointInput::check`、計算と
 //! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
@@ -13,15 +14,19 @@
 //! （[`intermediate`]）を置く。今の入力はブラウザに自動で保存し、開き直すと戻す（[`saved`]）。方向の組の見出しの下に、
 //! 梁のせん断保証設計の案の一覧から梁の欄に写す所を置く（[`copy`]）。区切りの右の列の上に、平面図（[`figure`]。
 //! ADR joint-shear-0005）を置き、途中の値の下に柱の Fc の逆算の節（[`inverse`]。ADR joint-shear-0006）を置く。
+//! 結果の下の「計算書」で、本文を置き換える計算書の層（[`report`]。ADR joint-shear-0007）を開く。
 
 mod copy;
 mod figure;
 mod intermediate;
 mod inverse;
+mod report;
 mod saved;
 
 pub use copy::copy_case;
 pub use inverse::{JointInverseField, JointInverseInputs, JointInverseOutcome, JointInverseState};
+#[cfg(not(target_arch = "wasm32"))]
+pub use report::render_report as render_joint_report;
 pub use saved::{JOINT_INPUT_KEY, joint_restored_inputs, joint_saved_json};
 
 use dioxus::prelude::*;
@@ -738,8 +743,9 @@ fn beam_rows(direction: Direction, side: Side) -> Vec<Row<JointField>> {
     ]
 }
 
-/// `/tools/joint-shear`。左の列に入力の組を並べて最後の組の下に結果（X・Y の検定値と判定）を置き、区切りの右の列に
+/// `/tools/joint-shear`。左の列に入力の組を並べて最後の組の下に結果（X・Y の検定値と判定）と「計算書」のボタンを置き、区切りの右の列に
 /// 平面図と方向ごとの途中の値と逆算の節（[`inverse`]）を置く（iPad・PC は 2 列、スマホは縦に積む。`docs/design/README.md`「ツール画面の約束」）。
+/// 計算書の層（[`report`]）を開いている間は、本文の代わりに層を描く。
 /// 入力を読むのは入力が変わったときの 1 回だけ。根の context に値の置き場があれば（テストの継ぎ目）それで始め、
 /// 無ければ初期値で始めてブラウザに保存した今の入力を戻す（[`saved`]）
 #[component]
@@ -750,6 +756,10 @@ pub(crate) fn JointShearPage() -> Element {
     let inverse_inputs = use_inputs::<JointInverseField>();
     let inverse =
         use_memo(move || JointInverseOutcome::from_inputs(&outcome.read(), &inverse_inputs.read()));
+    let report = crate::report::use_report_layer(move || report::document_title(&outcome.read()));
+    if let Some(layer) = report::shown(report, outcome(), inputs()) {
+        return layer;
+    }
     let record = outcome.read().record.clone();
     let groups = groups(&inputs.read());
     let last = groups.len() - 1;
@@ -761,6 +771,7 @@ pub(crate) fn JointShearPage() -> Element {
                         GroupSheet { inputs, group, record: record.clone(),
                             if at == last {
                                 ResultBlock { outcome: outcome() }
+                                report::ReportOpener { layer: report, why_not: outcome.read().why_not("開けない") }
                             }
                         }
                     }
@@ -888,7 +899,14 @@ fn ResultBlock(outcome: JointOutcome) -> Element {
 /// 画面の平面図の高さの上限。幅の 1 単位と同じにして、図を 1 単位の正方形に収める（ADR joint-shear-0005）
 const PLAN_HEIGHT: f64 = COLUMN_WIDTH;
 
-/// 平面図。見出し「平面図（mm）」の下に図と注記。読めない欄か範囲の外の欄があれば、図を描かずに「—」（Bj の範囲は
+/// 平面図の注記。画面と計算書の入力の節で同じ
+const PLAN_NOTES: [&str; 3] = [
+    "柱と梁の寸法は b×D",
+    "破線は Bj の範囲。X 方向は上下、Y 方向は左右の破線の間",
+    "梁の長さは実際の長さでない",
+];
+
+/// 平面図。見出し「平面図（mm）」の下に図と注記（[`PLAN_NOTES`]）。読めない欄か範囲の外の欄があれば、図を描かずに「—」（Bj の範囲は
 /// 計算核の値なので、読めた柱と梁だけを描くことはしない。ADR joint-shear-0005）
 #[component]
 fn PlanBlock(outcome: JointOutcome) -> Element {
@@ -907,9 +925,9 @@ fn PlanBlock(outcome: JointOutcome) -> Element {
                         dangerous_inner_html: chart::svg(&figure.scene),
                     }
                     Notes {
-                        li { "柱と梁の寸法は b×D" }
-                        li { "破線は Bj の範囲。X 方向は上下、Y 方向は左右の破線の間" }
-                        li { "梁の長さは実際の長さでない" }
+                        for note in PLAN_NOTES {
+                            li { {note} }
+                        }
                     }
                 },
                 None => rsx! {
