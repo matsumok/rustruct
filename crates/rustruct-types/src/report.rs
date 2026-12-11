@@ -60,6 +60,8 @@ pub enum Expr {
     Div(Box<Expr>, Box<Expr>),
     /// 整数乗
     Pow(Box<Expr>, i32),
+    /// 実数乗。指数は有限の数（[`Expr::powf`]）で、式の中の定数として書いたまま出る
+    Powf(Box<Expr>, f64),
     Sqrt(Box<Expr>),
     /// 1 項以上の最小
     Min(Vec<Expr>),
@@ -80,6 +82,12 @@ impl Expr {
 
     pub fn pow(self, exponent: i32) -> Self {
         Expr::Pow(Box::new(self), exponent)
+    }
+
+    /// 実数乗（`Fc^0.7`）。指数が有限の数でなければ止まる
+    pub fn powf(self, exponent: f64) -> Self {
+        assert!(exponent.is_finite(), "実数乗の指数は有限の数");
+        Expr::Powf(Box::new(self), exponent)
     }
 
     pub fn sqrt(self) -> Self {
@@ -109,6 +117,7 @@ impl Expr {
             Expr::Mul(l, r) => l.value() * r.value(),
             Expr::Div(l, r) => l.value() / r.value(),
             Expr::Pow(base, exponent) => base.value().powi(*exponent),
+            Expr::Powf(base, exponent) => base.value().powf(*exponent),
             Expr::Sqrt(e) => e.value().sqrt(),
             Expr::Min(args) => extreme(args, f64::min),
             Expr::Max(args) => extreme(args, f64::max),
@@ -226,7 +235,7 @@ impl TextWriter<'_> {
             Expr::Add(..) | Expr::Sub(..) => Precedence::Additive,
             Expr::Mul(..) => Precedence::Multiplicative,
             Expr::Div(..) => Precedence::Quotient,
-            Expr::Pow(..) | Expr::Sqrt(..) => Precedence::Power,
+            Expr::Pow(..) | Expr::Powf(..) | Expr::Sqrt(..) => Precedence::Power,
             Expr::Min(_) | Expr::Max(_) | Expr::Paren(_) => Precedence::Atom,
         }
     }
@@ -258,7 +267,11 @@ impl TextWriter<'_> {
             Expr::Div(l, r) => self.infix(l, "/", r, Precedence::Quotient, Precedence::Power, out),
             Expr::Pow(base, exponent) => {
                 self.operand(base, Precedence::Atom, out);
-                out.push_str(&superscript(*exponent));
+                out.push_str(&superscript(&exponent.to_string()));
+            }
+            Expr::Powf(base, exponent) => {
+                self.operand(base, Precedence::Atom, out);
+                out.push_str(&superscript(&exponent.to_string()));
             }
             Expr::Sqrt(e) => {
                 out.push('√');
@@ -312,13 +325,14 @@ impl TextWriter<'_> {
     }
 }
 
-/// 整数の指数を上付きの字で（2 は「²」、-1 は「⁻¹」）
-fn superscript(exponent: i32) -> String {
+/// 指数の字（Rust の `{}`）を上付きの字で（2 は「²」、-1 は「⁻¹」、0.7 は「⁰˙⁷」）。上付きの小数点の字は無く、
+/// 「·」は積の字なので、上に寄った点の「˙」で書く
+fn superscript(exponent: &str) -> String {
     exponent
-        .to_string()
         .chars()
         .map(|c| match c {
             '-' => '⁻',
+            '.' => '˙',
             '0' => '⁰',
             '1' => '¹',
             '2' => '²',
@@ -329,7 +343,7 @@ fn superscript(exponent: i32) -> String {
             '7' => '⁷',
             '8' => '⁸',
             '9' => '⁹',
-            _ => unreachable!("i32 の字は符号と数字だけ"),
+            _ => unreachable!("有限の数の字は符号と数字と小数点だけ"),
         })
         .collect()
 }

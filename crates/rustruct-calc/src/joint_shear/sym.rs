@@ -72,8 +72,8 @@ pub(super) const ALPHA: Symbol = Symbol::new("α");
 // 強度
 pub(super) const CHI: Symbol = Symbol::new("χ");
 pub(super) const PHI: Symbol = Symbol::new("Φ");
-/// 柱の Fc の 0.7 乗。式の木が実数の冪を持たないので、値を葉にする
-pub(super) const FC_POWER: Symbol = Symbol::new("Fc^0.7");
+/// 柱の Fc
+pub(super) const FC: Symbol = Symbol::with_sub("F", "c");
 pub const FJ: Symbol = Symbol::with_sub("F", "j");
 pub(super) const BB: Symbol = Symbol::with_sub("b", "b");
 pub(super) const E: Symbol = Symbol::new("e");
