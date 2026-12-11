@@ -1,6 +1,6 @@
 //! Tool「柱梁接合部のせん断保証設計」（`/tools/joint-shear`）。言葉は `docs/tools/joint-shear/GLOSSARY.md`、範囲・
 //! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003、
-//! 梁の案から写すことは ADR joint-shear-0004。
+//! 梁の案から写すことは ADR joint-shear-0004、平面図は ADR joint-shear-0005。
 //!
 //! 欄を読んで確かめる前の入力（`JointInput`）を作り、確かめは `rustruct-types` の入口 `JointInput::check`、計算と
 //! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
@@ -11,9 +11,11 @@
 //! 置き、「無し」の側の梁の組は出さない（欄は読まず、値は残す）。h上 の欄は出したまま、上の柱なしでは読まない。結果は
 //! 最後の組の下に、X・Y の検定値と判定の表と、T 形と Qdju ≦ 0 の知らせを置く。区切りの右の列に、方向ごとの途中の値
 //! （[`intermediate`]）を置く。今の入力はブラウザに自動で保存し、開き直すと戻す（[`saved`]）。方向の組の見出しの下に、
-//! 梁のせん断保証設計の案の一覧から梁の欄に写す所を置く（[`copy`]）。
+//! 梁のせん断保証設計の案の一覧から梁の欄に写す所を置く（[`copy`]）。区切りの右の列の上に、平面図（[`figure`]。
+//! ADR joint-shear-0005）を置く。
 
 mod copy;
+mod figure;
 mod intermediate;
 mod saved;
 
@@ -31,17 +33,21 @@ use rustruct_types::joint_shear::{
 use rustruct_types::quantity::Length;
 use rustruct_types::rebar::BarDesignation;
 
-use crate::Route;
 use crate::beam_shear::{
     beam_kind_symbol, deformed_bar_choice, deformed_bar_of, field_text, kind_of, main_kind_choice,
     offered_bar_symbol,
 };
+use crate::chart;
 use crate::data;
 use crate::inputs::{
     Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row,
 };
 use crate::page::Page;
-use crate::table::{Block, Caption, Cell, Column, Columns, Divider, Notes, Table, TableColumn};
+use crate::table::{
+    Block, Caption, Cell, Column, Columns, Divider, NO_VALUE, Notes, Table, TableColumn,
+};
+use crate::{COLUMN_WIDTH, Route};
+use figure::PlanFigure;
 
 /// 欄。並びは入力の組の順: 名称、柱、X 方向（h下・h上、左・右の梁の有無、左の梁、右の梁）、Y 方向
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -700,7 +706,7 @@ fn beam_rows(direction: Direction, side: Side) -> Vec<Row<JointField>> {
 }
 
 /// `/tools/joint-shear`。左の列に入力の組を並べて最後の組の下に結果（X・Y の検定値と判定）を置き、区切りの右の列に
-/// 方向ごとの途中の値を置く（iPad・PC は 2 列、スマホは縦に積む。`docs/design/README.md`「ツール画面の約束」）。
+/// 平面図と方向ごとの途中の値を置く（iPad・PC は 2 列、スマホは縦に積む。`docs/design/README.md`「ツール画面の約束」）。
 /// 入力を読むのは入力が変わったときの 1 回だけ。根の context に値の置き場があれば（テストの継ぎ目）それで始め、
 /// 無ければ初期値で始めてブラウザに保存した今の入力を戻す（[`saved`]）
 #[component]
@@ -725,6 +731,7 @@ pub(crate) fn JointShearPage() -> Element {
                 }
                 Divider {}
                 Column {
+                    PlanBlock { outcome: outcome() }
                     intermediate::IntermediateBlocks { outcome: outcome() }
                 }
             }
@@ -836,6 +843,38 @@ fn ResultBlock(outcome: JointOutcome) -> Element {
                         li { {note} }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// 平面図。見出し「平面図（mm）」の下に図と注記。読めない欄か範囲の外の欄があれば、図を描かずに「—」（Bj の範囲は
+/// 計算核の値なので、読めた柱と梁だけを描くことはしない。ADR joint-shear-0005）
+#[component]
+fn PlanBlock(outcome: JointOutcome) -> Element {
+    let figure = outcome
+        .evaluation()
+        .map(|evaluation| PlanFigure::within(evaluation.plan(), COLUMN_WIDTH));
+    rsx! {
+        Block {
+            Caption { "平面図（mm）" }
+            match figure {
+                Some(figure) => rsx! {
+                    figure {
+                        class: "w-fit",
+                        role: "img",
+                        "aria-label": figure.label,
+                        dangerous_inner_html: chart::svg(&figure.scene),
+                    }
+                    Notes {
+                        li { "柱と梁の寸法は b×D" }
+                        li { "破線は Bj の範囲。X 方向は上下、Y 方向は左右の破線の間" }
+                        li { "梁の長さは実際の長さでない" }
+                    }
+                },
+                None => rsx! {
+                    p { class: "font-mono text-num", {NO_VALUE} }
+                },
             }
         }
     }

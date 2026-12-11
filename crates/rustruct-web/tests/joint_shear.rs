@@ -1,4 +1,5 @@
-//! 柱梁接合部のせん断保証設計（Issue #301・#302）: `/tools` の一覧と `/tools/joint-shear` のページ、梁の案から写す。
+//! 柱梁接合部のせん断保証設計（Issue #301・#302・#303）: `/tools` の一覧と `/tools/joint-shear` のページ、梁の案から
+//! 写す、平面図。
 //! 言葉は `docs/tools/joint-shear/GLOSSARY.md`。判定と検定値と途中の値は `rustruct-calc` が出し、ここでは表示の文字を
 //! 見る。期待値は仕様 #296 の作った入力（案 1〜6 と、足した入力）を元の計算に入れて出した値。梁の案の一覧は
 //! `render_path_with` で根の context に渡して描く。
@@ -780,4 +781,88 @@ fn a_case_value_the_beam_check_refuses_is_copied_as_it_is() {
         "{x_left}"
     );
     assert_eq!(result_rows(&html), ["X——", "Y——"]);
+}
+
+/// 平面図の一まとまりの、図の文字（SVG の `text` の並び）。図が無ければ空
+fn plan_texts(html: &str) -> Vec<String> {
+    markup::elements(section(html, "平面図（mm）"), "text")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}
+
+/// 案 1 の平面図: 梁ごとに位置・名称・b×D、柱の b×D、方向ごとの Bj（X 700、Y 675）の文字が SSG の HTML にある。
+/// ずれが 0 の梁はずれを書かない
+#[test]
+fn the_plan_of_case_1_names_every_beam_the_column_and_both_joint_widths() {
+    let html = render_path(PATH);
+    let plan = section(&html, "平面図（mm）");
+    assert!(plan.contains("role=\"img\""), "{plan}");
+    assert!(plan.contains("<svg"), "{plan}");
+    let texts = plan_texts(&html);
+    for text in [
+        "X 左 A",
+        "X 右 A",
+        "500×800",
+        "Y 左 B",
+        "Y 右 B",
+        "450×750",
+        "柱 900×900",
+        "X 方向 Bj 700",
+        "Y 方向 Bj 675",
+    ] {
+        assert!(
+            texts.iter().any(|t| t == text),
+            "「{text}」が無い: {texts:?}"
+        );
+    }
+    assert!(!texts.iter().any(|t| t.starts_with("ずれ")), "{texts:?}");
+}
+
+/// 案 4 の Y の右の梁のずれ −250: その梁にずれを書き、Y の Bj は計算核の 725
+#[test]
+fn the_plan_writes_a_nonzero_offset_and_the_joint_width_of_the_core() {
+    let html = page(inputs_of(&case_4(), |inputs| {
+        inputs.set(
+            JointField::Beam(Direction::Y, Side::Right, JointBeamField::Offset),
+            "-250",
+        )
+    }));
+    let texts = plan_texts(&html);
+    for text in [
+        "Y 右 NOSLAB",
+        "400×700",
+        "ずれ -250",
+        "Y 方向 Bj 725",
+        "柱 1,100×1,100",
+    ] {
+        assert!(
+            texts.iter().any(|t| t == text),
+            "「{text}」が無い: {texts:?}"
+        );
+    }
+}
+
+/// 案 5: 梁は X の左の 1 本だけで、梁の無い Y の Bj は書かない
+#[test]
+fn the_plan_of_case_5_draws_only_the_x_left_beam_and_no_y_joint_width() {
+    let texts = plan_texts(&page(fields_of(&case_5())));
+    assert!(texts.iter().any(|t| t == "X 左 NOSLAB"), "{texts:?}");
+    for absent in ["X 右", "Y 左", "Y 右", "Y 方向 Bj"] {
+        assert!(
+            !texts.iter().any(|t| t.starts_with(absent)),
+            "「{absent}」がある: {texts:?}"
+        );
+    }
+}
+
+/// 読めない欄か範囲の外の欄があれば、図を描かずに「—」
+#[test]
+fn the_plan_is_not_drawn_while_a_field_is_unreadable() {
+    let html = page(inputs_of(&case_1(), |inputs| {
+        inputs.set(JointField::Column(ColumnField::Width), "0")
+    }));
+    let plan = section(&html, "平面図（mm）");
+    assert!(!plan.contains("<svg"), "{plan}");
+    assert!(text_of(plan).contains('—'), "{plan}");
 }
