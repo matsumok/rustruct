@@ -20,7 +20,7 @@ mod common;
 use common::assert_relative;
 use common::joint_shear::{case_1, case_2, case_3, case_4, case_5, case_6};
 use rustruct_calc::joint_shear::{
-    DirectionCheck, Evaluation, Judgement, RATIO_LIMIT, evaluate, judge, rounding,
+    DirectionCheck, Evaluation, FJ, Judgement, RATIO_LIMIT, evaluate, judge, rounding,
 };
 use rustruct_types::joint_shear::{Direction, JointInput, Shape};
 use rustruct_types::quantity::{Force, Length};
@@ -766,6 +766,28 @@ fn stages_follow_the_report_headings() {
         ]
     );
     assert_eq!(check.stages(), check.decisive().stages());
+}
+
+/// Fj の段の行は 0.8·Fc^0.7 の式で、数値の式に柱の Fc の値（案 1 は 48）が出る。値は Fj と同じ
+#[test]
+fn the_fj_row_writes_the_column_fc_into_its_numeric_expression() {
+    let check = direction_of(case_1, Direction::X, |_| {});
+    let fj_stage = check
+        .stages()
+        .iter()
+        .find(|stage| stage.name == "Fj")
+        .expect("Fj の段");
+    let fj = fj_stage
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            Row::Step(step) if step.symbol() == Some(FJ) => Some(step),
+            _ => None,
+        })
+        .expect("Fj の行");
+    assert_eq!(fj.expr().symbolic_text(), "0.8·Fc⁰˙⁷");
+    assert_eq!(fj.expr().numeric_text(&|v| format!("{v}")), "0.8 × 48⁰˙⁷");
+    assert_eq!(fj.value(), check.fj().as_n_per_mm2());
 }
 
 /// 検定値の段: 答えの行の値は検定値、最後の行は `judge` の判定の結論（OK は可、NG は否とわけ）

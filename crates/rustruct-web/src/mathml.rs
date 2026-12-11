@@ -150,7 +150,7 @@ fn has_fraction(e: &Expr) -> bool {
         Expr::Sym { .. } | Expr::Num(_) => false,
         Expr::Div(..) => true,
         Expr::Add(l, r) | Expr::Sub(l, r) | Expr::Mul(l, r) => has_fraction(l) || has_fraction(r),
-        Expr::Pow(e, _) | Expr::Sqrt(e) | Expr::Paren(e) => has_fraction(e),
+        Expr::Pow(e, _) | Expr::Powf(e, _) | Expr::Sqrt(e) | Expr::Paren(e) => has_fraction(e),
         Expr::Min(args) | Expr::Max(args) => args.iter().any(has_fraction),
     }
 }
@@ -210,7 +210,7 @@ impl<'a> Writer<'a> {
             Expr::Add(..) | Expr::Sub(..) => Precedence::Additive,
             Expr::Mul(..) => Precedence::Multiplicative,
             Expr::Div(..) if self.substitute => Precedence::Multiplicative,
-            Expr::Div(..) | Expr::Pow(..) => Precedence::Script,
+            Expr::Div(..) | Expr::Pow(..) | Expr::Powf(..) => Precedence::Script,
             Expr::Sym { .. }
             | Expr::Num(_)
             | Expr::Sqrt(_)
@@ -253,7 +253,12 @@ impl<'a> Writer<'a> {
             Expr::Pow(base, exponent) => format!(
                 "<msup>{}{}</msup>",
                 self.element(base, Precedence::Atom),
-                exponent_element(*exponent)
+                exponent_element(&exponent.to_string())
+            ),
+            Expr::Powf(base, exponent) => format!(
+                "<msup>{}{}</msup>",
+                self.element(base, Precedence::Atom),
+                exponent_element(&exponent.to_string())
             ),
             Expr::Sqrt(e) => format!("<msqrt>{}</msqrt>", self.write(e)),
             Expr::Min(args) => self.call("min", args),
@@ -357,16 +362,11 @@ fn is_leaf(e: &Expr) -> bool {
     matches!(e, Expr::Sym { .. } | Expr::Num(_))
 }
 
-/// 冪の指数。負の指数は「−」と数の組
-fn exponent_element(exponent: i32) -> String {
-    if exponent < 0 {
-        format!(
-            "<mrow>{}{}</mrow>",
-            op("−"),
-            leaf("mn", &exponent.unsigned_abs().to_string())
-        )
-    } else {
-        leaf("mn", &exponent.to_string())
+/// 冪の指数の字（Rust の `{}`。整数も実数も書いたまま）。負の指数は「−」と数の組
+fn exponent_element(exponent: &str) -> String {
+    match exponent.strip_prefix('-') {
+        Some(magnitude) => format!("<mrow>{}{}</mrow>", op("−"), leaf("mn", magnitude)),
+        None => leaf("mn", exponent),
     }
 }
 

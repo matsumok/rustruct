@@ -122,6 +122,34 @@ fn power_brackets_a_compound_base() {
     assert_eq!(e.numeric_text(&plain), "(2 × 3)⁻¹");
 }
 
+/// 0.8·Fc^0.7 に Fc = 36 を入れる。実数の指数は上付きの字で、小数点は「˙」（「·」は積の字なので使わない）。
+/// 指数は数値の式でも書いたとおりで、`number` で書かない
+#[test]
+fn real_power_writes_its_exponent_as_superscript() {
+    let e = 0.8 * sub("F", "c", 36.0).powf(0.7);
+    assert_eq!(e.value(), 0.8 * 36f64.powf(0.7));
+    assert_eq!(e.symbolic_text(), "0.8·Fc⁰˙⁷");
+    assert_eq!(e.numeric_text(&plain), "0.8 × 36⁰˙⁷");
+    let two_places = |v: f64| format!("{v:.2}");
+    assert_eq!(e.numeric_text(&two_places), "0.80 × 36.00⁰˙⁷");
+}
+
+/// 実数の冪の底が式なら括弧が付き、負の指数は「⁻」。(a + b)^−1.5 に a = 1、b = 3 を入れて 4^−1.5 = 1/8
+#[test]
+fn real_power_brackets_a_compound_base_and_writes_a_negative_exponent() {
+    let e = (sym("a", 1.0) + sym("b", 3.0)).powf(-1.5);
+    assert!((e.value() - 0.125).abs() < 1e-15);
+    assert_eq!(e.symbolic_text(), "(a + b)⁻¹˙⁵");
+    assert_eq!(e.numeric_text(&plain), "(1 + 3)⁻¹˙⁵");
+}
+
+/// 実数の指数は有限の数だけ（NaN や無限大の指数は上付きの字に書けない）
+#[test]
+#[should_panic(expected = "有限")]
+fn real_power_refuses_a_non_finite_exponent() {
+    let _ = sym("a", 2.0).powf(f64::NAN);
+}
+
 /// 括弧は書いたとおりに残る。(a)·b に括弧が 1 組だけ
 #[test]
 fn explicit_brackets_stay_once() {

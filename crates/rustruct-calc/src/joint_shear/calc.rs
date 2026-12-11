@@ -85,7 +85,7 @@ pub(super) fn check(
         "接合部のせん断強度の基準値",
         sym::FJ,
         "N/mm²",
-        FJ_FACTOR * Expr::sym(sym::FC_POWER, fc.powf(FJ_EXPONENT)),
+        FJ_FACTOR * Expr::sym(sym::FC, fc).powf(FJ_EXPONENT),
     );
     let fj_stage = Stage::new(
         "Fj",
