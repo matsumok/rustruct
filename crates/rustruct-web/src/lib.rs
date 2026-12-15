@@ -64,6 +64,9 @@ mod list;
 /// Tool「梁のせん断保証設計」のページ。
 mod beam_shear;
 
+/// Tool「柱梁接合部のせん断保証設計」のページ。
+mod joint_shear;
+
 /// Tool「高力ボルト継手」のページ。
 mod bolted_splice;
 
@@ -120,6 +123,19 @@ pub use bolted_splice::{render_report, render_report_with};
 pub use chart::{PointTerm, Pointed, Pointer};
 pub use data::{ConcreteField, ConcreteInputs, ConcreteReadout, ConcreteValues};
 pub use inputs::InputRecord;
+/// 接合部の一覧の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use joint_shear::render_joint_list_report;
+/// 柱梁接合部のせん断保証設計の計算書の層を開いた状態の HTML（テストの継ぎ目。ネイティブだけ）
+#[cfg(not(target_arch = "wasm32"))]
+pub use joint_shear::render_joint_report;
+pub use joint_shear::{
+    JOINT_INPUT_KEY, JOINT_LIST_KEY, JointBeamField, JointField, JointInputs, JointInverseField,
+    JointInverseInputs, JointInverseOutcome, JointInverseState, JointListState, JointNotOpenable,
+    JointOpened, JointOutcome, JointScreen, JointUnopenable, add_joint, copy_case, joint_inputs_of,
+    joint_restored_inputs, joint_saved_json, open_joint, rewrite_joint, step_joint,
+    take_joint_candidate,
+};
 pub use kirchhoff_plate::{
     InputField, MAXIMUM_ROWS, Material, MaximumRow, PlateFigure, PlateInputs, PlateOutcome,
     PlateReadout, Quantity, material, switch_material,
@@ -147,6 +163,7 @@ const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 pub fn App() -> Element {
     list::provide_list::<rustruct_types::bolted_splice::Splice>();
     list::provide_list::<rustruct_types::beam_shear::BeamInput>();
+    list::provide_list::<rustruct_types::joint_shear::JointInput>();
     rsx! {
         document::Link { rel: "preconnect", href: "https://fonts.googleapis.com" }
         document::Link { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "anonymous" }

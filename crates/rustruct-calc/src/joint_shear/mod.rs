@@ -3,7 +3,8 @@
 //! `docs/tools/joint-shear/GLOSSARY.md`、範囲・向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は
 //! ADR joint-shear-0001。
 //!
-//! 入口は [`evaluate`] と、柱の Fc の逆算 [`invert`]（規則は ADR joint-shear-0002）。確かめた入力（`rustruct_types::joint_shear` の [`CheckedJoint`]）から、方向ごとに、
+//! 入口は [`evaluate`] と、柱の Fc の逆算 [`invert`]（規則は ADR joint-shear-0002）。平面図の配置は
+//! [`Evaluation::plan`]（ADR joint-shear-0005）。確かめた入力（`rustruct_types::joint_shear` の [`CheckedJoint`]）から、方向ごとに、
 //! 梁が無ければ「梁なし」、あれば全部の向きの組の検定（[`Combination`]: 向きの組・計算書の段・値）と、決定の組・
 //! 判定・T 形の知らせを返す（[`DirectionCheck`]）。
 //! 梁の曲げ（at・σy・スラブ筋の断面積・sσy・Mu上・Mu下）は梁のせん断保証設計の計算核の
@@ -16,6 +17,7 @@ mod calc;
 mod inverse;
 mod judge;
 mod orientation;
+mod plan;
 pub mod rounding;
 mod sym;
 
@@ -28,6 +30,7 @@ use rustruct_types::report::Stage;
 pub use inverse::{Candidate, DEFAULT_TARGET, Inverse, Stop, invert};
 pub use judge::{Judgement, RATIO_LIMIT, judge};
 pub use orientation::{BeamBending, Bending, Orientations};
+pub use plan::{Interval, JointWidth, Plan, PlanBeam, Rect};
 /// 計算書の行の記号のうち、画面の途中の値にも出る量。画面は行の記号をこの定数で引く（字を写さない）
 pub use sym::{BJ, DJ, FJ, QCU, QDJU, TU, TU_PRIME, VJU};
 
@@ -49,7 +52,7 @@ pub const FJ_EXPONENT: f64 = 0.7;
 /// Φ: 直交する方向の両側に梁があるとき。直交の片持ち梁は数えない（「無し」で入れる。本人の決め）。根拠: 文献
 pub const PHI_BOTH_SIDES: f64 = 1.0;
 
-/// Φ: 直交する方向の両側に梁が無いとき。根拠: 文献
+/// Φ: 直交する方向の梁が両側にそろっていないとき（片側だけか、どちらにも無い）。根拠: 文献
 pub const PHI_OTHERWISE: f64 = 0.85;
 
 /// χ: 十字。根拠: 文献
@@ -109,6 +112,7 @@ impl fmt::Display for TeeNotice {
 pub struct Evaluation {
     x: DirectionEvaluation,
     y: DirectionEvaluation,
+    plan: Plan,
 }
 
 impl Evaluation {
@@ -118,6 +122,11 @@ impl Evaluation {
             Direction::X => &self.x,
             Direction::Y => &self.y,
         }
+    }
+
+    /// 平面図の配置（柱・梁の帯・方向ごとの Bj の範囲）。ADR joint-shear-0005
+    pub fn plan(&self) -> &Plan {
+        &self.plan
     }
 }
 
@@ -399,8 +408,8 @@ pub fn evaluate(joint: &CheckedJoint) -> Evaluation {
             None => DirectionEvaluation::NoBeam,
         }
     };
-    Evaluation {
-        x: direction(Direction::X, Direction::Y),
-        y: direction(Direction::Y, Direction::X),
-    }
+    let x = direction(Direction::X, Direction::Y);
+    let y = direction(Direction::Y, Direction::X);
+    let plan = plan::plan(joint, [(Direction::X, &x), (Direction::Y, &y)]);
+    Evaluation { x, y, plan }
 }
