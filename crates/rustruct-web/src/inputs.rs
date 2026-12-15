@@ -860,7 +860,11 @@ fn Cell<F: Field>(
         } => rsx! {
             SheetSelect {
                 label: name,
-                options: options.unwrap_or(defined),
+                options: options
+                    .unwrap_or(defined)
+                    .into_iter()
+                    .map(|(symbol, name)| (symbol, name.to_string()))
+                    .collect::<Vec<_>>(),
                 selected: inputs.read().choice(field),
                 onchange: move |symbol: char| set(symbol.to_string()),
             }
