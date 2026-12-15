@@ -102,7 +102,7 @@ pub fn invert(joint: &CheckedJoint, target: f64) -> Result<Inverse, Stop> {
 }
 
 /// 候補を計算する。入口の確かめは候補の入力を断らない。候補が替える欄は柱の Fc（正）だけで、入口が範囲の中と見る
-/// 値だけ（18〜100 の外は知らせで、確かめの対象でない）
+/// 値だけ（18 未満と 120 超は画面の知らせで、確かめの対象でない）
 fn candidate(joint: &CheckedJoint, fc: Stress, target: f64) -> Candidate {
     let mut input = joint.input().clone();
     input.column.fc = fc;
