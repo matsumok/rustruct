@@ -47,9 +47,10 @@ impl PlanFigure {
     }
 }
 
-/// 寸法の字（[`rounding::PLAN_DIMENSION`]。有効 4 桁で末尾の 0 を落とす）
+/// 寸法の字（[`rounding::PLAN_DIMENSION`]。有効 4 桁で末尾の 0 を落とす）。桁は区切らない（「1100」。同じ頁の表と、
+/// 梁の計算書の配筋の文字と同じ図面の書き方）
 fn number(mm: f64) -> String {
-    trimmed_number(rounding::PLAN_DIMENSION, mm)
+    trimmed_number(rounding::PLAN_DIMENSION, mm).replace(',', "")
 }
 
 /// 「900×900」

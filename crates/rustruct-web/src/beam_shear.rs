@@ -31,6 +31,7 @@ pub use list::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use report::render_report as render_beam_report;
+pub(crate) use report::{main_bars_text, slab_bars_text};
 pub use saved::{CASE_INPUT_KEY, restored_inputs, saved_input_json};
 
 use dioxus::prelude::*;
