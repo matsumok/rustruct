@@ -1,7 +1,7 @@
 //! Tool のページの今の入力のブラウザの保存（梁のせん断保証設計の `saved.rs` と同じ形）。読む欄の字をどれも値に
 //! 読めるたびに、接合部の保存の形（`rustruct_types::joint_shear::SavedInput`。接合部の一覧の項目の `input` と同じ
 //! 形に名称と版を添えたもの）を `localStorage` の [`JOINT_INPUT_KEY`] に書き、ページを開き直すと欄に戻す。読むのは
-//! WASM が起きた後（ADR site-0001）。
+//! WASM が起きた後（ADR site-0001）。一覧の「開く」で来たときは開いた接合部で始め、保存は戻さない。
 //!
 //! 値に読めない字の欄があるあいだは書かない（前に読めた入力が残る）。読まない欄（「無し」の側の梁の欄、上の柱なしの
 //! h上）は読めた値を書き、読めない字は初期値で書く。読めない保存の値（別の Tool、新しい版、字を引けない）は戻さずに
@@ -28,13 +28,17 @@ pub fn joint_restored_inputs(text: &str) -> Option<JointInputs> {
     joint_inputs_of(&input).ok()
 }
 
-/// 今の入力を保存し、開いたときに戻す（ブラウザだけ。ネイティブは何もしない）。初めの 1 回は保存を戻すだけで
-/// 書かず、その後は入力が変わるたびに書く
-pub(super) fn use_saved_input(inputs: Signal<JointInputs>, outcome: Memo<JointOutcome>) {
+/// 今の入力を保存し、開いたときに戻す（ブラウザだけ。ネイティブは何もしない）。`opened` は一覧の「開く」で来たか
+/// （来たなら戻さない）。初めの 1 回は保存を戻すだけで書かず、その後は入力が変わるたびに書く
+pub(super) fn use_saved_input(
+    inputs: Signal<JointInputs>,
+    outcome: Memo<JointOutcome>,
+    opened: bool,
+) {
     #[cfg(target_arch = "wasm32")]
     {
         let mut inputs = inputs;
-        let mut restored = use_signal(|| false);
+        let mut restored = use_signal(|| opened);
         use_effect(move || {
             let json = joint_saved_json(&outcome.read());
             if !*restored.peek() {
@@ -50,7 +54,7 @@ pub(super) fn use_saved_input(inputs: Signal<JointInputs>, outcome: Memo<JointOu
         });
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = (inputs, outcome);
+    let _ = (inputs, outcome, opened);
 }
 
 /// ブラウザの `localStorage` の [`JOINT_INPUT_KEY`]

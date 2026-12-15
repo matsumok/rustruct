@@ -197,6 +197,7 @@ fn ssg_paths_are_the_static_routes_and_the_not_found_page() {
             "/tools/beam-shear/manual",
             "/tools/beam-shear/list",
             "/tools/joint-shear",
+            "/tools/joint-shear/list",
             "/tools/bolted-splice",
             "/tools/bolted-splice/manual",
             "/tools/bolted-splice/list",
@@ -257,6 +258,10 @@ fn title_is_page_name_then_site_name() {
             "柱梁接合部のせん断保証設計 · rustruct.matsumok.com",
         ),
         (
+            "/tools/joint-shear/list",
+            "柱梁接合部のせん断保証設計の接合部の一覧 · rustruct.matsumok.com",
+        ),
+        (
             "/tools/bolted-splice",
             "高力ボルト継手 · rustruct.matsumok.com",
         ),
@@ -314,6 +319,10 @@ fn every_page_has_a_description_meta_derived_from_the_route() {
         (
             "/tools/beam-shear/list",
             "梁のせん断保証設計の案を並べた一覧。",
+        ),
+        (
+            "/tools/joint-shear/list",
+            "柱梁接合部のせん断保証設計の接合部を並べた一覧。",
         ),
         ("/studies", "数学やかたちを眺めて考えるための可視化。"),
         ("/notes", "構造や数学についての書きもの。"),
@@ -460,6 +469,7 @@ fn page_body_does_not_repeat_the_address() {
         "/tools/beam-shear/manual",
         "/tools/beam-shear/list",
         "/tools/joint-shear",
+        "/tools/joint-shear/list",
         "/tools/bolted-splice",
         "/tools/bolted-splice/manual",
         "/tools/bolted-splice/list",
@@ -519,6 +529,7 @@ fn the_tool_page_has_a_badge_to_its_manual_right_after_the_heading() {
         "/tools/bolted-splice/manual",
         "/tools/bolted-splice/list",
         "/tools/beam-shear/list",
+        "/tools/joint-shear/list",
         "/tools/kirchhoff-plate/manual",
         "/tools/slab-thickness/manual",
     ] {

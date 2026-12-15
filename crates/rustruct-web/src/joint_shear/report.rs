@@ -82,9 +82,10 @@ pub(super) fn ReportOpener(layer: ReportLayerState, why_not: Option<String>) -> 
 }
 
 /// 計算書の本文。頭は表題の下に名称・作成日（`created`、層を開いた日）、その下に方向ごとの検定値と判定の表と知らせ。
-/// 続けて入力の節と方向の節。読めない欄か範囲の外の欄があるときは頭と「読めない欄がある」だけ
+/// 続けて入力の節と方向の節。読めない欄か範囲の外の欄があるときは頭と「読めない欄がある」だけ。接合部の一覧の
+/// 計算書も詳細の印の接合部ごとにこれを綴じる（`created` は印刷日）
 #[component]
-fn ReportBody(outcome: JointOutcome, inputs: JointInputs, created: String) -> Element {
+pub(super) fn ReportBody(outcome: JointOutcome, inputs: JointInputs, created: String) -> Element {
     let name = outcome
         .input()
         .map(|input| input.name.clone())

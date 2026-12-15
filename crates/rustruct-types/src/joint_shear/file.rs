@@ -6,15 +6,22 @@
 //!
 //! 梁の「無し」の側も欄の値を持ち（梁の有無と一緒に書く）、上の柱なしの h上 も値のまま書く。梁は中身（写した値と
 //! ずれ）を持ち、梁の案の名は持たない。名称は [`JointRecord`] に持たず、包む側（[`SavedInput`] の `name`、一覧では
-//! 行の名称）が持つ。
+//! 行の名称）が持つ。一覧の行の入力の名称はいつも空にしておき（[`JointInput::into_item`]）、使うときに行の名称を戻す
+//! （[`JointInput::from_item`]）。
+//!
+//! 字を型に引けない欄（種類と呼び名）は、項目ごとに欄の位置（方向・左右の梁・欄）を付けた理由をすべて返す
+//! （[`JointError::Unknown`]）。欄は確かめの入口と同じ [`Field`] で言う。
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Beam, BeamEntry, Column, DirectionInput, JointInput};
-use crate::beam_shear::{BeamBarKind, FlexureInput, Layers, SlabBars};
-use crate::list::Number;
+use super::{
+    Beam, BeamEntry, BeamField, Column, Direction, DirectionField, DirectionInput, Field,
+    JointInput, Side,
+};
+use crate::beam_shear::{self, BeamBarKind, FlexureInput, Layers, SlabBars};
+use crate::list::{Item, ItemFields, ListInput, Malformed, Number};
 use crate::quantity::{Length, Stress};
 use crate::rebar::BarDesignation;
 
@@ -24,28 +31,122 @@ const TOOL: &str = "joint-shear";
 /// ブラウザに保存する今の入力の版
 const SAVED_INPUT_VERSION: u64 = 1;
 
+/// 接合部の一覧の項目の入力は接合部 1 か所の入力（名称を除く）。封筒の `input` は [`JointRecord`]
+impl ListInput for JointInput {
+    const TOOL: &'static str = TOOL;
+    const LIST: &'static str = "接合部の一覧";
+    type Record = JointRecord;
+    type Error = JointError;
+
+    fn record(&self) -> JointRecord {
+        JointRecord::from(self)
+    }
+
+    /// 読んだ入力の名称は空（名称は一覧の行に持つ）
+    fn from_record(record: JointRecord) -> Result<Self, JointError> {
+        record.into_input(String::new())
+    }
+}
+
+impl JointInput {
+    /// 一覧に足す行。名称は行の名称に移し、行の入力の名称は空にする（備考は空、詳細の印は無し、id は一覧が振る）
+    pub fn into_item(self) -> Item<Self> {
+        let name = self.name.clone();
+        Item {
+            id: 0,
+            fields: ItemFields {
+                name,
+                ..ItemFields::default()
+            },
+            input: Self {
+                name: String::new(),
+                ..self
+            },
+        }
+    }
+
+    /// 一覧の行の入力に、行の名称を戻したもの
+    pub fn from_item(item: &Item<Self>) -> Self {
+        Self {
+            name: item.fields.name.clone(),
+            ..item.input.clone()
+        }
+    }
+}
+
 /// 接合部を読めない理由
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JointError {
     /// 欄が足りないか、値の形が違う
     Malformed,
-    /// 鉄筋の種類の表に無い種類の字
-    UnknownKind(String),
-    /// 呼び名の表に無い呼び名の字
-    UnknownDesignation(String),
+    /// 字を型に引けない欄（1 つ以上）。並びは字を引く順（[`JointRecord::into_input`]）
+    Unknown(Vec<UnknownSymbol>),
 }
 
+/// 欄ごとの理由を 1 行ずつ
 impl fmt::Display for JointError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Malformed => f.write_str("接合部の欄が足りないか、値の形が違う"),
-            Self::UnknownKind(symbol) => write!(f, "鉄筋の種類「{symbol}」を知らない"),
-            Self::UnknownDesignation(name) => write!(f, "呼び名「{name}」を知らない"),
+            Self::Unknown(symbols) => {
+                for (at, symbol) in symbols.iter().enumerate() {
+                    if at > 0 {
+                        f.write_str("\n")?;
+                    }
+                    symbol.fmt(f)?;
+                }
+                Ok(())
+            }
         }
     }
 }
 
 impl std::error::Error for JointError {}
+
+impl From<Malformed> for JointError {
+    fn from(_: Malformed) -> Self {
+        Self::Malformed
+    }
+}
+
+/// 字を型に引けない欄と、その字。欄は梁の主筋の種類・呼び名か、スラブ筋の呼び名・種類（鉄筋の種類の表、材料の
+/// 呼び名の表に無い字）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownSymbol {
+    pub field: Field,
+    pub symbol: String,
+}
+
+/// 「X 方向 左の梁の主筋の種類「SD999」を知らない」（欄の位置と名と字）
+impl fmt::Display for UnknownSymbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Field::Direction(direction, DirectionField::Beam(side, BeamField::Shared(part))) =
+            self.field
+        else {
+            return write!(f, "「{}」を知らない", self.symbol);
+        };
+        let direction = match direction {
+            Direction::X => "X",
+            Direction::Y => "Y",
+        };
+        let side = match side {
+            Side::Left => "左",
+            Side::Right => "右",
+        };
+        let part = match part {
+            beam_shear::Field::MainKind => "主筋の種類",
+            beam_shear::Field::MainDesignation => "主筋の呼び名",
+            beam_shear::Field::SlabKind => "スラブ筋の種類",
+            beam_shear::Field::SlabDesignation => "スラブ筋の呼び名",
+            _ => "欄",
+        };
+        write!(
+            f,
+            "{direction} 方向 {side}の梁の{part}「{}」を知らない",
+            self.symbol
+        )
+    }
+}
 
 /// 接合部の保存の形（名称を除く）。キーはこの順に書く
 #[derive(Debug, Serialize, Deserialize)]
@@ -181,26 +282,46 @@ impl From<&BeamEntry> for BeamRecord {
     }
 }
 
-/// 鉄筋の種類の表の種類（上限強度の倍率があるかは確かめの入口が見る）
-fn kind(symbol: &str) -> Result<BeamBarKind, JointError> {
-    BeamBarKind::from_symbol(symbol).ok_or_else(|| JointError::UnknownKind(symbol.to_owned()))
+/// 字を型に引く。引けない字は欄と一緒に覚え、代わりの値で読み進める（理由を欄ごとにすべて返すため）
+struct Symbols {
+    unknown: Vec<UnknownSymbol>,
 }
 
-/// 異形棒鋼の呼び名（材料の呼び名の表。梁の Tool の表にあるかは確かめの入口が見る）
-fn designation(name: &str) -> Result<BarDesignation, JointError> {
-    BarDesignation::ALL
-        .iter()
-        .copied()
-        .find(|d| d.name() == name)
-        .ok_or_else(|| JointError::UnknownDesignation(name.to_owned()))
+impl Symbols {
+    /// 引けない字を覚えて、代わりの値 `instead`
+    fn unknown<T>(&mut self, field: Field, symbol: &str, instead: T) -> T {
+        self.unknown.push(UnknownSymbol {
+            field,
+            symbol: symbol.to_owned(),
+        });
+        instead
+    }
+
+    /// 鉄筋の種類の表の種類（上限強度の倍率があるかは確かめの入口が見る）
+    fn kind(&mut self, field: Field, symbol: &str) -> BeamBarKind {
+        BeamBarKind::from_symbol(symbol)
+            .unwrap_or_else(|| self.unknown(field, symbol, BeamBarKind::Sd295))
+    }
+
+    /// 異形棒鋼の呼び名（材料の呼び名の表。梁の Tool の表にあるかは確かめの入口が見る）
+    fn designation(&mut self, field: Field, name: &str) -> BarDesignation {
+        BarDesignation::ALL
+            .iter()
+            .copied()
+            .find(|d| d.name() == name)
+            .unwrap_or_else(|| self.unknown(field, name, BarDesignation::D10))
+    }
 }
 
 impl JointRecord {
     /// 名称 `name` の入力にする。字を型に引く順は、X の左・右の梁、Y の左・右の梁の順に、主筋の種類・呼び名、
-    /// スラブ筋の呼び名・種類
+    /// スラブ筋の呼び名・種類。引けない字があれば、引けない欄をすべてこの順に返す
     pub fn into_input(self, name: String) -> Result<JointInput, JointError> {
         let column = self.column;
-        Ok(JointInput {
+        let mut symbols = Symbols {
+            unknown: Vec::new(),
+        };
+        let input = JointInput {
             name,
             column: Column {
                 b: length(column.b_mm),
@@ -208,57 +329,74 @@ impl JointRecord {
                 fc: Stress::n_per_mm2(column.fc_n_per_mm2.0),
                 has_upper: column.has_upper,
             },
-            x: self.x.into_input()?,
-            y: self.y.into_input()?,
-        })
+            x: self.x.into_input(Direction::X, &mut symbols),
+            y: self.y.into_input(Direction::Y, &mut symbols),
+        };
+        if symbols.unknown.is_empty() {
+            Ok(input)
+        } else {
+            Err(JointError::Unknown(symbols.unknown))
+        }
     }
 }
 
 impl DirectionRecord {
-    fn into_input(self) -> Result<DirectionInput, JointError> {
-        Ok(DirectionInput {
+    fn into_input(self, direction: Direction, symbols: &mut Symbols) -> DirectionInput {
+        DirectionInput {
             lower_height: length(self.lower_height_mm),
             upper_height: length(self.upper_height_mm),
-            left: self.left.into_entry()?,
-            right: self.right.into_entry()?,
-        })
+            left: self.left.into_entry(direction, Side::Left, symbols),
+            right: self.right.into_entry(direction, Side::Right, symbols),
+        }
     }
 }
 
 impl BeamRecord {
-    fn into_entry(self) -> Result<BeamEntry, JointError> {
+    fn into_entry(self, direction: Direction, side: Side, symbols: &mut Symbols) -> BeamEntry {
+        let field = |part| {
+            Field::Direction(
+                direction,
+                DirectionField::Beam(side, BeamField::Shared(part)),
+            )
+        };
         let main = self.main_bars;
         let slab = self.slab_bars;
         let layers = |record: LayersRecord| Layers {
             first: record.first.0,
             second: record.second.0,
         };
-        Ok(BeamEntry {
+        let main_kind = symbols.kind(field(beam_shear::Field::MainKind), &main.kind);
+        let main_designation =
+            symbols.designation(field(beam_shear::Field::MainDesignation), &main.designation);
+        let slab_designation =
+            symbols.designation(field(beam_shear::Field::SlabDesignation), &slab.designation);
+        let slab_kind = symbols.kind(field(beam_shear::Field::SlabKind), &slab.kind);
+        BeamEntry {
             present: self.present,
             beam: Beam {
                 name: self.name,
                 b: length(self.b_mm),
                 flexure: FlexureInput {
                     depth: length(self.depth_mm),
-                    main_kind: kind(&main.kind)?,
-                    main_designation: designation(&main.designation)?,
+                    main_kind,
+                    main_designation,
                     top: layers(main.top),
                     bottom: layers(main.bottom),
                     dt1_top: length(main.dt1_top_mm),
                     dt1_bottom: length(main.dt1_bottom_mm),
                     slab_bars: SlabBars {
                         layers: slab.layers.0,
-                        designation: designation(&slab.designation)?,
+                        designation: slab_designation,
                         spacing: length(slab.spacing_mm),
                         effective_width: length(slab.effective_width_mm),
-                        kind: kind(&slab.kind)?,
+                        kind: slab_kind,
                         sd: length(slab.sd_mm),
                     },
                 },
                 span: length(self.span_mm),
                 offset: length(self.offset_mm),
             },
-        })
+        }
     }
 }
 
