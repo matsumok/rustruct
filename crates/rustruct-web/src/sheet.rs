@@ -205,7 +205,8 @@ pub(crate) fn SheetValue(label: String, value: String) -> Element {
 /// toggle_group（`aria-pressed`、Tab では組に 1 度だけ止まり、組の中は左右の矢印と Home・End で移る）。
 /// 押されているものをもう一度押しても外さない（いつも 1 つが押されている）。キーボードのフォーカスは
 /// `ink` の内枠（押されて `ink` で塗ったものは `paper`）。外に描く既定の輪は器の `overflow-hidden` に切られ、
-/// 塗ったものの上では見えない
+/// 塗ったものの上では見えない。`marks` は `names` と同じ順の印（[`SwitchMark`]。足りない所は印なし）で、印の
+/// あるものは名前と印を `space-1` 空けて並べる
 #[component]
 pub(crate) fn Switch(
     label: &'static str,
@@ -213,6 +214,7 @@ pub(crate) fn Switch(
     pressed: usize,
     symbols: bool,
     onpress: EventHandler<usize>,
+    #[props(default)] marks: Vec<SwitchMark>,
 ) -> Element {
     rsx! {
         ToggleGroup {
@@ -228,12 +230,44 @@ pub(crate) fn Switch(
             },
             for (index , name) in names.into_iter().enumerate() {
                 ToggleItem {
-                    class: "h-6 flex-1 border-r border-line bg-paper last:border-r-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink aria-pressed:bg-ink aria-pressed:text-paper aria-pressed:focus-visible:outline-paper",
+                    class: "group h-6 flex-1 border-r border-line bg-paper last:border-r-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink aria-pressed:bg-ink aria-pressed:text-paper aria-pressed:focus-visible:outline-paper",
                     index,
-                    span { class: if symbols { "font-mono text-num" } else { "text-body" }, {name} }
+                    match marks.get(index).filter(|mark| !mark.is_empty()) {
+                        Some(mark) => rsx! {
+                            span { class: "inline-flex items-center gap-1",
+                                span { class: if symbols { "font-mono text-num" } else { "text-body" }, {name} }
+                                if let Some(note) = mark.note {
+                                    span { class: "text-label text-muted group-aria-pressed:text-paper", {note} }
+                                }
+                                if let Some(spoken) = mark.ng {
+                                    span { class: "size-2 rounded-full bg-ng", "aria-hidden": "true" }
+                                    span { class: "sr-only", {spoken} }
+                                }
+                            }
+                        },
+                        None => rsx! {
+                            span { class: if symbols { "font-mono text-num" } else { "text-body" }, {name} }
+                        },
+                    }
                 }
             }
         }
+    }
+}
+
+/// 切替の 1 つに添える印（[`Switch`] の `marks`。柱梁接合部の梁の切り替え）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SwitchMark {
+    /// 名前の後ろに添える語（「無し」）。`label` の `muted`（押されて `ink` で塗ったものの上では `paper`）
+    pub note: Option<&'static str>,
+    /// `ng` の状態の点（`radius-full`）。値は点の代わりに読み上げる文言（「直す欄がある」）で、画面には出さない
+    pub ng: Option<&'static str>,
+}
+
+impl SwitchMark {
+    /// 語も点も無いか
+    fn is_empty(&self) -> bool {
+        self.note.is_none() && self.ng.is_none()
     }
 }
 
