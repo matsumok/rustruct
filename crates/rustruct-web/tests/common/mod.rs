@@ -141,3 +141,39 @@ pub fn step_buttons(html: &str) -> Vec<(String, bool)> {
             .collect()
     })
 }
+
+/// 一覧のページの行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、セルの文字（数字幅の空白は除く）。書ける欄
+/// （名称・備考）は欄の値、詳細の欄はチェックが付いていれば「✓」、付いていなければ空
+pub fn list_sheet_rows(html: &str) -> Vec<Vec<String>> {
+    let main = element(html, "main");
+    markup::elements(main, "tr")
+        .into_iter()
+        .filter(|row| markup::tags(row)[0].get("aria-selected").is_some())
+        .map(|row| {
+            markup::elements(row, "td")
+                .into_iter()
+                .map(|cell| {
+                    let tags = markup::tags(cell);
+                    if let Some(check) = tags.iter().find(|tag| tag.get("role") == Some("checkbox"))
+                    {
+                        let checked = check.get("aria-checked") == Some("true");
+                        return if checked { "✓" } else { "" }.to_string();
+                    }
+                    if let Some(input) = tags.iter().find(|tag| tag.name == "input") {
+                        return input.get("value").unwrap_or_default().to_string();
+                    }
+                    text_of(cell).replace('\u{2007}', "")
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// 一覧のページの行の Sheet の見出しの文字。見出しの行の順（まとまりの見出しの行、列見出しの行）に、左から
+pub fn list_sheet_heads(html: &str) -> Vec<String> {
+    let main = element(html, "main");
+    markup::elements(element(main, "thead"), "th")
+        .into_iter()
+        .map(text_of)
+        .collect()
+}

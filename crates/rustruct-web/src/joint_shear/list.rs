@@ -1,15 +1,13 @@
 //! 接合部の一覧（`/tools/joint-shear/list`、ADR joint-shear-0008）。柱梁接合部のせん断保証設計の画面の「一覧に足す」で
 //! 並べた接合部の一覧。言葉は `docs/tools/joint-shear/GLOSSARY.md`「接合部の一覧」。状態・保存・書き出しと読み込み・
 //! 行の操作と行の Sheet・開いて書き換えるのはどの Tool も同じ一覧の仕組み（[`crate::list`]、ADR site-0029）で、ここは
-//! 接合部の言葉と、行の検定値のセル、表「接合部の諸元と検定値」、接合部の一覧の計算書の中身、画面の「一覧に足す」の
-//! ボタンと、見出しの行の接合部の一覧へのリンクと開いた接合部の前後へ移る並びを持つ（梁の案の一覧と同じ形。
-//! `beam_shear/list.rs`）。
+//! 接合部の言葉と、表「接合部の諸元と検定値」（画面では行の Sheet の列）、接合部の一覧の計算書の中身、画面の
+//! 「一覧に足す」のボタンと、見出しの行の接合部の一覧へのリンクと開いた接合部の前後へ移る並びを持つ（梁の案の一覧と
+//! 同じ形。`beam_shear/list.rs`）。
 //!
 //! 接合部の名称は画面の名称の欄で、一覧では行の名称に持つ（`JointInput::into_item`・`from_item`）。判定・検定値は
 //! 保存せず、描くたびに確かめの入口と計算核（`evaluate`）で求め、字は画面の結果の表と同じ関数（[`result_row`]）で
 //! 書く。
-
-use std::rc::Rc;
 
 use dioxus::prelude::*;
 use rustruct_calc::joint_shear::{Evaluation, evaluate};
@@ -25,14 +23,13 @@ use super::{
 };
 use crate::Route;
 use crate::list::view::{
-    Done, ListButtons, ListLink, ListPage, ListSteps, RowCells, ToolRows, list_report, step_name,
+    Done, ListButtons, ListLink, ListPage, ListSteps, ToolRows, list_report, step_name,
     use_list_page,
 };
 use crate::list::{ListChange, ListState, ListTool, Place, Step, same_saved, use_list};
 use crate::page::Page;
 use crate::report::{Layer, use_report_layer};
-use crate::sheet::{RowColumn, RowSheetName, RowWidth};
-use crate::table::{Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn};
+use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
 
 /// 接合部の一覧を保存する鍵
 pub const JOINT_LIST_KEY: &str = "rustruct.joint-shear.list";
@@ -250,9 +247,15 @@ fn shapes_text(joint: &CheckedJoint) -> String {
 
 /// 表「接合部の諸元と検定値」の列。X・Y の判定と検定値は方向のまとまりの下に並べる
 fn joint_columns() -> Vec<TableColumn> {
+    let mut columns = vec![TableColumn::number("番号"), TableColumn::name("名称")];
+    columns.extend(joint_value_columns());
+    columns.push(TableColumn::name("備考"));
+    columns
+}
+
+/// 表「接合部の諸元と検定値」の、番号・名称・備考のほかの列。一覧のページでは行の Sheet の読むだけの欄
+fn joint_value_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::number("番号"),
-        TableColumn::name("名称"),
         TableColumn::name("判定").group("X 方向"),
         TableColumn::number("検定値").group("X 方向"),
         TableColumn::name("判定").group("Y 方向"),
@@ -260,20 +263,27 @@ fn joint_columns() -> Vec<TableColumn> {
         TableColumn::name("柱 b×D").unit("mm"),
         TableColumn::number("柱 Fc").unit("N/mm²"),
         TableColumn::name("形（X・Y）"),
-        TableColumn::name("備考"),
     ]
 }
 
-/// 表「接合部の諸元と検定値」の 1 行。方向の判定・検定値は画面の結果の表と同じ字（[`result_row`]。判定は計算核の
-/// `judge`、梁なしは「梁なし」、決定の組の Qdju ≦ 0 は「検定できない」）。範囲の外の欄のある接合部は判定・検定値・
-/// 形が「—」で、入れた柱の値はそのまま
+/// 表「接合部の諸元と検定値」の 1 行
 fn joint_row(number_in_list: usize, item: &Item<JointInput>) -> Vec<Cell> {
-    let input = &item.input;
-    let evaluation = evaluation_of(input);
     let mut row = vec![
         number_in_list.to_string().into(),
         item.fields.name.clone().into(),
     ];
+    row.extend(joint_values(item));
+    row.push(item.fields.remark.clone().into());
+    row
+}
+
+/// 表「接合部の諸元と検定値」の 1 行の、番号・名称・備考のほかの値（[`joint_value_columns`]）。方向の判定・検定値は
+/// 画面の結果の表と同じ字（[`result_row`]。判定は計算核の `judge`、梁なしは「梁なし」、決定の組の Qdju ≦ 0 は
+/// 「検定できない」）。範囲の外の欄のある接合部は判定・検定値・形が「—」で、入れた柱の値はそのまま
+fn joint_values(item: &Item<JointInput>) -> Vec<Cell> {
+    let input = &item.input;
+    let evaluation = evaluation_of(input);
+    let mut row = Vec::new();
     for direction in [Direction::X, Direction::Y] {
         let [_, ratio, verdict] = <[Cell; 3]>::try_from(result_row(
             evaluation.as_ref().map(|(_, evaluation)| evaluation),
@@ -295,13 +305,9 @@ fn joint_row(number_in_list: usize, item: &Item<JointInput>) -> Vec<Cell> {
             .as_ref()
             .map(|(joint, _)| shapes_text(joint))
             .into(),
-        item.fields.remark.clone().into(),
     ]);
     row
 }
-
-/// 表「接合部の諸元と検定値」の全部の列（画面）
-const ALL_COLUMNS: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /// 表「接合部の諸元と検定値」の、接合部の一覧の計算書で 2 つに分ける列。番号・名称と X・Y の判定・検定値・備考、
 /// 番号・名称と柱 b×D・柱 Fc・形
@@ -341,32 +347,24 @@ fn unreported(items: &[Item<JointInput>]) -> Vec<String> {
         .collect()
 }
 
-/// 表「接合部の諸元と検定値」。画面では 1 つの表で、1 単位を超えるので横に動く。接合部の一覧の計算書（`report`）では
-/// A4 縦の本文の幅に収めるため、列を 2 つの表（[`REPORT_HALVES`]）に分けて上下に `space-4` で積み、印刷で字を
-/// `label` にする（案の一覧の計算書の表と同じ）。詳細の印を付けたのに計算書を付けない接合部の番号とわけを注記に足す
+/// 接合部の一覧の計算書の表「接合部の諸元と検定値」。A4 縦の本文の幅に収めるため、列を 2 つの表
+/// （[`REPORT_HALVES`]）に分けて上下に `space-4` で積み、印刷で字を `label` にする（案の一覧の計算書の表と同じ）。
+/// 詳細の印を付けたのに計算書を付けない接合部の番号とわけを注記に足す。一覧のページでは同じ列と値を行の Sheet に
+/// 並べる（[`joint_notes`] が注記）
 #[component]
-fn JointTable(items: Vec<Item<JointInput>>, report: bool) -> Element {
-    let unread = if report {
-        unreported(&items)
-    } else {
-        Vec::new()
-    };
+fn JointTable(items: Vec<Item<JointInput>>) -> Element {
+    let unread = unreported(&items);
     let rows: Vec<Vec<Cell>> = items
         .iter()
         .enumerate()
         .map(|(at, item)| joint_row(at + 1, item))
         .collect();
-    let parts: Vec<&[usize]> = if report {
-        REPORT_HALVES.to_vec()
-    } else {
-        vec![ALL_COLUMNS]
-    };
     let columns = joint_columns();
     rsx! {
         Block {
             Caption { "接合部の諸元と検定値" }
-            div { class: if report { "flex flex-col gap-4 print:**:text-label" } else { "" },
-                for part in parts {
+            div { class: "flex flex-col gap-4 print:**:text-label",
+                for part in REPORT_HALVES {
                     {
                         let (columns, rows) = pick(&columns, &rows, part);
                         rsx! {
@@ -376,12 +374,37 @@ fn JointTable(items: Vec<Item<JointInput>>, report: bool) -> Element {
                 }
             }
             Notes {
-                li { "判定・検定値は開くたびに計算する。範囲の外の欄のある接合部は「—」" }
-                li { "形は X・Y の順" }
+                li { {JOINT_NOTES[0]} }
+                li { {JOINT_NOTES[1]} }
                 for reason in unread {
                     li { class: "text-ng", {reason} }
                 }
             }
+        }
+    }
+}
+
+/// 表「接合部の諸元と検定値」の注記（計算書の表と一覧のページの行の Sheet で同じ）
+const JOINT_NOTES: [&str; 2] = [
+    "判定・検定値は開くたびに計算する。範囲の外の欄のある接合部は「—」",
+    "形は X・Y の順",
+];
+
+/// 一覧のページの行の Sheet の注記: 表の注記（[`JOINT_NOTES`]）と、範囲の外の欄のある接合部のわけ（`ng`。「4 番は
+/// 範囲の外の欄があるので計算できない」）。番号の順
+fn joint_notes(items: &[Item<JointInput>]) -> Element {
+    let reasons: Vec<String> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| evaluation_of(&item.input).is_none())
+        .map(|(at, _)| format!("{} 番は範囲の外の欄があるので計算できない", at + 1))
+        .collect();
+    rsx! {
+        for note in JOINT_NOTES {
+            li { {note} }
+        }
+        for reason in reasons {
+            li { class: "text-ng", {reason} }
         }
     }
 }
@@ -402,51 +425,10 @@ fn Empty() -> Element {
     }
 }
 
-/// 行の Sheet の検定値のセル: X・Y の 2 行で、方向の名（`label` の `muted`）、検定値（`num`）と判定（OK・NG、NG は
-/// `ng`）。字は画面の結果の表と同じ（[`result_row`]）で、梁なしと「検定できない」は検定値を出さずにその字。範囲の外の
-/// 欄があれば「—」と理由。押すと行を選ぶ
-#[component]
-fn RatioCell(input: JointInput, onpick: EventHandler<()>) -> Element {
-    let evaluation = evaluation_of(&input).map(|(_, evaluation)| evaluation);
-    rsx! {
-        RowSheetName { onpick: move |_| onpick.call(()),
-            match evaluation {
-                Some(evaluation) => rsx! {
-                    for direction in [Direction::X, Direction::Y] {
-                        {
-                            let [_, ratio, verdict] = <[Cell; 3]>::try_from(
-                                    result_row(Some(&evaluation), direction),
-                                )
-                                .expect("結果の表の行は方向・検定値・判定");
-                            rsx! {
-                                div { class: "flex items-baseline gap-2",
-                                    p { class: "text-label text-muted", {direction_name(direction)} }
-                                    if let Cell::Value(Some(ratio)) = ratio {
-                                        p { class: "font-mono text-num", {ratio} }
-                                    }
-                                    p {
-                                        class: "text-label error:text-ng",
-                                        "data-state": verdict.fails().then_some("error"),
-                                        {verdict.text()}
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                None => rsx! {
-                    p { class: "font-mono text-num", {NO_VALUE} }
-                    p { class: "text-label text-ng", "範囲の外の欄があるので計算できない" }
-                },
-            }
-        }
-    }
-}
-
 /// `/tools/joint-shear/list`。一覧のページ（[`crate::list::view`]）の並びに接合部の部分を足す: 上に一覧の操作（印刷・
-/// 書き出す・読み込む）と読み込めなかった理由、その下に行の操作と行の Sheet（番号・名称・検定値・備考・詳細）、
-/// 読めなかった接合部の表（1 単位の幅）、表「接合部の諸元と検定値」を本文の箱いっぱいの幅に 1 列で積み、末尾に保存の
-/// 注記。SSG では見出しと操作だけを描き、行・表・「まだ無い」は WASM が起きて一覧の状態が決まってから描く。「印刷」は
+/// 書き出す・読み込む）と読み込めなかった理由、その下に行の操作と行の Sheet（番号・名称・表「接合部の諸元と検定値」の
+/// 列・備考・詳細）とその注記、読めなかった接合部の表（1 単位の幅）を本文の箱いっぱいの幅に 1 列で積み、末尾に保存の
+/// 注記。SSG では見出しと操作だけを描き、行・「まだ無い」は WASM が起きて一覧の状態が決まってから描く。「印刷」は
 /// 接合部の一覧の計算書の層を開く
 #[component]
 pub(crate) fn JointShearListPage() -> Element {
@@ -463,18 +445,10 @@ pub(crate) fn JointShearListPage() -> Element {
             }
         };
     }
-    let cells: RowCells<JointInput> =
-        Rc::new(|item: &Item<JointInput>, onpick: EventHandler<()>| {
-            rsx! {
-                RatioCell { input: item.input.clone(), onpick }
-            }
-        });
     let tool = ToolRows {
-        columns: vec![RowColumn {
-            head: "検定値",
-            width: RowWidth::Rest,
-        }],
-        cells,
+        columns: joint_value_columns(),
+        cells: joint_values,
+        notes: joint_notes(rows.map_or(&[], Vec::as_slice)),
         empty: rsx! {
             Empty {}
         },
@@ -488,9 +462,6 @@ pub(crate) fn JointShearListPage() -> Element {
                     {page.file_actions(EventHandler::new(move |_| report_layer.open()))}
                     {page.rows(tool)}
                     {page.rejected()}
-                    if let Some(items) = rows {
-                        JointTable { items: items.clone(), report: false }
-                    }
                 }
                 {page.saved()}
             }
@@ -521,7 +492,7 @@ fn ListReport(items: Vec<Item<JointInput>>, printed: String) -> Element {
         })
         .collect();
     let tables = rsx! {
-        JointTable { items: items.clone(), report: true }
+        JointTable { items: items.clone() }
     };
     list_report(
         LIST_REPORT_TITLE,

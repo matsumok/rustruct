@@ -1,16 +1,14 @@
 //! 一覧のページの部品（ADR site-0029、行の Sheet は ADR site-0026、印刷は ADR site-0027）。上から、ファイルの操作
-//! （印刷・書き出す・読み込む）と読み込めなかった理由（[`ListPage::file_actions`]）、行の操作と行の Sheet
-//! （[`ListPage::rows`]）、読めなかった項目の表（[`ListPage::rejected`]）、Tool の表、保存の注記と警告
+//! （印刷・書き出す・読み込む）と読み込めなかった理由（[`ListPage::file_actions`]）、行の操作と行の Sheet と
+//! その注記（[`ListPage::rows`]）、読めなかった項目の表（[`ListPage::rejected`]）、保存の注記と警告
 //! （[`ListPage::saved`]）、置き換える前の確かめ（[`ListPage::dialog`]）。Tool のページがこの順に並べ、Tool の
-//! 列と表と計算書の中身を足す。
+//! 列（Tool の表の列を、行の Sheet の読むだけの欄にしたもの）と注記と計算書の中身を足す。
 //!
 //! Tool の画面の部品もここに置く: 結果の下の、一覧に足す・書き換えるボタン（[`ListButtons`]、押した後の一言
 //! [`Done`]）、見出しの行の一覧へのバッジ（[`ListLink`]）、開いた項目の前後へ移る並び（[`ListSteps`]。ADR site-0030）。
 //!
-//! どの行も番号・名称・Tool の列・備考・詳細の欄を持つ（[`ItemRow`]）。印刷は一覧の表、抜粋、詳細の順に綴じる
-//! （[`list_report`]）。
-
-use std::rc::Rc;
+//! どの行も番号・名称・Tool の列・備考・詳細の欄を持つ（[`ItemRow`]）。行のダブルクリックは「開く」と同じ
+//! （[`ListPage::open`]）。印刷は一覧の表、抜粋、詳細の順に綴じる（[`list_report`]）。
 
 use dioxus::prelude::*;
 use dioxus::router::Navigator;
@@ -18,6 +16,7 @@ use dioxus_primitives::alert_dialog::{
     AlertDialogAction, AlertDialogActions, AlertDialogCancel, AlertDialogContent,
     AlertDialogDescription, AlertDialogRoot, AlertDialogTitle,
 };
+use numerus::point_pads;
 use rustruct_types::list::{Item, ItemFields, Loaded, Rejected};
 
 use super::{
@@ -26,9 +25,9 @@ use super::{
 };
 use crate::Route;
 use crate::page::Badge;
-use crate::sheet::{RowColumn, RowSheet, RowSheetPick, RowSheetRow, RowWidth, SheetCell};
-use crate::sheet::{SheetCheck, SheetInput};
-use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
+use crate::sheet::{RowColumn, RowSheet, RowSheetPick, RowSheetRow, RowSheetValue, RowWidth};
+use crate::sheet::{SheetCell, SheetCheck, SheetInput};
+use crate::table::{Block, Caption, Cell, Kind, Notes, Table, TableColumn};
 
 /// 一覧のページの状態: 一覧（アプリの 1 か所）、選んだ行、読み込めなかった理由、置き換える前の確かめを待つ
 /// 読み込んだ一覧、Tool の画面で開く項目の置き場。[`use_list_page`] で作る
@@ -67,21 +66,27 @@ pub(crate) fn use_list_page<T: ListTool>() -> ListPage<T> {
     }
 }
 
-/// 行の Tool のセルを描く関数。2 つ目の引数を呼ぶとその行を選ぶ（読むだけのセル）
-pub(crate) type RowCells<T> = Rc<dyn Fn(&Item<T>, EventHandler<()>) -> Element>;
-
 /// 行の Sheet の Tool の部分
 pub(crate) struct ToolRows<T> {
-    /// Tool の列。名称の列と備考の列の間に並ぶ
-    pub(crate) columns: Vec<RowColumn>,
-    /// 行の Tool のセル
-    pub(crate) cells: RowCells<T>,
+    /// Tool の列（Tool の表の、番号・名称・備考を除いた列）。名称の列と備考の列の間に、読むだけの欄で並ぶ
+    pub(crate) columns: Vec<TableColumn>,
+    /// 行の Tool の列の値（Tool の表の行と同じ値。列と同じ数）
+    pub(crate) cells: fn(&Item<T>) -> Vec<Cell>,
+    /// Sheet の下の注記（Tool の表の注記と、行ごとのわけ）。`Notes` の中に置く `li` の並び
+    pub(crate) notes: Element,
     /// 項目がまだ無いときの文
     pub(crate) empty: Element,
     /// Tool の画面で開けない項目の理由。開けるなら `None`
     pub(crate) unopenable: fn(&Item<T>) -> Option<String>,
     /// 行の「開く」で移る Tool の画面
     pub(crate) screen: Route,
+}
+
+/// 行の Sheet の 1 行の Tool の部分: 列の定義と値と、数値の列の足りない桁の数（[`point_pads`]、列ごとに全部の行から）
+struct ToolCells<'a> {
+    columns: &'a [TableColumn],
+    cells: Vec<Cell>,
+    pads: Vec<usize>,
 }
 
 impl<T: ListTool> ListPage<T> {
@@ -186,9 +191,23 @@ impl<T: ListTool> ListPage<T> {
         }
     }
 
+    /// id の項目を Tool の画面で開く（行の「開く」と行のダブルクリック）。開けない項目（`unopenable`）と、無い id は
+    /// 開かない
+    fn open(&self, id: u32, unopenable: fn(&Item<T>) -> Option<String>, screen: &Route) {
+        let item = self
+            .list
+            .read()
+            .as_ref()
+            .and_then(|state| state.list().item(id).cloned());
+        if let Some(item) = item.filter(|item| unopenable(item).is_none()) {
+            self.slot.put(item);
+            self.navigator.push(screen.clone());
+        }
+    }
+
     /// 行の操作の並び（上へ・下へ・消す・開く、消した直後は元に戻す）と、その下の「行を選ぶと使える」と開けない理由、
-    /// 行の Sheet（番号・名称・Tool の列・備考・詳細）。一覧の状態が決まる前（SSG）は行の操作だけ、項目が無ければ
-    /// Sheet の代わりに Tool の「まだ無い」の文
+    /// 行の Sheet（番号・名称・Tool の列・備考・詳細）とその下の Tool の注記。一覧の状態が決まる前（SSG）は行の
+    /// 操作だけ、項目が無ければ Sheet と注記の代わりに Tool の「まだ無い」の文
     pub(crate) fn rows(&self, tool: ToolRows<T>) -> Element {
         let picked = self.picked();
         let state = self.list.read();
@@ -204,8 +223,8 @@ impl<T: ListTool> ListPage<T> {
         let mut selected = self.selected;
         let (up, down, remove, undo) = (self.clone(), self.clone(), self.clone(), self.clone());
         let open = self.clone();
-        let screen = tool.screen.clone();
-        let columns = item_columns(tool.columns.clone());
+        let (screen, unopenable_of) = (tool.screen.clone(), tool.unopenable);
+        let columns = item_columns(&tool.columns);
         rsx! {
             div { class: "flex flex-col gap-2",
                 div { class: "flex flex-col gap-1",
@@ -242,13 +261,8 @@ impl<T: ListTool> ListPage<T> {
                             name: "開く",
                             enabled: picked.is_some() && unopenable.is_none(),
                             onpress: move |_| {
-                                let item = picked
-                                    .and_then(|id| {
-                                        open.list.read().as_ref().and_then(|state| state.list().item(id).cloned())
-                                    });
-                                if let Some(item) = item {
-                                    open.slot.put(item);
-                                    open.navigator.push(screen.clone());
+                                if let Some(id) = picked {
+                                    open.open(id, unopenable_of, &screen);
                                 }
                             },
                         }
@@ -270,30 +284,51 @@ impl<T: ListTool> ListPage<T> {
                 match items {
                     None => rsx! {},
                     Some(items) if items.is_empty() => tool.empty,
-                    Some(items) => rsx! {
-                        RowSheet { columns,
-                            for (at , item) in items.into_iter().enumerate() {
-                                {self.row(at + 1, item, picked, &tool)}
+                    Some(items) => {
+                        let cells: Vec<Vec<Cell>> = items.iter().map(tool.cells).collect();
+                        let pads = column_pads(&tool.columns, &cells);
+                        rsx! {
+                            RowSheet { columns,
+                                for (at , (item , cells)) in items.into_iter().zip(cells).enumerate() {
+                                    {
+                                        let pads = pads.iter().map(|column| column[at]).collect();
+                                        let values = ToolCells {
+                                            columns: &tool.columns,
+                                            cells,
+                                            pads,
+                                        };
+                                        self.row(at + 1, item, picked, values, &tool)
+                                    }
+                                }
                             }
+                            Notes { {tool.notes} }
                         }
-                    },
+                    }
                 }
             }
         }
     }
 
-    /// 行の Sheet の 1 行（`number` は番号）
+    /// 行の Sheet の 1 行（`number` は番号、`values` は Tool の列の欄）
     fn row(
         &self,
         number: usize,
         item: Item<T>,
         picked: Option<u32>,
+        values: ToolCells<'_>,
         tool: &ToolRows<T>,
     ) -> Element {
         let id = item.id;
         let mut selected = self.selected;
         let onpick = EventHandler::new(move |_| selected.set(Some(id)));
-        let cells = (tool.cells)(&item, onpick);
+        let page = self.clone();
+        let (screen, unopenable) = (tool.screen.clone(), tool.unopenable);
+        let onopen = EventHandler::new(move |_| page.open(id, unopenable, &screen));
+        let ToolCells {
+            columns,
+            cells,
+            pads,
+        } = values;
         let (name, remark, detailed) = (self.clone(), self.clone(), self.clone());
         rsx! {
             ItemRow {
@@ -302,6 +337,7 @@ impl<T: ListTool> ListPage<T> {
                 fields: item.fields.clone(),
                 selected: picked == Some(id),
                 onpick,
+                onopen,
                 onname: move |text: String| {
                     name.change(ListChange::Name(id, text));
                 },
@@ -311,7 +347,17 @@ impl<T: ListTool> ListPage<T> {
                 ondetailed: move |checked: bool| {
                     detailed.change(ListChange::Detailed(id, checked));
                 },
-                {cells}
+                for (at , (column , cell)) in columns.iter().zip(cells).enumerate() {
+                    RowSheetValue {
+                        label: value_label(number, columns, at),
+                        column: column.clone(),
+                        cell,
+                        pad: pads[at],
+                        paired: columns.get(at + 1).is_some_and(|next| next.kind() == Kind::Paren),
+                        onpick,
+                        onopen,
+                    }
+                }
             }
         }
     }
@@ -404,18 +450,52 @@ impl<T: ListTool> ListPage<T> {
 }
 
 /// 行の Sheet の列: 番号、名称、Tool の列（`tool`）、備考、詳細
-fn item_columns(tool: Vec<RowColumn>) -> Vec<RowColumn> {
-    let column = |head, width| RowColumn { head, width };
+fn item_columns(tool: &[TableColumn]) -> Vec<RowColumn> {
+    let column = |column, width| RowColumn { column, width };
     let mut columns = vec![
-        column("番号", RowWidth::Narrow),
-        column("名称", RowWidth::Rest),
+        column(TableColumn::number("番号"), RowWidth::Narrow),
+        column(TableColumn::name("名称"), RowWidth::Content),
     ];
-    columns.extend(tool);
+    columns.extend(
+        tool.iter()
+            .map(|tool| column(tool.clone(), RowWidth::Content)),
+    );
     columns.extend([
-        column("備考", RowWidth::Third),
-        column("詳細", RowWidth::Narrow),
+        column(TableColumn::name("備考"), RowWidth::Content),
+        column(TableColumn::name("詳細"), RowWidth::Narrow),
     ]);
     columns
+}
+
+/// 番号 `number` の行の、Tool の列 `at` の読むだけの欄の名（「3 番の検定値」「3 番の X 方向の判定」）。括弧書きの
+/// 列は前の列の判定（「3 番の αJ の判定」）
+fn value_label(number: usize, columns: &[TableColumn], at: usize) -> String {
+    let name = match columns[at].kind() {
+        Kind::Paren if at > 0 => spaced(&columns[at - 1].label(), "の判定"),
+        _ => columns[at].label(),
+    };
+    spaced(&format!("{number} 番の"), &name)
+}
+
+/// 2 つの字をつなぐ。和文と欧文（記号の字）の境には空白を挟む（「3 番の」と「b×D」で「3 番の b×D」）
+fn spaced(head: &str, tail: &str) -> String {
+    let wide = |c: char| c >= '\u{3000}';
+    match (head.chars().last(), tail.chars().next()) {
+        (Some(last), Some(first)) if wide(last) != wide(first) => format!("{head} {tail}"),
+        _ => format!("{head}{tail}"),
+    }
+}
+
+/// 数値の列の、行ごとの足りない桁の数（表と同じ小数点の揃え。列ごとに、`rows` の全部の行から）。数値でない列は 0
+fn column_pads(columns: &[TableColumn], rows: &[Vec<Cell>]) -> Vec<Vec<usize>> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(at, column)| match column.kind() {
+            Kind::Number => point_pads(rows.iter().map(|row| row[at].text())),
+            _ => vec![0; rows.len()],
+        })
+        .collect()
 }
 
 /// 行の操作のボタン（`label` の文字、`radius-8`、`line-strong` の枠）。使えない状態は塗りを変えず、
@@ -433,14 +513,16 @@ pub(crate) fn RowAction(name: String, enabled: bool, onpress: EventHandler<()>) 
     }
 }
 
-/// 行の Sheet の 1 行: 番号（押すと選ぶ）、名称（文字）、Tool のセル（`children`）、備考（文字）、詳細（チェック）。
-/// 名称・備考・詳細は行の共通の欄（`fields`）から描き、変えるとそれぞれの事件に新しい値を渡す
+/// 行の Sheet の 1 行: 番号（押すと選び、ダブルクリックで `onopen`）、名称（文字）、Tool の読むだけの欄
+/// （`children`）、備考（文字）、詳細（チェック）。名称・備考・詳細は行の共通の欄（`fields`）から描き、変えると
+/// それぞれの事件に新しい値を渡す。書ける欄のダブルクリックは字の選択のままで、開かない
 #[component]
 pub(crate) fn ItemRow(
     number: usize,
     fields: ItemFields,
     selected: bool,
     onpick: EventHandler<()>,
+    onopen: EventHandler<()>,
     onname: EventHandler<String>,
     onremark: EventHandler<String>,
     ondetailed: EventHandler<bool>,
@@ -452,6 +534,7 @@ pub(crate) fn ItemRow(
                 label: format!("{number} 番の行を選ぶ"),
                 value: number.to_string(),
                 onpick: move |_| onpick.call(()),
+                onopen: move |_| onopen.call(()),
             }
             SheetCell {
                 SheetInput {

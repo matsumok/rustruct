@@ -15,7 +15,10 @@ use dioxus_primitives::checkbox::{Checkbox, CheckboxIndicator, CheckboxState};
 use dioxus_primitives::select::{Select, SelectList, SelectOption, SelectTrigger};
 use dioxus_primitives::toggle_group::{ToggleGroup, ToggleItem};
 
+use numerus::FIGURE_SPACE;
+
 use crate::icons::{CheckIcon, ChevronIcon};
+use crate::table::{Cell, Head, Kind, TableColumn, VERDICT_NG, heads, lines};
 
 mod combobox;
 mod later;
@@ -67,10 +70,11 @@ pub(crate) fn SheetHead(
     }
 }
 
-/// 行の増える Sheet の列（ADR site-0026）。見出しと幅
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// 行の増える Sheet の列（ADR site-0026）。見出し・単位・まとまり・種類は表の列と同じ形（[`TableColumn`]）で、
+/// 種類は読むだけの欄（[`RowSheetValue`]）の揃えと字を決める
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RowColumn {
-    pub(crate) head: &'static str,
+    pub(crate) column: TableColumn,
     pub(crate) width: RowWidth,
 }
 
@@ -79,42 +83,74 @@ pub(crate) struct RowColumn {
 pub(crate) enum RowWidth {
     /// 番号やチェックの欄。`space-7` の幅
     Narrow,
-    /// iPad 以上で Sheet の幅の 3 分の 1（一覧の備考）。スマホは中身の幅
-    Third,
-    /// 残りを等分する
-    Rest,
+    /// 中身の幅（書ける欄は欄の素の幅、読むだけの欄は折り返さない値の幅）
+    Content,
 }
 
 /// 行の増える Sheet（ADR site-0026）。1 行が 1 つのもの（Tool の一覧の項目、必要スラブ厚さの検討点）で、
 /// 上に列見出しの行、下に `children` の行（[`RowSheetRow`]）。列の幅は [`RowWidth`]。
 /// 行は増えても減っても同じ列で、行の操作（上へ・下へ・消す）は Sheet の上のボタンの並びに置き、行ごとに置かない。
-/// 枠と格子は入力の Sheet（[`Sheet`]）と同じ。iPad 以上は本文の箱の幅で列の幅を固定し、スマホは列が要る幅で組んで
-/// Sheet だけが横に動き、番号の列は左に残る（横に動く表と同じ。ADR site-0029 で名称の列を足して、列が 1 単位に
-/// 入らなくなった）。横に動く箱は `relative` で、チェックの欄の隠れた `input`（`absolute`）の基準になる。基準が
-/// 箱の外にあると、右の列の隠れた `input` が箱で切られず、スマホでページ全体が横に動いた
+/// 枠と格子は入力の Sheet（[`Sheet`]）と同じ。どの幅でも列が要る幅で組み（足りなければ本文の箱の幅まで広げる）、
+/// 本文の箱を超えれば Sheet だけが横に動き、番号の列は左に残る（横に動く表と同じ。ADR site-0029 で一覧の Tool の
+/// 表を行の Sheet にまとめ、列がどの幅でも本文の箱に入らなくなった）。列見出しは表と同じく、まとまりのある列は
+/// まとまりの見出しの行の下に並べ、括弧書きの列は前の列と見出しを分け合う（[`heads`]）。横に動く箱は `relative` で、
+/// チェックの欄の隠れた `input`（`absolute`）の基準になる。基準が箱の外にあると、右の列の隠れた `input` が箱で
+/// 切られず、スマホでページ全体が横に動いた。縦は動かさない（`overflow-y-hidden`）: 隠れた `input` はチェックの
+/// ボタンの下に置かれ、行がボタンより高いと最後の行の下にはみ出して、箱に縦のスクロールバーが出た
 #[component]
 pub(crate) fn RowSheet(columns: Vec<RowColumn>, children: Element) -> Element {
+    let table: Vec<TableColumn> = columns.iter().map(|c| c.column.clone()).collect();
+    let heads = heads(&table);
+    let last = table.len() - 1;
     rsx! {
-        div { class: "relative overflow-x-auto rounded-8 border border-line",
+        div { class: "relative overflow-x-auto overflow-y-hidden rounded-8 border border-line",
             // 格子の線はセルが持つ（`border-separate`）。重ねた線（`border-collapse`）は表のもので、左に残す番号の
             // セルと一緒に動かない
-            table { class: "w-max min-w-full border-separate border-spacing-0 md:w-full md:table-fixed",
+            table { class: "w-max min-w-full border-separate border-spacing-0",
                 colgroup {
                     for column in columns.iter() {
-                        col {
-                            class: if column.width == RowWidth::Narrow { "w-7" } else if column.width == RowWidth::Third { "md:w-1/3" } else { "" },
-                        }
+                        col { class: if column.width == RowWidth::Narrow { "w-7" } else { "" } }
                     }
                 }
                 thead {
-                    tr { class: "*:border-b *:border-line *:first:sticky *:first:left-0",
-                        for column in columns.iter() {
-                            SheetHead { label: column.head, error: false, scope: "col" }
+                    if let Some(groups) = heads.groups {
+                        tr { class: "*:first:sticky *:first:left-0",
+                            for head in groups {
+                                {row_head(&head, last)}
+                            }
+                        }
+                    }
+                    tr { class: if heads.columns_lead { "*:first:sticky *:first:left-0" } else { "" },
+                        for head in heads.columns {
+                            {row_head(&head, last)}
                         }
                     }
                 }
                 tbody { {children} }
             }
+        }
+    }
+}
+
+/// 行の増える Sheet の列見出しのセル（[`SheetHead`] と同じ `fill` に `muted` の中央揃え）。下と右に `line`。
+/// Sheet の最後の列（`last`）までまたぐ見出しは右を外枠に任せる。2 行の見出しは `\n` で改行する
+fn row_head(head: &Head, last: usize) -> Element {
+    let edge = head.last_column() == Some(last);
+    let (text, span, rows) = match head {
+        Head::Column {
+            text, span, rows, ..
+        } => (text.clone(), *span, *rows),
+        Head::Group { text, span, .. } => (text.to_string(), Some(*span), None),
+        Head::Pick { rows } => (String::new(), None, *rows),
+    };
+    rsx! {
+        th {
+            class: "h-6 border-b border-line bg-fill px-1 text-center text-label text-muted font-normal whitespace-nowrap",
+            class: if !edge { "border-r" },
+            colspan: span.filter(|span| *span > 1),
+            rowspan: rows,
+            scope: if matches!(head, Head::Group { .. }) { "colgroup" } else { "col" },
+            {lines(&text)}
         }
     }
 }
@@ -134,14 +170,20 @@ pub(crate) fn RowSheetRow(selected: bool, children: Element) -> Element {
 
 /// 行の増える Sheet の、押すとその行を選ぶ読むだけのセル（番号）。`fill` の地に `num` の等幅で右揃え。
 /// 選んだ行では左に `ink` の縦線（`border-l-2`。選択セルの内枠と同じ太さと色。選んでいない行は地と同じ `fill`）。
-/// 行の高さいっぱいのセルを押して選ぶ。キーボードでは中の `button`（`aria-label` は「3 番の行を選ぶ」）で、
-/// 押した事件がセルに届いて選ぶ
+/// 行の高さいっぱいのセルを押して選び、ダブルクリック（スマホはダブルタップ）で `onopen`。キーボードでは中の
+/// `button`（`aria-label` は「3 番の行を選ぶ」）で、押した事件がセルに届いて選ぶ
 #[component]
-pub(crate) fn RowSheetPick(label: String, value: String, onpick: EventHandler<()>) -> Element {
+pub(crate) fn RowSheetPick(
+    label: String,
+    value: String,
+    onpick: EventHandler<()>,
+    onopen: EventHandler<()>,
+) -> Element {
     rsx! {
         td {
-            class: "border-r border-l-2 border-line border-l-fill bg-fill p-0 group-aria-selected:border-l-ink",
+            class: "touch-manipulation border-r border-l-2 border-line border-l-fill bg-fill p-0 group-aria-selected:border-l-ink",
             onclick: move |_| onpick.call(()),
+            ondoubleclick: move |_| onopen.call(()),
             button {
                 r#type: "button",
                 class: "flex min-h-6 w-full items-center justify-end px-2 font-mono text-num focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink",
@@ -152,15 +194,46 @@ pub(crate) fn RowSheetPick(label: String, value: String, onpick: EventHandler<()
     }
 }
 
-/// 行の増える Sheet の、押すとその行を選ぶ読むだけのセル（継手）。`fill` の地に中身を左から積む。押せるのは
-/// ポインタだけで、キーボードでは同じ行の [`RowSheetPick`] で選ぶ
+/// 行の増える Sheet の読むだけの欄（Tool の一覧の、入力から導く諸元と検定値・判定）。`fill` の地で、値の書き方は
+/// 表の同じ種類の列と同じ（[`TableColumn`]。名前は `body` で左、数値は `num` の等幅で右に揃えて足りない桁を `pad`
+/// 個の U+2007 で埋める、式は `num` で左、否の判定と判定の印は `ng`、値の無いセルは「—」、`\n` は改行）。折り返さない。
+/// 括弧書きの列の前の数値の欄（`paired`）は右の線を引かず、括弧書きと 1 つの欄に見せる。要素は `output` で、
+/// `aria-label` は「3 番の検定値」の形（`label`）。押すとその行を選び（`onpick`）、ダブルクリック（スマホはダブル
+/// タップ）で `onopen`。キーボードでは止まらない（同じ行の [`RowSheetPick`] で選ぶ）
 #[component]
-pub(crate) fn RowSheetName(onpick: EventHandler<()>, children: Element) -> Element {
+pub(crate) fn RowSheetValue(
+    label: String,
+    column: TableColumn,
+    cell: Cell,
+    pad: usize,
+    paired: bool,
+    onpick: EventHandler<()>,
+    onopen: EventHandler<()>,
+) -> Element {
+    let pad = FIGURE_SPACE.to_string().repeat(pad);
+    let kind = column.kind();
+    let text = match cell {
+        Cell::Ng(true) => VERDICT_NG.to_string(),
+        ref cell => cell.text().to_string(),
+    };
     rsx! {
         td {
-            class: "border-r border-line bg-fill px-2 py-1",
+            class: "touch-manipulation border-line bg-fill p-0 last:border-r-0",
+            class: if !paired { "border-r" },
             onclick: move |_| onpick.call(()),
-            div { class: "flex flex-col", {children} }
+            ondoubleclick: move |_| onopen.call(()),
+            output {
+                class: "flex min-h-6 w-full items-center py-1 whitespace-nowrap error:text-ng",
+                class: if kind == Kind::Number { "justify-end px-2 text-right font-mono text-num" } else if kind == Kind::Paren { "pr-2 font-mono text-num text-ng" } else if kind == Kind::Formula { "px-2 font-mono text-num" } else { "px-2 text-body" },
+                "data-state": cell.fails().then_some("error"),
+                "aria-label": label,
+                span {
+                    {lines(&text)}
+                    if !pad.is_empty() {
+                        span { aria_hidden: "true", {pad} }
+                    }
+                }
+            }
         }
     }
 }

@@ -120,8 +120,9 @@ pub(crate) struct TableColumn {
     group: Option<&'static str>,
 }
 
+/// 列の種類。揃えと字の形を決める（行の Sheet の読むだけの欄も同じ）
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Name,
     Number,
     Paren,
@@ -414,17 +415,18 @@ fn draw(
     }
 }
 
-/// 見出しの行。まとまりのある表は、まとまりの見出しの行（`groups`）と列見出しの行の 2 行
-struct Heads {
-    groups: Option<Vec<Head>>,
-    columns: Vec<Head>,
+/// 見出しの行。まとまりのある表は、まとまりの見出しの行（`groups`）と列見出しの行の 2 行。行の Sheet の
+/// 列見出しも同じ組み方（`crate::sheet::RowSheet`）
+pub(crate) struct Heads {
+    pub(crate) groups: Option<Vec<Head>>,
+    pub(crate) columns: Vec<Head>,
     /// 列見出しの行の最初のセルが表の最初の列の見出しか（まとまりの無い表）。まとまりのある表では、
     /// 最初の列の見出しはまとまりの行から 2 行にまたがる
-    columns_lead: bool,
+    pub(crate) columns_lead: bool,
 }
 
 /// 見出しのセル
-enum Head {
+pub(crate) enum Head {
     /// 列見出し。`left` は名前と式の列。`span` は括弧書きの列とのまたぎ、`rows` はまとまりの見出しの行とのまたぎ。
     /// `column` は列の定義の番号（並べ替えで押されたときに渡す）
     Column {
@@ -434,14 +436,18 @@ enum Head {
         rows: Option<u32>,
         column: usize,
     },
-    /// まとまりの見出し。`span` 列にまたがる
-    Group { text: &'static str, span: u32 },
+    /// まとまりの見出し。`span` 列にまたがり、`column` はまたぐ最初の列の定義の番号
+    Group {
+        text: &'static str,
+        span: u32,
+        column: usize,
+    },
     /// 選ぶ印の列の見出し。文字は無く、列の幅（`w-7`）を決める。`rows` はまとまりの見出しの行とのまたぎ
     Pick { rows: Option<u32> },
 }
 
 /// 列の定義から見出しの行を組む。括弧書きの列は前の列の見出しとまとまりに入る
-fn heads(columns: &[TableColumn]) -> Heads {
+pub(crate) fn heads(columns: &[TableColumn]) -> Heads {
     let mut groups: Vec<Head> = Vec::new();
     let mut heads: Vec<Head> = Vec::new();
     let has_groups = columns.iter().any(|c| c.group.is_some());
@@ -485,8 +491,14 @@ fn heads(columns: &[TableColumn]) -> Heads {
             None => heads.push(head(None)),
             Some(text) => {
                 match groups.last_mut() {
-                    Some(Head::Group { text: last, span }) if *last == text => *span += 1,
-                    _ => groups.push(Head::Group { text, span: 1 }),
+                    Some(Head::Group {
+                        text: last, span, ..
+                    }) if *last == text => *span += 1,
+                    _ => groups.push(Head::Group {
+                        text,
+                        span: 1,
+                        column: index,
+                    }),
                 }
                 heads.push(head(None));
             }
@@ -500,6 +512,15 @@ fn heads(columns: &[TableColumn]) -> Heads {
 }
 
 impl Head {
+    /// またぐ最後の列の定義の番号（括弧書きの列とのまたぎを含む）
+    pub(crate) fn last_column(&self) -> Option<usize> {
+        match self {
+            Self::Column { span, column, .. } => Some(column + span.unwrap_or(1) as usize - 1),
+            Self::Group { span, column, .. } => Some(column + *span as usize - 1),
+            Self::Pick { .. } => None,
+        }
+    }
+
     /// 最初の列の見出しの左の詰めは行が決める（`draw`）。
     /// 列見出しは `label` の muted で、上下は中央（2行の見出しと並ぶ1行の見出しも）、折り返さない。
     /// 数値の列の見出しは、改行した行どうしを左で揃え、そのまとまりを列の右に寄せる。
@@ -554,7 +575,7 @@ impl Head {
             Self::Pick { rows } => rsx! {
                 th { rowspan: *rows, class: "w-7 py-2" }
             },
-            Self::Group { text, span } => rsx! {
+            Self::Group { text, span, .. } => rsx! {
                 th {
                     colspan: *span,
                     class: "pt-2 pl-3 text-center text-label text-muted font-normal whitespace-nowrap",
@@ -690,7 +711,7 @@ fn body_cell(kind: Kind, cell: &Cell, pad: usize, at: usize) -> Element {
 }
 
 /// `\n` で分けた行を `br` でつなぐ
-fn lines(text: &str) -> Element {
+pub(crate) fn lines(text: &str) -> Element {
     rsx! {
         for (i, line) in text.split('\n').enumerate() {
             if i > 0 {
@@ -736,6 +757,19 @@ impl TableColumn {
         Self {
             group: Some(group),
             ..self
+        }
+    }
+    /// 列の種類
+    pub(crate) const fn kind(&self) -> Kind {
+        self.kind
+    }
+    /// 列の名（欄の `aria-label` に使う）。まとまりのある列はまとまりの名を前に付け（「X 方向の判定」）、見出しの
+    /// 改行は空白にする。括弧書きの列は空
+    pub(crate) fn label(&self) -> String {
+        let head = self.head.replace('\n', " ");
+        match self.group {
+            Some(group) => format!("{group}の{head}"),
+            None => head,
         }
     }
     const fn of(kind: Kind, head: &'static str) -> Self {

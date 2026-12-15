@@ -21,6 +21,8 @@ use rustruct_types::list::{FileError, FileOf, Item, List, ListInput, Loaded, Rej
 #[cfg(target_arch = "wasm32")]
 mod browser;
 mod storage;
+#[cfg(test)]
+mod tests;
 pub(crate) mod view;
 
 pub(crate) use storage::Saving;
