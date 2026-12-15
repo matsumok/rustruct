@@ -84,12 +84,14 @@ struct UnreadBeam {
     depth: bool,
     /// ずれ。仮の寸法（0）で帯を描く
     offset: bool,
+    /// 帯が柱の面からはみ出すので、面の中に寄せて描いた（位置が仮）。字は入れた値のまま
+    off_face: bool,
 }
 
 impl UnreadBeam {
-    /// 帯を仮の寸法で描くか（幅かずれが仮）
+    /// 帯を仮の寸法か仮の位置で描くか（幅かずれが仮か、柱の面の中に寄せた）
     fn band_is_provisional(self) -> bool {
-        self.b || self.offset
+        self.b || self.offset || self.off_face
     }
 }
 
@@ -117,8 +119,9 @@ impl PlanDrawing {
     }
 
     /// 確かめる前の入力の柱の b・D と「あり」の梁から。`None` の寸法は仮の寸法（柱の b・D は
-    /// [`PROVISIONAL_COLUMN`]、梁の幅は [`PROVISIONAL_BEAM_WIDTH`]、ずれは 0）で、配置の決まりは計算核の配置と同じ
-    /// （梁心は柱心からずれだけ動き、帯は柱の面から外へ）。Bj の範囲は描かない
+    /// [`PROVISIONAL_COLUMN`]、梁の幅は [`PROVISIONAL_BEAM_WIDTH`] と取り付く柱の面の幅の小さいほう、ずれは 0）で、
+    /// 配置の決まりは計算核の配置と同じ（梁心は柱心からずれだけ動き、帯は柱の面から外へ）。仮の柱と比べて帯が柱の面
+    /// からはみ出す（確かめは範囲の外の柱とは比べない）なら、帯を面の中に寄せて仮の位置とする。Bj の範囲は描かない
     pub(crate) fn sketched(
         column_b: Option<Length>,
         column_depth: Option<Length>,
@@ -131,38 +134,40 @@ impl PlanDrawing {
             from: Length::mm(centre - width / 2.0),
             to: Length::mm(centre + width / 2.0),
         };
-        let beams_unread = beams
-            .iter()
-            .map(|beam| UnreadBeam {
-                b: beam.b.is_none(),
-                depth: beam.depth.is_none(),
-                offset: beam.offset.is_none(),
-            })
-            .collect();
-        let beams = beams
+        let (beams, beams_unread): (Vec<PlanBeam>, Vec<UnreadBeam>) = beams
             .into_iter()
             .map(|beam| {
-                let half_column_depth = match beam.direction {
-                    Direction::X => b,
-                    Direction::Y => depth,
-                } / 2.0;
+                let (column_depth, face_width) = match beam.direction {
+                    Direction::X => (b, depth),
+                    Direction::Y => (depth, b),
+                };
                 let offset = beam.offset.unwrap_or(Length::mm(0.0));
-                let width = mm(beam.b, PROVISIONAL_BEAM_WIDTH);
-                PlanBeam {
+                let width = beam
+                    .b
+                    .map_or(PROVISIONAL_BEAM_WIDTH.min(face_width), Length::as_mm);
+                let band = on_face(offset.as_mm(), width, face_width);
+                let unread = UnreadBeam {
+                    b: beam.b.is_none(),
+                    depth: beam.depth.is_none(),
+                    offset: beam.offset.is_none(),
+                    off_face: band != around(offset.as_mm(), width),
+                };
+                let plan_beam = PlanBeam {
                     direction: beam.direction,
                     side: beam.side,
                     name: beam.name,
                     b: Length::mm(width),
                     depth: beam.depth.unwrap_or(Length::mm(0.0)),
                     offset,
-                    band: around(offset.as_mm(), width),
+                    band,
                     face: Length::mm(match beam.side {
-                        Side::Left => -half_column_depth,
-                        Side::Right => half_column_depth,
+                        Side::Left => -column_depth / 2.0,
+                        Side::Right => column_depth / 2.0,
                     }),
-                }
+                };
+                (plan_beam, unread)
             })
-            .collect();
+            .unzip();
         Self {
             plan: Plan {
                 column: Rect {
@@ -198,6 +203,18 @@ impl PlanDrawing {
             .beams
             .iter()
             .zip(self.beams_unread.iter().copied())
+    }
+}
+
+/// 梁心 `centre`・幅 `width` の帯を、柱心を中に幅 `face_width` の柱の面の中に収めた範囲。幅は面の幅まで縮め、
+/// はみ出す分だけ梁心を柱心へ寄せる。はみ出さなければ梁心 ± 幅/2 のまま
+fn on_face(centre: f64, width: f64, face_width: f64) -> Interval {
+    let width = width.min(face_width);
+    let reach = (face_width - width) / 2.0;
+    let centre = centre.clamp(-reach, reach);
+    Interval {
+        from: Length::mm(centre - width / 2.0),
+        to: Length::mm(centre + width / 2.0),
     }
 }
 

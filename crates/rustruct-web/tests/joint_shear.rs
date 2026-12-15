@@ -1372,6 +1372,100 @@ fn an_absent_beam_draws_no_band_and_writes_absent_on_its_side() {
     assert!(plan_label(&html).contains("X 右 無し"));
 }
 
+/// 梁の帯の辺（`path` の「M x y L x y」）の x
+fn path_x(tag: &markup::Tag<'_>) -> f64 {
+    let d = tag.get("d").expect("path の d");
+    d.trim_start_matches('M')
+        .split_whitespace()
+        .next()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or_else(|| panic!("d「{d}」の x が読めない"))
+}
+
+/// 矩形（`rect`）の属性 `name` の数
+fn rect_number(tag: &markup::Tag<'_>, name: &str) -> f64 {
+    tag.get(name)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("rect の {name} が読めない"))
+}
+
+/// 柱の b だけ仮で D を入れた入力（D 800）: 柱の外形は破線で、字は「柱 —×800」
+#[test]
+fn a_provisional_column_b_with_an_entered_depth_writes_a_dash_and_the_depth() {
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Column(ColumnField::Depth), "800")
+    }));
+    let text = plan_text(&html);
+    assert!(text.contains("柱 —×800"), "{text}");
+    let column = plan_shapes(&html)
+        .into_iter()
+        .find(|tag| tag.name == "rect")
+        .expect("柱");
+    assert!(dashed_muted(&column), "{:?}", column.attributes);
+    let [width, height] = [
+        rect_number(&column, "width"),
+        rect_number(&column, "height"),
+    ];
+    assert!(
+        (height - width * 800.0 / 900.0).abs() <= SVG_ROUNDING,
+        "柱は仮の b 900 と D 800: {width} {height}"
+    );
+}
+
+/// 入れた柱（500×500）が仮の梁の幅 600 より小さいとき: 梁の幅を空にした X の左の梁の帯は、柱の面（D 500）の幅に収め、破線
+#[test]
+fn a_provisional_beam_width_does_not_exceed_the_column_face() {
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Column(ColumnField::Width), "500");
+        inputs.set(JointField::Column(ColumnField::Depth), "500");
+    }));
+    let shapes = plan_shapes(&html);
+    let column = shapes.iter().find(|tag| tag.name == "rect").expect("柱");
+    assert!(solid_ink(column));
+    let [top, height] = [rect_number(column, "y"), rect_number(column, "height")];
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    for edge in &bands[..2] {
+        assert!(dashed_muted(edge));
+        let y = path_y(edge);
+        assert!(
+            y >= top - SVG_ROUNDING && y <= top + height + SVG_ROUNDING,
+            "帯の辺 {y} が柱の面 {top}〜{} の外",
+            top + height
+        );
+    }
+}
+
+/// 柱の b が範囲の外（仮の 900）で確かめが柱と比べないずれ（Y の右の梁に 2000）: 帯は仮の柱の面（b 900）の中に
+/// 収めて破線にし、ずれの字は入れた値
+#[test]
+fn a_band_outside_a_provisional_column_is_kept_on_its_face_and_dashed() {
+    let html = page(inputs_of(&case_1(), |inputs| {
+        inputs.set(JointField::Column(ColumnField::Width), "0");
+        inputs.set(
+            JointField::Beam(Direction::Y, Side::Right, JointBeamField::Offset),
+            "2000",
+        );
+    }));
+    let shapes = plan_shapes(&html);
+    let column = shapes.iter().find(|tag| tag.name == "rect").expect("柱");
+    let [left, width] = [rect_number(column, "x"), rect_number(column, "width")];
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    assert!(
+        bands[..6].iter().all(|tag| solid_ink(tag)),
+        "ほかの梁は入れた寸法"
+    );
+    for edge in &bands[6..] {
+        assert!(dashed_muted(edge), "{:?}", edge.attributes);
+        let x = path_x(edge);
+        assert!(
+            x >= left - SVG_ROUNDING && x <= left + width + SVG_ROUNDING,
+            "帯の辺 {x} が柱の面 {left}〜{} の外",
+            left + width
+        );
+    }
+    assert!(plan_text(&html).contains("ずれ 2000"));
+}
+
 /// 範囲の外の欄があれば、その寸法は仮の値の破線で描き、Bj の範囲は描かない（柱の b が 0。結果は出さない）
 #[test]
 fn a_size_out_of_range_is_drawn_provisional_without_the_joint_widths() {
