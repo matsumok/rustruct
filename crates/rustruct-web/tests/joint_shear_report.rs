@@ -479,7 +479,7 @@ fn the_input_section_draws_the_plan_and_lists_the_column_heights_and_coefficient
         [
             "Qdju の係数α = 1.1",
             "検定値の係数n = 1.1",
-            "せん断耐力低減率Bjt = 1",
+            "せん断耐力低減率Bjt = 1.0",
             "接合部のせん断強度の基準値Fj = 0.8·Fc0.7",
             "主筋とスラブ筋の上限強度σy = F × 上限強度の倍率",
         ]

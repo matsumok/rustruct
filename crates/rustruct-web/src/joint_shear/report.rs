@@ -257,7 +257,11 @@ fn coefficient_rows(evaluation: &Evaluation) -> Vec<CoefficientRow> {
         },
         CoefficientRow {
             name: "せん断耐力低減率",
-            math: assigned(Symbol::with_sub("B", "jt"), &report_number(REDUCTION)),
+            // 本人の決め（2026-12-15）: Bjt は小数 1 桁の「1.0」と書く（α・n は末尾の 0 を落とした「1.1」）
+            math: assigned(
+                Symbol::with_sub("B", "jt"),
+                &numerus::significant(REDUCTION, 2),
+            ),
         },
     ];
     if let Some(fj) = fj {
