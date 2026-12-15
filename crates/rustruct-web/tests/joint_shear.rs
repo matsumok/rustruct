@@ -319,18 +319,54 @@ fn the_fields_of_an_absent_beam_are_not_read() {
     assert_eq!(result_rows(&html), ["X0.596OK", "Y—梁なし"]);
 }
 
-/// 柱の Fc が 18〜100 の外なら知らせて、計算は続ける（梁と同じ文）
+/// 柱の Fc が逆算の候補の上限 120 を超えると「Fc が 120 N/mm² を超える」と知らせて、計算は続ける。γ の文は出さない
+/// （この Tool は γ を使わない）
 #[test]
-fn a_column_fc_outside_the_table_is_warned_and_still_checked() {
+fn a_column_fc_above_120_is_warned_and_still_checked() {
     let html = page(inputs_of(&case_1(), |i| {
-        i.set(JointField::Column(ColumnField::Fc), "120")
+        i.set(JointField::Column(ColumnField::Fc), "130")
     }));
-    assert!(
-        paragraphs(&html).iter().any(|p| p.starts_with("! ")),
-        "{html}"
-    );
+    let warnings: Vec<String> = paragraphs(&html)
+        .into_iter()
+        .filter(|p| p.starts_with("! "))
+        .collect();
+    assert_eq!(warnings, ["! Fc が 120 N/mm² を超える"]);
     let rows = result_rows(&html);
     assert!(rows.iter().all(|row| row.ends_with("OK")), "{rows:?}");
+}
+
+/// 柱の Fc 110・120（逆算の候補）は知らせない。単位体積重量の表の上限 100 を超えても γ の文は出さない
+#[test]
+fn a_column_fc_of_110_or_120_is_not_warned() {
+    for fc in ["110", "120"] {
+        let html = page(inputs_of(&case_1(), |i| {
+            i.set(JointField::Column(ColumnField::Fc), fc)
+        }));
+        let text = text_of(element(&html, "main"));
+        assert!(!text.contains('γ'), "Fc {fc}: {text}");
+        assert!(
+            !paragraphs(&html).iter().any(|p| p.starts_with("! ")),
+            "Fc {fc}: {html}"
+        );
+        let rows = result_rows(&html);
+        assert!(
+            rows.iter().all(|row| row.ends_with("OK")),
+            "Fc {fc}: {rows:?}"
+        );
+    }
+}
+
+/// 柱の Fc が下限 18 に満たなければ、今のまま「Fc が下限 18 N/mm² に満たない」と知らせる
+#[test]
+fn a_column_fc_below_18_is_warned_as_before() {
+    let html = page(inputs_of(&case_1(), |i| {
+        i.set(JointField::Column(ColumnField::Fc), "17")
+    }));
+    let warnings: Vec<String> = paragraphs(&html)
+        .into_iter()
+        .filter(|p| p.starts_with("! "))
+        .collect();
+    assert_eq!(warnings, ["! Fc が下限 18 N/mm² に満たない"]);
 }
 
 /// Fc の欄に注記「下の柱の Fc を入れる」

@@ -8,7 +8,7 @@
 //! [`beam_shear::check_width`]、L は [`beam_shear::check_span`]。理由は梁の欄と理由のまま、梁の位置を付けて返す
 //! （[`BeamField::Shared`]、[`Reason::Shared`]）。接合部の確かめは、梁の b ≦ 柱幅 bc と |ずれ| ≦ (bc − b)/2、
 //! 柱と階高の範囲、どこかに梁があることだけを見る。
-//! 柱の Fc は数のまま持ち、入口が材料の [`Concrete`] にする（18〜100 の外の知らせは [`Concrete::warning`] が言う）。
+//! 柱の Fc は数のまま持ち、入口が材料の [`Concrete`] にする（範囲の知らせは画面が決める。この Tool は γ を使わない）。
 //! 保存の形（ブラウザの保存と、接合部の一覧の項目の `input`）は [`SavedInput`] と [`JointRecord`]。
 
 mod file;

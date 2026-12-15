@@ -48,6 +48,7 @@ use rustruct_types::rebar::BarDesignation;
 use rustruct_types::rounding_rules::BINARY_ERROR;
 
 use crate::Route;
+use crate::data;
 use crate::inputs::{
     Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, from_symbol,
     use_inputs,
@@ -424,10 +425,13 @@ pub struct BeamOutcome {
 impl BeamOutcome {
     /// 読めない欄は理由を集めて初期値で埋め（`Reading`）、確かめる前の入力を作って入口 `BeamInput::check` の理由を
     /// 欄に写す。Fc も入口が見る（0 より大きい）。この Tool は γ を使わないので、コンクリートのページの想定の範囲の
-    /// 警告は出さない
+    /// 警告は出さず、逆算の候補の上限 120 を超えたときだけ知らせる（[`data::above_fc_candidates`]）
     pub fn from_inputs(inputs: &BeamInputs) -> Self {
         let mut reading = inputs.reading();
         let input = read_input(&mut reading);
+        if let Some(warning) = data::above_fc_candidates(input.fc) {
+            reading.warn(&[BeamField::Fc], warning);
+        }
         let read = reading.is_complete().then(|| input.clone());
         let checked = input.check();
         if let Err(invalid) = &checked {
