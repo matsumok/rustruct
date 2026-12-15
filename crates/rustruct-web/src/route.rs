@@ -52,6 +52,8 @@ mod routes {
             ToolsBeamShearList {},
             #[route("/tools/joint-shear", JointShearPage)]
             ToolsJointShear {},
+            #[route("/tools/joint-shear/manual", ProsePage)]
+            ToolsJointShearManual {},
             #[route("/tools/joint-shear/list", JointShearListPage)]
             ToolsJointShearList {},
             #[route("/tools/bolted-splice", BoltedSplicePage)]
@@ -133,6 +135,10 @@ impl Route {
                 "柱梁接合部のせん断保証設計",
                 "RC 造の柱梁接合部の、梁の曲げ終局時の設計用せん断力に対するせん断終局強度の検定値と判定（X・Y 方向）。",
             ),
+            Route::ToolsJointShearManual {} => (
+                "柱梁接合部のせん断保証設計の説明書",
+                "柱梁接合部のせん断保証設計の向きの組と決定、Qdju・Vju・検定値と判定、偏心と逆算の規則、計算書と接合部の一覧。",
+            ),
             Route::ToolsJointShearList {} => (
                 "柱梁接合部のせん断保証設計の接合部の一覧",
                 "柱梁接合部のせん断保証設計の接合部を並べた一覧。",
@@ -202,6 +208,7 @@ impl Route {
             Route::Home {}
             | Route::ToolsBeamShearManual {}
             | Route::ToolsBeamShearList {}
+            | Route::ToolsJointShearManual {}
             | Route::ToolsJointShearList {}
             | Route::ToolsBoltedSpliceManual {}
             | Route::ToolsBoltedSpliceList {}
@@ -304,6 +311,7 @@ mod tests {
     fn the_manual_is_a_child_of_its_tool_and_not_on_the_tools_list() {
         for (tool, manual) in [
             (Route::ToolsBeamShear {}, Route::ToolsBeamShearManual {}),
+            (Route::ToolsJointShear {}, Route::ToolsJointShearManual {}),
             (
                 Route::ToolsBoltedSplice {},
                 Route::ToolsBoltedSpliceManual {},
@@ -363,13 +371,16 @@ mod tests {
         assert_eq!(list.manual(), None);
     }
 
-    /// 接合部の一覧は柱梁接合部のせん断保証設計の一段下で、メニューの木ではその枝に出て、どの一覧にも載らず、
-    /// 説明書のバッジも持たない
+    /// 接合部の一覧は柱梁接合部のせん断保証設計の一段下で、メニューの木では説明書と並んでその枝に出て、どの一覧にも
+    /// 載らず、説明書のバッジも持たない
     #[test]
     fn the_joint_list_is_a_child_of_the_joint_shear_tool_listed_nowhere() {
         let tool = Route::ToolsJointShear {};
         let list = Route::ToolsJointShearList {};
-        assert_eq!(tool.children(), std::slice::from_ref(&list));
+        assert_eq!(
+            tool.children(),
+            [Route::ToolsJointShearManual {}, list.clone()]
+        );
         assert_eq!(list.to_string(), "/tools/joint-shear/list");
         assert!(list.listing() == Listing::Nowhere);
         assert_eq!(list.manual(), None);
