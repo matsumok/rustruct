@@ -291,7 +291,7 @@ fn plate_material(reading: &mut Reading<'_, InputField>) -> PlateMaterial {
             poisson_ratio: poisson_ratio(reading, InputField::PoissonRatio),
         },
         Material::Concrete => {
-            let concrete = data::concrete(reading, InputField::Fc);
+            let concrete = data::concrete(reading, InputField::Fc, data::FcRange::UnitWeightTable);
             let material = PlateMaterial::Concrete {
                 concrete,
                 poisson_ratio: poisson_ratio(reading, InputField::ConcretePoissonRatio),

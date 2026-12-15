@@ -422,19 +422,33 @@ fn the_page_judgement_is_the_calculation_core_judgement_for_the_same_input() {
 }
 
 /// Fc は入口が 0 より大きいかだけを見る。コンクリートのページの想定の範囲（18〜100）の警告や γ の文は出さない
-/// （この Tool は γ を使わない）。Fc 110 でも計算して結果を出す
+/// （この Tool は γ を使わない）。逆算の候補の上限 120 までは知らせずに計算して結果を出す
 #[test]
-fn an_fc_of_110_is_used_without_the_concrete_page_warning() {
-    let outcome = BeamOutcome::from_inputs(&inputs(|i| i.set(BeamField::Fc, "110")));
-    assert!(
-        outcome.record.warnings().is_empty(),
-        "{:?}",
-        outcome.record.warnings()
-    );
+fn an_fc_of_110_or_120_is_used_without_a_warning() {
+    for fc in ["110", "120"] {
+        let outcome = BeamOutcome::from_inputs(&inputs(|i| i.set(BeamField::Fc, fc)));
+        assert!(
+            outcome.record.warnings().is_empty(),
+            "Fc {fc}: {:?}",
+            outcome.record.warnings()
+        );
+        assert!(outcome.evaluation.is_some(), "Fc {fc}");
+        let text = page_text(|i| i.set(BeamField::Fc, fc));
+        assert!(!text.contains('γ'), "Fc {fc}: {text}");
+        assert!(!text.contains("! "), "Fc {fc}: {text}");
+    }
+}
+
+/// Fc が逆算の候補の上限 120 を超えると、断面と Fc の組に「Fc が 120 N/mm² を超える」と知らせて、計算は続ける
+#[test]
+fn an_fc_above_120_is_warned_and_still_checked() {
+    let outcome = BeamOutcome::from_inputs(&inputs(|i| i.set(BeamField::Fc, "130")));
     assert!(outcome.evaluation.is_some());
-    let text = page_text(|i| i.set(BeamField::Fc, "110"));
+    let html = render_path_with("/tools/beam-shear", inputs(|i| i.set(BeamField::Fc, "130")));
+    let section_and_fc = paragraphs(input_groups(element(&html, "main"))[0]);
+    assert_eq!(section_and_fc, ["! Fc が 120 N/mm² を超える"]);
+    let text = page_text(|i| i.set(BeamField::Fc, "130"));
     assert!(!text.contains('γ'), "{text}");
-    assert!(!text.contains("! "), "{text}");
 }
 
 /// Fc が 0 以下なら、入口の理由を Fc の欄に出す

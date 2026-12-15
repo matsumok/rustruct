@@ -6,7 +6,8 @@
 //! 欄を読んで確かめる前の入力（`JointInput`）を作り、確かめは `rustruct-types` の入口 `JointInput::check`、計算と
 //! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
 //! 検定値の書き方（`rounding::RATIO`）だけで、判定は計算核の判定（`judge` から出たもの）をそのまま出し、画面で
-//! 比べ直さない。柱の Fc はサイトの Fc の決まり（[`data::concrete`]）で読み、18〜100 の外は知らせて計算を続ける。
+//! 比べ直さない。柱の Fc はサイトの Fc の決まり（[`data::concrete`]）を γ を使わない範囲で読み、18 未満と 120 超は
+//! 知らせて計算を続ける。
 //!
 //! 入力の組は「接合部と柱」「X 方向」「Y 方向」と、梁のある側ごとの「X 方向 左の梁」などの組。梁の有無は方向の組に
 //! 置き、「無し」の側の梁の組は出さない（欄は読まず、値は残す）。h上 の欄は出したまま、上の柱なしでは読まない。結果は
@@ -336,7 +337,7 @@ pub struct JointOutcome {
 
 impl JointOutcome {
     /// 読めない欄は理由を集めて初期値で埋め（`Reading`）、確かめる前の入力を作って入口 `JointInput::check` の
-    /// 理由を欄に写す。柱の Fc は [`data::concrete`] で読む（0 以下は理由、18〜100 の外は警告）。「無し」の側の梁の
+    /// 理由を欄に写す。柱の Fc は [`data::concrete`] で読む（0 以下は理由、18 未満と 120 超は警告）。「無し」の側の梁の
     /// 欄と、上の柱なしの h上 は読まない
     pub fn from_inputs(inputs: &JointInputs) -> Self {
         let mut reading = inputs.reading();
@@ -400,7 +401,12 @@ impl JointOutcome {
 /// （`inputs.reading()`）で読んで値を持たせる（確かめでは読まない。読めない字は初期値で、保存もその値）
 fn read_input(inputs: &JointInputs, reading: &mut Reading<'_, JointField>) -> JointInput {
     let has_upper = reading.choice(JointField::Column(ColumnField::Upper)) == PRESENT;
-    let fc = data::concrete(reading, JointField::Column(ColumnField::Fc)).fc();
+    let fc = data::concrete(
+        reading,
+        JointField::Column(ColumnField::Fc),
+        data::FcRange::FcCandidates,
+    )
+    .fc();
     let mut direction = |direction: Direction| {
         let mut entry = |side: Side| {
             let present = reading.choice(JointField::Presence(direction, side)) == PRESENT;
