@@ -977,7 +977,7 @@ fn adopt_disabled(html: &str) -> bool {
 }
 
 /// 逆算の節は右の列の途中の値の後に置き、見出し「逆算」、目標値の欄、候補の表「Fc の候補」、「採用」の順。候補の表
-/// の列見出しは 選ぶ印（字は無い）・候補・X の検定値・Y の検定値で、「満たすか」の列は無い
+/// の列見出しは 選ぶ印（字は無い）・候補・検定値（X・Y のまとまりの見出し）・X・Y の順で、「満たすか」の列は無い
 #[test]
 fn the_inverse_section_follows_the_intermediate_values_with_the_target_and_the_fc_candidates() {
     let html = render_path(PATH);
@@ -989,7 +989,7 @@ fn the_inverse_section_follows_the_intermediate_values_with_the_target_and_the_f
         .into_iter()
         .map(text_of)
         .collect();
-    assert_eq!(heads, ["", "候補", "X の検定値", "Y の検定値"]);
+    assert_eq!(heads, ["", "候補", "検定値", "X", "Y"]);
     assert!(!inverse_text(&html).contains("満たすか"));
 }
 

@@ -169,12 +169,7 @@ fn CandidateTable(joint_inputs: Signal<JointInputs>, inverse: Inverse) -> Elemen
             Caption { "Fc の候補" }
             Table {
                 fixed: true,
-                columns: vec![
-                    TableColumn::pick("採用する候補"),
-                    TableColumn::name("候補"),
-                    TableColumn::number("X の検定値"),
-                    TableColumn::number("Y の検定値"),
-                ],
+                columns: candidate_columns(),
                 rows,
                 onpick: move |at: usize| picked.set(Some((on.clone(), at))),
             }
@@ -202,6 +197,16 @@ fn CandidateTable(joint_inputs: Signal<JointInputs>, inverse: Inverse) -> Elemen
     }
 }
 
+/// 候補の表の列。印の列と「候補」は 2 行にまたがり、X・Y の検定値は「検定値」のまとまりの見出しの下に並ぶ
+fn candidate_columns() -> Vec<TableColumn> {
+    vec![
+        TableColumn::pick("採用する候補"),
+        TableColumn::name("候補"),
+        TableColumn::number("X").group("検定値"),
+        TableColumn::number("Y").group("検定値"),
+    ]
+}
+
 /// 候補の表の 1 行
 fn candidate_row(candidate: &Candidate, picked: bool) -> Vec<Cell> {
     vec![
@@ -221,5 +226,68 @@ fn ratio_cell(ratio: Option<f64>, judgement: Option<Judgement>) -> Cell {
         (Some(ratio), Some(judgement)) if judgement.passes() => ratio_text(ratio).into(),
         (Some(ratio), _) => Cell::Exceeds(ratio_text(ratio)),
         (None, _) => Cell::Value(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::TableProps;
+
+    fn head_rows() -> Vec<String> {
+        let mut dom = VirtualDom::new_with_props(
+            Table,
+            TableProps {
+                columns: candidate_columns(),
+                rows: vec![candidate_row_of_names()],
+                fixed: true,
+                onpick: None,
+            },
+        );
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        let head = &html[..html.find("<tbody").expect("tbody がある")];
+        head.split("<tr").skip(1).map(str::to_owned).collect()
+    }
+
+    fn candidate_row_of_names() -> Vec<Cell> {
+        vec![
+            Cell::Pick {
+                checked: false,
+                label: "甲".into(),
+            },
+            "甲".into(),
+            Cell::Value(None),
+            Cell::Value(None),
+        ]
+    }
+
+    fn assert_in_order(haystack: &str, needles: &[&str]) {
+        let mut from = 0;
+        for n in needles {
+            let at = haystack[from..]
+                .find(n)
+                .unwrap_or_else(|| panic!("「{n}」が無い（またはこの順でない）: {haystack}"));
+            from += at + n.len();
+        }
+    }
+
+    /// 逆算の表の見出しは 2 行で、上の行に印の列と「候補」（どちらも 2 行にまたぐ）と「検定値」、下の行に X・Y
+    #[test]
+    fn the_candidate_head_has_the_ratio_group_over_x_and_y() {
+        let rows = head_rows();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].matches("rowspan=2").count(), 2, "{rows:?}");
+        assert_in_order(&rows[0], &["w-7", "候補", "colspan=2", "検定値"]);
+        assert_in_order(&rows[1], &[">X<", ">Y<"]);
+    }
+
+    /// 列見出しの `th` は、印・候補・検定値・X・Y の順（上の行の後に下の行）に並び、下の行は X・Y の 2 つだけ
+    #[test]
+    fn the_candidate_head_cells_keep_the_column_order() {
+        let rows = head_rows();
+        assert_eq!(rows[0].matches("<th").count(), 3, "{rows:?}");
+        assert_eq!(rows[1].matches("<th").count(), 2, "{rows:?}");
+        assert!(!rows[1].contains("w-7"), "{rows:?}");
     }
 }
