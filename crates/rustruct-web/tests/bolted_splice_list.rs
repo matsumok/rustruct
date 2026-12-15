@@ -1383,6 +1383,7 @@ fn a_splice_unlike_the_current_table_is_noted_on_its_row() {
     assert_eq!(origins, ["標準", STANDARD_TABLE_NAME, "入力"]);
     let html = render_path_with(PATH, (list, missing));
     assert_eq!(differs(&html), ["2 番は標準の決め方と違う"]);
+    assert_eq!(performance_table(&html)[1][14], STANDARD_TABLE_NAME);
 }
 
 /// 標準の決め方の継手の入力の組（梁の入力。柱は同じ欄で組み替える）
