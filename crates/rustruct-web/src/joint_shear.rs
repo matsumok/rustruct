@@ -68,11 +68,9 @@ use crate::list::OpenSlot;
 use crate::list::view::Done;
 use crate::page::Page;
 use crate::sheet::{Switch, SwitchMark};
-use crate::table::{
-    Block, Caption, Cell, Column, Columns, Divider, NO_VALUE, Notes, Table, TableColumn,
-};
+use crate::table::{Block, Caption, Cell, Column, Columns, Divider, Notes, Table, TableColumn};
 use crate::{COLUMN_WIDTH, Route};
-use figure::PlanFigure;
+use figure::{PlanDrawing, PlanFigure, SketchBeam};
 
 /// 欄。並びは入力の組の順: 名称、柱、X 方向（h下・h上）、Y 方向、梁ごと（[`JointBeamPlace::ALL`] の順）に有無と
 /// 梁の欄
@@ -330,6 +328,8 @@ pub struct JointOutcome {
     joint: Option<CheckedJoint>,
     /// 読む欄の字をどれも値に読めた入力（範囲の外の値を含みうる）。ブラウザに保存するのはこのときだけ
     input: Option<JointInput>,
+    /// 平面図に描くもの。結果があれば計算核の配置、無ければ確かめる前の入力から仮の寸法を入れて（[`plan_drawing`]）
+    plan: PlanDrawing,
 }
 
 impl JointOutcome {
@@ -347,12 +347,19 @@ impl JointOutcome {
         let record = reading.finish();
         let joint = checked.ok().filter(|_| !record.has_reasons());
         let evaluation = joint.as_ref().map(evaluate);
+        let plan = plan_drawing(&input, &record, evaluation.as_ref());
         Self {
             record,
             evaluation,
             joint,
             input: read,
+            plan,
         }
+    }
+
+    /// 平面図に描くもの。読めない欄か範囲の外の欄があっても、いつもある
+    fn plan_drawing(&self) -> &PlanDrawing {
+        &self.plan
     }
 
     /// 確かめた入力。読めない欄か範囲の外の欄があれば無し
@@ -435,6 +442,46 @@ fn read_input(inputs: &JointInputs, reading: &mut Reading<'_, JointField>) -> Jo
         x,
         y,
     }
+}
+
+/// 平面図に描くもの（ADR joint-shear-0005）。結果があれば計算核の配置。無ければ、確かめる前の入力 `input` の柱の
+/// b・D と「あり」の梁から作り、`record` で理由のある欄（読めない欄と範囲の外の欄）の寸法は仮の寸法にする
+fn plan_drawing(
+    input: &JointInput,
+    record: &InputRecord<JointField>,
+    evaluation: Option<&Evaluation>,
+) -> PlanDrawing {
+    if let Some(evaluation) = evaluation {
+        return PlanDrawing::of_core(evaluation.plan());
+    }
+    let entered = |field: JointField, value: Length| (!record.refused(field)).then_some(value);
+    let beams = JointBeamPlace::ALL
+        .into_iter()
+        .filter_map(|place| {
+            let direction = match place.direction {
+                Direction::X => &input.x,
+                Direction::Y => &input.y,
+            };
+            let entry = match place.side {
+                Side::Left => &direction.left,
+                Side::Right => &direction.right,
+            };
+            let beam = &entry.beam;
+            entry.present.then(|| SketchBeam {
+                direction: place.direction,
+                side: place.side,
+                name: beam.name.clone(),
+                b: entered(place.field(JointBeamField::Width), beam.b),
+                depth: entered(place.field(JointBeamField::Depth), beam.flexure.depth),
+                offset: entered(place.field(JointBeamField::Offset), beam.offset),
+            })
+        })
+        .collect();
+    PlanDrawing::sketched(
+        entered(JointField::Column(ColumnField::Width), input.column.b),
+        entered(JointField::Column(ColumnField::Depth), input.column.depth),
+        beams,
+    )
 }
 
 /// 長さの欄（mm）
@@ -1014,40 +1061,24 @@ fn ResultBlock(outcome: JointOutcome) -> Element {
 /// 画面の平面図の高さの上限。幅の 1 単位と同じにして、図を 1 単位の正方形に収める（ADR joint-shear-0005）
 const PLAN_HEIGHT: f64 = COLUMN_WIDTH;
 
-/// 平面図の注記。画面と計算書の入力の節で同じ
-const PLAN_NOTES: [&str; 3] = [
-    "柱と梁の寸法は b×D",
-    "破線は Bj の範囲。X 方向は上下、Y 方向は左右の破線の間",
-    "梁の長さは実際の長さでない",
-];
-
-/// 平面図。見出し「平面図（mm）」の下に図と注記（[`PLAN_NOTES`]）。読めない欄か範囲の外の欄があれば、図を描かずに「—」（Bj の範囲は
-/// 計算核の値なので、読めた柱と梁だけを描くことはしない。ADR joint-shear-0005）
+/// 平面図。見出し「平面図（mm）」の下に図と注記。読めない欄か範囲の外の欄があっても、その寸法を仮の寸法にして
+/// いつも描き、Bj の範囲は結果があるときだけ（ADR joint-shear-0005）
 #[component]
 fn PlanBlock(outcome: JointOutcome) -> Element {
-    let figure = outcome
-        .evaluation()
-        .map(|evaluation| PlanFigure::within(evaluation.plan(), PLAN_HEIGHT));
+    let figure = PlanFigure::within(outcome.plan_drawing(), PLAN_HEIGHT);
     rsx! {
         Block {
             Caption { "平面図（mm）" }
-            match figure {
-                Some(figure) => rsx! {
-                    figure {
-                        class: "w-fit",
-                        role: "img",
-                        "aria-label": figure.label,
-                        dangerous_inner_html: chart::svg(&figure.scene),
-                    }
-                    Notes {
-                        for note in PLAN_NOTES {
-                            li { {note} }
-                        }
-                    }
-                },
-                None => rsx! {
-                    p { class: "font-mono text-num", {NO_VALUE} }
-                },
+            figure {
+                class: "w-fit",
+                role: "img",
+                "aria-label": figure.label,
+                dangerous_inner_html: chart::svg(&figure.scene),
+            }
+            Notes {
+                for note in figure.notes {
+                    li { {note} }
+                }
             }
         }
     }

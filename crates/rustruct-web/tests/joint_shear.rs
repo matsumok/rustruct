@@ -1142,15 +1142,277 @@ fn the_plan_of_case_5_draws_only_the_x_left_beam_and_no_y_joint_width() {
     }
 }
 
-/// 読めない欄か範囲の外の欄があれば、図を描かずに「—」
+/// どの数値と文字の欄も空にし、`change` で打った後の欄。梁の有無と上の柱と種類・呼び名の選択は初期値のまま
+fn emptied(change: impl FnOnce(&mut JointInputs)) -> JointInputs {
+    let mut inputs = JointInputs::default();
+    let mut fields = vec![
+        JointField::Name,
+        JointField::Column(ColumnField::Width),
+        JointField::Column(ColumnField::Depth),
+        JointField::Column(ColumnField::Fc),
+    ];
+    for direction in [Direction::X, Direction::Y] {
+        fields.push(JointField::LowerHeight(direction));
+        fields.push(JointField::UpperHeight(direction));
+    }
+    for place in JointBeamPlace::ALL {
+        for field in JointBeamField::ALL {
+            fields.push(JointField::Beam(place.direction, place.side, field));
+        }
+    }
+    for field in fields {
+        inputs.set(field, "");
+    }
+    change(&mut inputs);
+    inputs
+}
+
+/// 平面図の線の開きタグ: 柱の外形と Bj の範囲（`rect`）、梁の帯の辺（`path`）。並びは描いた順
+fn plan_shapes(html: &str) -> Vec<markup::Tag<'_>> {
+    markup::tags(section(html, "平面図（mm）"))
+        .into_iter()
+        .filter(|tag| tag.name == "rect" || tag.name == "path")
+        .collect()
+}
+
+/// `muted` の破線か
+fn dashed_muted(tag: &markup::Tag<'_>) -> bool {
+    tag.get("style")
+        .is_some_and(|style| style.contains("stroke: var(--color-muted)"))
+        && tag.get("stroke-dasharray").is_some()
+}
+
+/// `ink` の実線か
+fn solid_ink(tag: &markup::Tag<'_>) -> bool {
+    tag.get("style")
+        .is_some_and(|style| style.contains("stroke: var(--color-ink)"))
+        && tag.get("stroke-dasharray").is_none()
+}
+
+/// 梁の帯の辺（`path` の「M x y L x y」）の y
+fn path_y(tag: &markup::Tag<'_>) -> f64 {
+    let d = tag.get("d").expect("path の d");
+    let start = d
+        .trim_start_matches('M')
+        .split('L')
+        .next()
+        .expect("始まりの点");
+    start
+        .split_whitespace()
+        .nth(1)
+        .and_then(|y| y.parse().ok())
+        .unwrap_or_else(|| panic!("d「{d}」の y が読めない"))
+}
+
+/// 平面図の文字のうち、字が `text` の `text` の開きタグ
+fn plan_texts<'a>(html: &'a str, text: &str) -> Vec<markup::Tag<'a>> {
+    markup::elements(section(html, "平面図（mm）"), "text")
+        .into_iter()
+        .filter(|element| text_of(element) == text)
+        .map(|element| markup::tags(element).remove(0))
+        .collect()
+}
+
+/// 平面図の読み上げの文言
+fn plan_label(html: &str) -> String {
+    markup::tags(element(section(html, "平面図（mm）"), "figure"))[0]
+        .get("aria-label")
+        .expect("図の読み上げ")
+        .to_string()
+}
+
+/// SVG の座標の字の丸め（小数 2 桁）で、2 つの座標の差と比に生じうる差
+const SVG_ROUNDING: f64 = 0.02;
+
+/// 仮の寸法の注記
+const PROVISIONAL_NOTE: &str = "破線は仮の寸法（柱 900×900、梁の幅 600）";
+
+/// 空の入力: 仮の寸法（柱 900×900、梁の幅 600、ずれ 0）の柱と 4 本の梁を `muted` の破線で描き、注記に仮の寸法。
+/// 寸法の字は「—」で、Bj は描かない。読み上げにも仮の寸法の所を書く
 #[test]
-fn the_plan_is_not_drawn_while_a_field_is_unreadable() {
+fn an_empty_input_draws_the_column_and_four_beams_at_provisional_sizes_dashed() {
+    let html = page(emptied(|_| {}));
+    let shapes = plan_shapes(&html);
+    let [column] = shapes
+        .iter()
+        .filter(|tag| tag.name == "rect")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("rect は柱の外形の 1 つだけ: {}", shapes.len());
+    };
+    assert!(dashed_muted(column), "{:?}", column.attributes);
+    let side: f64 = column
+        .get("width")
+        .and_then(|w| w.parse().ok())
+        .expect("幅");
+    let tall: f64 = column
+        .get("height")
+        .and_then(|h| h.parse().ok())
+        .expect("高さ");
+    assert!(
+        (side - tall).abs() <= SVG_ROUNDING,
+        "柱は 900×900: {side} {tall}"
+    );
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    assert_eq!(bands.len(), 8, "4 本の梁の帯の 2 辺");
+    assert!(bands.iter().all(|tag| dashed_muted(tag)));
+    let width = (path_y(bands[0]) - path_y(bands[1])).abs();
+    assert!(
+        (width - tall * 600.0 / 900.0).abs() <= SVG_ROUNDING,
+        "梁の幅 600、柱 900: {width} {tall}"
+    );
+    let column_centre = column
+        .get("y")
+        .and_then(|y| y.parse::<f64>().ok())
+        .expect("y")
+        + tall / 2.0;
+    let band_centre = (path_y(bands[0]) + path_y(bands[1])) / 2.0;
+    assert!(
+        (band_centre - column_centre).abs() <= SVG_ROUNDING,
+        "ずれ 0 で梁心は柱心: {band_centre} {column_centre}"
+    );
+    let text = plan_text(&html);
+    for line in ["X 左", "X 右", "Y 左", "Y 右", "—×—", "柱 —×—"] {
+        assert!(text.contains(line), "「{line}」が無い: {text}");
+    }
+    for value in ["900", "600", "Bj"] {
+        assert!(!text.contains(value), "「{value}」がある: {text}");
+    }
+    assert!(
+        text_of(section(&html, "平面図（mm）")).contains(PROVISIONAL_NOTE),
+        "{html}"
+    );
+    let label = plan_label(&html);
+    assert!(label.contains("柱 —×—（仮の寸法）"), "{label}");
+    assert!(label.contains("X 左 —×—（仮の寸法）"), "{label}");
+}
+
+/// 一部の欄だけ入れた入力: 入れた柱（1000×800）と、b を入れてずれが空（0）の X の左の梁は `ink` の実線で入れた
+/// 寸法の字。b の空いた梁と、ずれの読めない Y の右の梁は破線で、その寸法の字は「—」
+#[test]
+fn entered_sizes_are_drawn_solid_and_the_provisional_ones_dashed() {
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Column(ColumnField::Width), "1000");
+        inputs.set(JointField::Column(ColumnField::Depth), "800");
+        inputs.set(
+            JointField::Beam(Direction::X, Side::Left, JointBeamField::Width),
+            "500",
+        );
+        inputs.set(
+            JointField::Beam(Direction::Y, Side::Right, JointBeamField::Width),
+            "400",
+        );
+        inputs.set(
+            JointField::Beam(Direction::Y, Side::Right, JointBeamField::Offset),
+            "x",
+        );
+    }));
+    let shapes = plan_shapes(&html);
+    let column = shapes.iter().find(|tag| tag.name == "rect").expect("柱");
+    assert!(solid_ink(column), "{:?}", column.attributes);
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    let solid: Vec<bool> = bands.iter().map(|tag| solid_ink(tag)).collect();
+    let dashed: Vec<bool> = bands.iter().map(|tag| dashed_muted(tag)).collect();
+    // X 左、X 右、Y 左、Y 右の順に 2 辺ずつ
+    assert_eq!(
+        solid,
+        [true, true, false, false, false, false, false, false]
+    );
+    assert_eq!(dashed, [false, false, true, true, true, true, true, true]);
+    let text = plan_text(&html);
+    for line in ["柱 1000×800", "500×—", "400×—", "ずれ —"] {
+        assert!(text.contains(line), "「{line}」が無い: {text}");
+    }
+    assert!(
+        text_of(section(&html, "平面図（mm）")).contains(PROVISIONAL_NOTE),
+        "{html}"
+    );
+    let label = plan_label(&html);
+    assert!(label.contains("柱 1000×800。"), "{label}");
+    assert!(label.contains("X 左 500×—、"), "{label}");
+    assert!(label.contains("Y 右 400×— ずれ —（仮の寸法）"), "{label}");
+}
+
+/// 「無し」の梁は帯を描かず、その側に「無し」（梁の文字と同じ大きさの `muted`）。案 5（X の左の梁だけ）と、空の
+/// 入力で X の右の梁を「無し」にしたもの。読み上げにも「無し」の梁を書く
+#[test]
+fn an_absent_beam_draws_no_band_and_writes_absent_on_its_side() {
+    let html = page(fields_of(&case_5()));
+    let bands = plan_shapes(&html)
+        .into_iter()
+        .filter(|tag| tag.name == "path")
+        .count();
+    assert_eq!(bands, 2, "X の左の梁の帯の 2 辺だけ");
+    let absent = plan_texts(&html, "無し");
+    assert_eq!(absent.len(), 3);
+    let beam = &plan_texts(&html, "X 左 NOSLAB")[0];
+    for tag in &absent {
+        let style = tag.get("style").expect("文字の色");
+        assert!(style.contains("fill: var(--color-muted)"), "{style}");
+        assert_eq!(tag.get("font-size"), beam.get("font-size"));
+    }
+    let label = plan_label(&html);
+    for place in ["X 右 無し", "Y 左 無し", "Y 右 無し"] {
+        assert!(label.contains(place), "「{place}」が無い: {label}");
+    }
+    assert!(
+        !text_of(section(&html, "平面図（mm）")).contains(PROVISIONAL_NOTE),
+        "{html}"
+    );
+
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Presence(Direction::X, Side::Right), "N")
+    }));
+    let bands = plan_shapes(&html)
+        .into_iter()
+        .filter(|tag| tag.name == "path")
+        .count();
+    assert_eq!(bands, 6);
+    assert_eq!(plan_texts(&html, "無し").len(), 1);
+    assert!(plan_label(&html).contains("X 右 無し"));
+}
+
+/// 範囲の外の欄があれば、その寸法は仮の値の破線で描き、Bj の範囲は描かない（柱の b が 0。結果は出さない）
+#[test]
+fn a_size_out_of_range_is_drawn_provisional_without_the_joint_widths() {
     let html = page(inputs_of(&case_1(), |inputs| {
         inputs.set(JointField::Column(ColumnField::Width), "0")
     }));
-    let plan = section(&html, "平面図（mm）");
-    assert!(!plan.contains("<svg"), "{plan}");
-    assert!(text_of(plan).contains('—'), "{plan}");
+    assert_eq!(result_rows(&html), ["X——", "Y——"]);
+    let shapes = plan_shapes(&html);
+    let rects: Vec<_> = shapes.iter().filter(|tag| tag.name == "rect").collect();
+    assert_eq!(rects.len(), 1, "柱の外形だけで、Bj の範囲は無い");
+    assert!(dashed_muted(rects[0]));
+    assert!(
+        shapes
+            .iter()
+            .filter(|tag| tag.name == "path")
+            .all(|tag| solid_ink(tag)),
+        "梁は入れた寸法"
+    );
+    let text = plan_text(&html);
+    assert!(text.contains("柱 —×900"), "{text}");
+    assert!(!text.contains("Bj"), "{text}");
+}
+
+/// 結果が出る入力は今のまま: 柱と梁は `ink` の実線、Bj の範囲は `muted` の破線で、仮の寸法の注記は無い
+#[test]
+fn a_checked_input_draws_entered_lines_and_no_provisional_note() {
+    let html = render_path(PATH);
+    let shapes = plan_shapes(&html);
+    let rects: Vec<_> = shapes.iter().filter(|tag| tag.name == "rect").collect();
+    assert_eq!(rects.len(), 3, "X と Y の Bj の範囲と柱");
+    assert!(rects[..2].iter().all(|tag| dashed_muted(tag)));
+    assert!(solid_ink(rects[2]));
+    assert!(
+        shapes
+            .iter()
+            .filter(|tag| tag.name == "path")
+            .all(|tag| solid_ink(tag))
+    );
+    let plan = text_of(section(&html, "平面図（mm）"));
+    assert!(!plan.contains(PROVISIONAL_NOTE), "{plan}");
+    assert!(plan.contains("破線は Bj の範囲"), "{plan}");
 }
 
 // 柱の Fc の逆算（Issue #304）。候補と「満たす」は計算核の `invert`（「満たす」は `judge` の上限 = 目標値）のまま。

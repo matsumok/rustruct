@@ -18,9 +18,9 @@ use rustruct_calc::joint_shear::{
 use rustruct_types::joint_shear::{CheckedBeam, CheckedJoint, ColumnField, Direction, Side};
 use rustruct_types::report::{Expr, Row, Stage, Step, Symbol};
 
-use super::figure::PlanFigure;
+use super::figure::{PlanDrawing, PlanFigure};
 use super::{
-    JointBeamField, JointField, JointInputs, JointOutcome, PLAN_NOTES, direction_name, ratio_text,
+    JointBeamField, JointField, JointInputs, JointOutcome, direction_name, ratio_text,
     result_notes, result_row, side_name,
 };
 use crate::beam_shear::{main_bars_text, slab_bars_text};
@@ -133,7 +133,7 @@ pub(super) fn ReportBody(outcome: JointOutcome, inputs: JointInputs, created: St
             }
         }
         InputPart {
-            figure: PlanFigure::within(evaluation.plan(), REPORT_PLAN_HEIGHT),
+            figure: PlanFigure::within(&PlanDrawing::of_core(evaluation.plan()), REPORT_PLAN_HEIGHT),
             column: column_rows(&inputs),
             heights: height_rows(joint, &inputs),
             coefficients: coefficient_rows(evaluation),
@@ -398,7 +398,7 @@ fn InputPart(
                         dangerous_inner_html: chart::svg(&figure.scene),
                     }
                     Notes {
-                        for note in PLAN_NOTES {
+                        for note in figure.notes {
                             li { {note} }
                         }
                     }

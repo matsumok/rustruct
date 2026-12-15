@@ -7,18 +7,29 @@
 //! 外形の下に描く。梁の文字は帯の脇の、ほかの梁の帯と文字にかからない側（柱の周りの 4 つの隅を 1 本ずつ使う）に
 //! 置く。柱の b×D と Bj は図の下に行で書く。線と文字の大きさは継手の姿図と同じ部品（`crate::figure`）。
 //! 縮尺は 1 単位の幅と渡した高さの両方に入る最大の値で、大きさは中身なり。
+//!
+//! 計算核の結果が無い（読めない欄か範囲の外の欄がある）ときも、確かめる前の入力から図を描く（Issue #326）。柱の
+//! b・D、梁の b、ずれのうち読めない欄と範囲の外の欄は仮の寸法（[`PROVISIONAL_COLUMN`]、[`PROVISIONAL_BEAM_WIDTH`]、
+//! ずれ 0）で描き、仮の寸法で描いた柱の外形と梁の帯は `muted` の破線、その寸法の字は「—」。Bj の範囲は計算核の
+//! 配置があるときだけ描く。「無し」の梁は帯を描かず、その側に「無し」を `muted` で書く。
 
 use charta::{Anchor, Font, Item, Paint, Pt, Scene, Stroke};
-use rustruct_calc::joint_shear::{BJ, Plan, PlanBeam, Rect, rounding};
+use rustruct_calc::joint_shear::{BJ, Interval, Plan, PlanBeam, Rect, rounding};
 use rustruct_types::joint_shear::{Direction, Side};
+use rustruct_types::quantity::Length;
 
-use super::direction_name;
+use super::{JointBeamPlace, direction_name};
 use crate::COLUMN_WIDTH;
 use crate::figure::{TEXT_SIZE, THICK, THIN, bounds, largest_scale};
 use crate::number::trimmed_number;
+use crate::table::NO_VALUE;
 
-/// Bj の範囲の破線の模様（線と隙間）。継手の姿図の隠れ線と同じ
-const RANGE_DASH: [f64; 2] = [3.0, 2.0];
+/// Bj の範囲と仮の寸法の線の破線の模様（線と隙間）。継手の姿図の隠れ線と同じ
+const DASH: [f64; 2] = [3.0, 2.0];
+/// 仮の寸法: 柱の b と D（mm）
+const PROVISIONAL_COLUMN: f64 = 900.0;
+/// 仮の寸法: 梁の幅 b（mm）
+const PROVISIONAL_BEAM_WIDTH: f64 = 600.0;
 /// 文字の行の送り
 const LINE_HEIGHT: f64 = TEXT_SIZE + 3.0;
 /// 線と文字の間
@@ -28,22 +39,165 @@ const LINES_GAP: f64 = 8.0;
 /// 1 行の中の言葉と数の間、下の行の言葉の列と数の列の間
 const SEGMENT_GAP: f64 = 4.0;
 
-/// 接合部の平面図。図の名（「平面図（mm）」）と注記はページが置く
+/// 接合部の平面図。図の名（「平面図（mm）」）はページが置き、注記は [`Self::notes`] の箇条
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlanFigure {
-    /// 読み上げの文言。柱の b×D、梁ごとの位置・名称・b×D・ずれ、方向ごとの Bj
+    /// 読み上げの文言。柱の b×D、梁ごとの位置・名称・b×D・ずれか「無し」、方向ごとの Bj。仮の寸法で描いた柱と梁には
+    /// 「（仮の寸法）」
     pub label: String,
     /// 図。色は役割名で、SVG にするのはページ
     pub scene: Scene,
+    /// 図の下の注記。Bj の範囲の破線は描いたときだけ、仮の寸法の破線は仮の寸法で描いたときだけ
+    pub notes: Vec<String>,
 }
 
 impl PlanFigure {
     /// 高さが `height` 以下の平面図。縮尺は、1 単位の幅と `height` の高さの両方に入る最大の値
-    pub(crate) fn within(plan: &Plan, height: f64) -> Self {
+    pub(crate) fn within(drawing: &PlanDrawing, height: f64) -> Self {
         Self {
-            label: label(plan),
-            scene: fitted(plan, height),
+            label: label(drawing),
+            scene: fitted(drawing, height),
+            notes: notes(drawing),
         }
+    }
+}
+
+/// 平面図に描くもの: 柱と梁と Bj の範囲の配置と、欄が読めないか範囲の外の寸法
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlanDrawing {
+    /// 配置。計算核の配置か、確かめる前の入力から仮の寸法を入れて作った配置（Bj の範囲は無い）
+    plan: Plan,
+    /// 柱の b が読めないか範囲の外で、仮の寸法で描いたか
+    column_b_unread: bool,
+    /// 柱の D が読めないか範囲の外で、仮の寸法で描いたか
+    column_depth_unread: bool,
+    /// 梁ごとの読めない寸法。並びは `plan.beams` と同じ
+    beams_unread: Vec<UnreadBeam>,
+}
+
+/// 梁 1 本の、欄が読めないか範囲の外の寸法。どれも字は「—」
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct UnreadBeam {
+    /// 梁の幅。仮の寸法で帯を描く
+    b: bool,
+    /// 梁せい。図に描かない
+    depth: bool,
+    /// ずれ。仮の寸法（0）で帯を描く
+    offset: bool,
+}
+
+impl UnreadBeam {
+    /// 帯を仮の寸法で描くか（幅かずれが仮）
+    fn band_is_provisional(self) -> bool {
+        self.b || self.offset
+    }
+}
+
+/// 確かめる前の入力の、「あり」の梁 1 本の図に描く値。寸法の `None` は欄が読めないか範囲の外
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchBeam {
+    pub direction: Direction,
+    pub side: Side,
+    /// 名称（梁の符号）
+    pub name: String,
+    pub b: Option<Length>,
+    pub depth: Option<Length>,
+    pub offset: Option<Length>,
+}
+
+impl PlanDrawing {
+    /// 計算核の配置。どの寸法も入れた値
+    pub(crate) fn of_core(plan: &Plan) -> Self {
+        Self {
+            plan: plan.clone(),
+            column_b_unread: false,
+            column_depth_unread: false,
+            beams_unread: vec![UnreadBeam::default(); plan.beams.len()],
+        }
+    }
+
+    /// 確かめる前の入力の柱の b・D と「あり」の梁から。`None` の寸法は仮の寸法（柱の b・D は
+    /// [`PROVISIONAL_COLUMN`]、梁の幅は [`PROVISIONAL_BEAM_WIDTH`]、ずれは 0）で、配置の決まりは計算核の配置と同じ
+    /// （梁心は柱心からずれだけ動き、帯は柱の面から外へ）。Bj の範囲は描かない
+    pub(crate) fn sketched(
+        column_b: Option<Length>,
+        column_depth: Option<Length>,
+        beams: Vec<SketchBeam>,
+    ) -> Self {
+        let mm = |value: Option<Length>, provisional: f64| value.map_or(provisional, Length::as_mm);
+        let b = mm(column_b, PROVISIONAL_COLUMN);
+        let depth = mm(column_depth, PROVISIONAL_COLUMN);
+        let around = |centre: f64, width: f64| Interval {
+            from: Length::mm(centre - width / 2.0),
+            to: Length::mm(centre + width / 2.0),
+        };
+        let beams_unread = beams
+            .iter()
+            .map(|beam| UnreadBeam {
+                b: beam.b.is_none(),
+                depth: beam.depth.is_none(),
+                offset: beam.offset.is_none(),
+            })
+            .collect();
+        let beams = beams
+            .into_iter()
+            .map(|beam| {
+                let half_column_depth = match beam.direction {
+                    Direction::X => b,
+                    Direction::Y => depth,
+                } / 2.0;
+                let offset = beam.offset.unwrap_or(Length::mm(0.0));
+                let width = mm(beam.b, PROVISIONAL_BEAM_WIDTH);
+                PlanBeam {
+                    direction: beam.direction,
+                    side: beam.side,
+                    name: beam.name,
+                    b: Length::mm(width),
+                    depth: beam.depth.unwrap_or(Length::mm(0.0)),
+                    offset,
+                    band: around(offset.as_mm(), width),
+                    face: Length::mm(match beam.side {
+                        Side::Left => -half_column_depth,
+                        Side::Right => half_column_depth,
+                    }),
+                }
+            })
+            .collect();
+        Self {
+            plan: Plan {
+                column: Rect {
+                    x: around(0.0, b),
+                    y: around(0.0, depth),
+                },
+                beams,
+                joint_widths: Vec::new(),
+            },
+            column_b_unread: column_b.is_none(),
+            column_depth_unread: column_depth.is_none(),
+            beams_unread,
+        }
+    }
+
+    /// 柱の外形を仮の寸法で描くか
+    fn column_is_provisional(&self) -> bool {
+        self.column_b_unread || self.column_depth_unread
+    }
+
+    /// 仮の寸法で描いた柱か梁の帯があるか
+    fn draws_provisional(&self) -> bool {
+        self.column_is_provisional()
+            || self
+                .beams_unread
+                .iter()
+                .any(|unread| unread.band_is_provisional())
+    }
+
+    /// 梁と、その読めない寸法
+    fn beams(&self) -> impl Iterator<Item = (&PlanBeam, UnreadBeam)> {
+        self.plan
+            .beams
+            .iter()
+            .zip(self.beams_unread.iter().copied())
     }
 }
 
@@ -53,18 +207,36 @@ fn number(mm: f64) -> String {
     trimmed_number(rounding::PLAN_DIMENSION, mm).replace(',', "")
 }
 
-/// 「900×900」
-fn size(b: f64, depth: f64) -> String {
-    format!("{}×{}", number(b), number(depth))
+/// 寸法の字。欄が読めないか範囲の外（`unread`）なら、仮の値を入れた値に見せないよう「—」
+fn dimension(mm: f64, unread: bool) -> String {
+    if unread {
+        NO_VALUE.to_string()
+    } else {
+        number(mm)
+    }
+}
+
+/// 「900×900」。読めない寸法は「—」（「—×900」）
+fn size(b: f64, depth: f64, [b_unread, depth_unread]: [bool; 2]) -> String {
+    format!(
+        "{}×{}",
+        dimension(b, b_unread),
+        dimension(depth, depth_unread)
+    )
+}
+
+/// 梁の位置「X 左」
+fn place_name(direction: Direction, side: Side) -> String {
+    let side = match side {
+        Side::Left => "左",
+        Side::Right => "右",
+    };
+    format!("{} {side}", direction_name(direction))
 }
 
 /// 梁の位置と名称「X 左 A」。名称が空なら位置だけ
 fn heading(beam: &PlanBeam) -> String {
-    let side = match beam.side {
-        Side::Left => "左",
-        Side::Right => "右",
-    };
-    let place = format!("{} {side}", direction_name(beam.direction));
+    let place = place_name(beam.direction, beam.side);
     if beam.name.is_empty() {
         place
     } else {
@@ -104,26 +276,41 @@ fn line_width(line: &Line) -> f64 {
         + gaps
 }
 
-/// 梁の文字の行: 位置と名称、b×D、ずれが 0 でなければ「ずれ 100」
-fn beam_lines(beam: &PlanBeam) -> Vec<Line> {
+/// 梁の文字の行: 位置と名称、b×D、ずれが 0 でなければ「ずれ 100」。読めない寸法は「—」で、ずれが読めなければ
+/// 「ずれ —」
+fn beam_lines(beam: &PlanBeam, unread: UnreadBeam) -> Vec<Line> {
     let mut lines = vec![
         vec![words(heading(beam))],
-        vec![digits(size(beam.b.as_mm(), beam.depth.as_mm()))],
+        vec![digits(size(
+            beam.b.as_mm(),
+            beam.depth.as_mm(),
+            [unread.b, unread.depth],
+        ))],
     ];
     let offset = beam.offset.as_mm();
-    if offset != 0.0 {
-        lines.push(vec![words("ずれ"), digits(number(offset))]);
+    if unread.offset || offset != 0.0 {
+        lines.push(vec![
+            words("ずれ"),
+            digits(dimension(offset, unread.offset)),
+        ]);
     }
     lines
 }
 
-/// 図の下の行の言葉と数: 柱「柱」「900×900」と、梁のある方向ごとの「X 方向 Bj」「700」
-fn summary_rows(plan: &Plan) -> Vec<(String, String)> {
-    let Rect { x, y } = plan.column;
-    let column = (
-        "柱".to_string(),
-        size(x.to.as_mm() - x.from.as_mm(), y.to.as_mm() - y.from.as_mm()),
-    );
+/// 柱の b×D の字。読めない寸法は「—」
+fn column_size(drawing: &PlanDrawing) -> String {
+    let Rect { x, y } = drawing.plan.column;
+    size(
+        x.to.as_mm() - x.from.as_mm(),
+        y.to.as_mm() - y.from.as_mm(),
+        [drawing.column_b_unread, drawing.column_depth_unread],
+    )
+}
+
+/// 図の下の行の言葉と数: 柱「柱」「900×900」と、Bj の範囲のある方向ごとの「X 方向 Bj」「700」
+fn summary_rows(drawing: &PlanDrawing) -> Vec<(String, String)> {
+    let plan = &drawing.plan;
+    let column = ("柱".to_string(), column_size(drawing));
     let widths = plan.joint_widths.iter().map(|width| {
         (
             format!("{} 方向 {BJ}", direction_name(width.direction)),
@@ -133,27 +320,48 @@ fn summary_rows(plan: &Plan) -> Vec<(String, String)> {
     std::iter::once(column).chain(widths).collect()
 }
 
-/// 読み上げの文言。「平面図。柱 900×900。X 左 A 500×800、…。X 方向 Bj 700、Y 方向 Bj 675」
-fn label(plan: &Plan) -> String {
-    let beams: Vec<String> = plan
-        .beams
+/// 仮の寸法で描いた柱と梁の、読み上げの文言の後ろに足す字
+const PROVISIONAL_LABEL: &str = "（仮の寸法）";
+
+/// 読み上げの文言。「平面図。柱 900×900。X 左 A 500×800、X 右 無し、…。X 方向 Bj 700」。梁は切り替えの並び
+/// （X 左、X 右、Y 左、Y 右）で、「無し」の梁は位置と「無し」。仮の寸法で描いた柱と梁は後ろに「（仮の寸法）」
+fn label(drawing: &PlanDrawing) -> String {
+    let provisional = |text: String, is_provisional: bool| {
+        if is_provisional {
+            text + PROVISIONAL_LABEL
+        } else {
+            text
+        }
+    };
+    let beams: Vec<String> = JointBeamPlace::ALL
         .iter()
-        .map(|beam| {
-            beam_lines(beam)
-                .iter()
-                .map(line_text)
-                .collect::<Vec<_>>()
-                .join(" ")
+        .map(|place| {
+            match drawing
+                .beams()
+                .find(|(beam, _)| beam.direction == place.direction && beam.side == place.side)
+            {
+                Some((beam, unread)) => provisional(
+                    beam_lines(beam, unread)
+                        .iter()
+                        .map(line_text)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    unread.band_is_provisional(),
+                ),
+                None => format!("{} {ABSENT}", place_name(place.direction, place.side)),
+            }
         })
         .collect();
-    let mut summary = summary_rows(plan)
+    let mut summary = summary_rows(drawing)
         .into_iter()
         .map(|(words, number)| format!("{words} {number}"));
     let mut parts = vec!["平面図".to_string()];
-    parts.extend(summary.next());
-    if !beams.is_empty() {
-        parts.push(beams.join("、"));
-    }
+    parts.extend(
+        summary
+            .next()
+            .map(|column| provisional(column, drawing.column_is_provisional())),
+    );
+    parts.push(beams.join("、"));
     let widths: Vec<String> = summary.collect();
     if !widths.is_empty() {
         parts.push(widths.join("、"));
@@ -230,13 +438,30 @@ fn summary_items(rows: Vec<(String, String)>, x: f64, top: f64) -> Vec<Item> {
         .collect()
 }
 
+/// 図の下の注記。寸法の読み方、Bj の範囲の破線（描いたときだけ）、仮の寸法の破線（仮の寸法で描いたときだけ）、梁の長さ
+fn notes(drawing: &PlanDrawing) -> Vec<String> {
+    let mut notes = vec!["柱と梁の寸法は b×D".to_string()];
+    if !drawing.plan.joint_widths.is_empty() {
+        notes.push("破線は Bj の範囲。X 方向は上下、Y 方向は左右の破線の間".to_string());
+    }
+    if drawing.draws_provisional() {
+        notes.push(format!(
+            "破線は仮の寸法（柱 {column}×{column}、梁の幅 {beam}）",
+            column = number(PROVISIONAL_COLUMN),
+            beam = number(PROVISIONAL_BEAM_WIDTH),
+        ));
+    }
+    notes.push("梁の長さは実際の長さでない".to_string());
+    notes
+}
+
 /// 梁の帯の長さ（図の単位）。X 方向の梁の文字の幅と Y 方向の梁の文字の高さのどれもが、帯の脇に柱の面から
 /// [`TEXT_GAP`] 空けて入る長さ
-fn band_length(plan: &Plan) -> f64 {
-    plan.beams
-        .iter()
-        .map(|beam| {
-            let [width, height] = block_size(&beam_lines(beam));
+fn band_length(drawing: &PlanDrawing) -> f64 {
+    drawing
+        .beams()
+        .map(|(beam, unread)| {
+            let [width, height] = block_size(&beam_lines(beam, unread));
             match beam.direction {
                 Direction::X => width,
                 Direction::Y => height,
@@ -259,9 +484,9 @@ fn rect(Rect { x, y }: Rect, scale: f64, stroke: Stroke) -> Item {
 }
 
 /// 梁の帯の 2 辺と文字。図の点は、帯の向きの座標と直交の座標（どちらも計算核の向き）から作る。帯は柱の面から
-/// `length` 外へ。文字は、X の左の梁は帯の下、右の梁は帯の上、Y の左の梁（柱の下）は帯の右、右の梁（柱の上）は
-/// 帯の左に、帯の外の端に寄せて置く
-fn beam_items(beam: &PlanBeam, scale: f64, length: f64) -> Vec<Item> {
+/// `length` 外へ、仮の寸法なら `muted` の破線。文字は、X の左の梁は帯の下、右の梁は帯の上、Y の左の梁（柱の下）は
+/// 帯の右、右の梁（柱の上）は帯の左に、帯の外の端に寄せて置く
+fn beam_items(beam: &PlanBeam, unread: UnreadBeam, scale: f64, length: f64) -> Vec<Item> {
     let outward = match beam.side {
         Side::Left => -1.0,
         Side::Right => 1.0,
@@ -280,10 +505,14 @@ fn beam_items(beam: &PlanBeam, scale: f64, length: f64) -> Vec<Item> {
             subpaths: vec![vec![point(face, across), point(end, across)]],
             closed: false,
             fill: None,
-            stroke: Some(Stroke::new("ink", THIN)),
+            stroke: Some(if unread.band_is_provisional() {
+                Stroke::dashed("muted", THIN, &DASH)
+            } else {
+                Stroke::new("ink", THIN)
+            }),
         })
         .into();
-    let lines = beam_lines(beam);
+    let lines = beam_lines(beam, unread);
     let [_, height] = block_size(&lines);
     let text = match (beam.direction, beam.side) {
         (Direction::X, Side::Left) => block(lines, end, -low + TEXT_GAP, Anchor::Start),
@@ -295,33 +524,72 @@ fn beam_items(beam: &PlanBeam, scale: f64, length: f64) -> Vec<Item> {
     items
 }
 
+/// 「無し」の梁の側に書く字
+const ABSENT: &str = "無し";
+
+/// 「無し」の梁の側の「無し」。梁の文字と同じ大きさの `muted` で、柱の面から [`TEXT_GAP`] 外の、柱心の線の上
+/// （X の左は面の左、右は面の右、Y の左は面の下、右は面の上）
+fn absent_item(direction: Direction, side: Side, column: Rect, scale: f64) -> Item {
+    let Rect { x, y } = column;
+    let gap = TEXT_GAP + TEXT_SIZE / 2.0;
+    let (x, y, anchor) = match (direction, side) {
+        (Direction::X, Side::Left) => (x.from.as_mm() * scale - TEXT_GAP, 0.0, Anchor::End),
+        (Direction::X, Side::Right) => (x.to.as_mm() * scale + TEXT_GAP, 0.0, Anchor::Start),
+        (Direction::Y, Side::Left) => (0.0, -y.from.as_mm() * scale + gap, Anchor::Middle),
+        (Direction::Y, Side::Right) => (0.0, -y.to.as_mm() * scale - gap, Anchor::Middle),
+    };
+    Item::Text {
+        x,
+        y,
+        text: ABSENT.to_string(),
+        size: TEXT_SIZE,
+        font: Font::Sans,
+        fill: Paint::role("muted"),
+        anchor,
+        rotate: 0.0,
+        halo: None,
+    }
+}
+
 /// 縮尺 `scale` で描いた図。原点は柱心。下に柱と Bj の行
-fn drawn(plan: &Plan, scale: f64) -> Vec<Item> {
-    let length = band_length(plan);
+fn drawn(drawing: &PlanDrawing, scale: f64) -> Vec<Item> {
+    let plan = &drawing.plan;
+    let length = band_length(drawing);
     let mut items: Vec<Item> = plan
         .joint_widths
         .iter()
-        .map(|width| {
-            rect(
-                width.rect,
-                scale,
-                Stroke::dashed("muted", THIN, &RANGE_DASH),
-            )
-        })
+        .map(|width| rect(width.rect, scale, Stroke::dashed("muted", THIN, &DASH)))
         .collect();
-    items.push(rect(plan.column, scale, Stroke::new("ink", THICK)));
-    for beam in &plan.beams {
-        items.extend(beam_items(beam, scale, length));
+    items.push(rect(
+        plan.column,
+        scale,
+        if drawing.column_is_provisional() {
+            Stroke::dashed("muted", THICK, &DASH)
+        } else {
+            Stroke::new("ink", THICK)
+        },
+    ));
+    for (beam, unread) in drawing.beams() {
+        items.extend(beam_items(beam, unread, scale, length));
+    }
+    for place in JointBeamPlace::ALL {
+        if plan.beam(place.direction, place.side).is_none() {
+            items.push(absent_item(place.direction, place.side, plan.column, scale));
+        }
     }
     let [lo, hi] = bounds(&items);
-    items.extend(summary_items(summary_rows(plan), lo[0], hi[1] + LINES_GAP));
+    items.extend(summary_items(
+        summary_rows(drawing),
+        lo[0],
+        hi[1] + LINES_GAP,
+    ));
     items
 }
 
 /// 1 単位の幅と高さ `height` に入る最大の縮尺で描いた図。大きさは中身なり
-fn fitted(plan: &Plan, height: f64) -> Scene {
+fn fitted(drawing: &PlanDrawing, height: f64) -> Scene {
     let size = |scale: f64| {
-        let [lo, hi] = bounds(&drawn(plan, scale));
+        let [lo, hi] = bounds(&drawn(drawing, scale));
         ([hi[0] - lo[0], hi[1] - lo[1]], lo)
     };
     let fits = |scale: f64| {
@@ -332,7 +600,7 @@ fn fitted(plan: &Plan, height: f64) -> Scene {
     let ([width, tall], lo) = size(scale);
     let mut scene = Scene::new(width, tall);
     let mut inner = Scene::new(width, tall);
-    inner.items = drawn(plan, scale);
+    inner.items = drawn(drawing, scale);
     scene.place(inner, [-lo[0], -lo[1]]);
     scene
 }
