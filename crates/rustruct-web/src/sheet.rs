@@ -206,7 +206,8 @@ pub(crate) fn SheetValue(label: String, value: String) -> Element {
 /// 押されているものをもう一度押しても外さない（いつも 1 つが押されている）。キーボードのフォーカスは
 /// `ink` の内枠（押されて `ink` で塗ったものは `paper`）。外に描く既定の輪は器の `overflow-hidden` に切られ、
 /// 塗ったものの上では見えない。`marks` は `names` と同じ順の印（[`SwitchMark`]。足りない所は印なし）で、印の
-/// あるものは名前と印を `space-1` 空けて並べる
+/// あるものは名前と印を `space-1` 空けて並べる。読み上げでは名前と語と文言の間に「、」を挟む（見せない区切り。
+/// 字をつないでも「Y 右、直す欄がある」と区切れる）
 #[component]
 pub(crate) fn Switch(
     label: &'static str,
@@ -237,11 +238,12 @@ pub(crate) fn Switch(
                             span { class: "inline-flex items-center gap-1",
                                 span { class: if symbols { "font-mono text-num" } else { "text-body" }, {name} }
                                 if let Some(note) = mark.note {
+                                    span { class: "sr-only", "、" }
                                     span { class: "text-label text-muted group-aria-pressed:text-paper", {note} }
                                 }
                                 if let Some(spoken) = mark.ng {
                                     span { class: "size-2 rounded-full bg-ng", "aria-hidden": "true" }
-                                    span { class: "sr-only", {spoken} }
+                                    span { class: "sr-only", "、{spoken}" }
                                 }
                             }
                         },

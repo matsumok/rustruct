@@ -804,7 +804,7 @@ fn beam_group(html: &str) -> &str {
     section(html, "梁")
 }
 
-/// 梁の組の切り替えのボタンの、文字（読み上げの文言を含む）と押されているか。並びの順
+/// 梁の組の切り替えのボタンの、文字（読み上げの文言と区切りの「、」を含む）と押されているか。並びの順
 fn beam_switch(html: &str) -> Vec<(String, bool)> {
     let group = beam_group(html);
     let at = group
@@ -955,7 +955,7 @@ fn an_absent_beam_shows_only_its_presence_and_keeps_its_values() {
     assert_eq!(
         beam_switch(&absent),
         [
-            ("X 左無し".to_string(), true),
+            ("X 左、無し".to_string(), true),
             ("X 右".to_string(), false),
             ("Y 左".to_string(), false),
             ("Y 右".to_string(), false),
@@ -993,7 +993,7 @@ fn a_reason_in_a_beam_not_pressed_marks_its_switch() {
             ("X 左".to_string(), true),
             ("X 右".to_string(), false),
             ("Y 左".to_string(), false),
-            ("Y 右直す欄がある".to_string(), false),
+            ("Y 右、直す欄がある".to_string(), false),
         ]
     );
     assert!(
@@ -1016,10 +1016,10 @@ fn a_reason_in_a_beam_not_pressed_marks_its_switch() {
     assert_eq!(
         beam_switch(&render_path_with(PATH, (no_beam, y_right))),
         [
-            ("X 左無し直す欄がある".to_string(), false),
-            ("X 右無し".to_string(), false),
-            ("Y 左無し".to_string(), false),
-            ("Y 右無し".to_string(), true),
+            ("X 左、無し、直す欄がある".to_string(), false),
+            ("X 右、無し".to_string(), false),
+            ("Y 左、無し".to_string(), false),
+            ("Y 右、無し".to_string(), true),
         ]
     );
 }
@@ -1044,9 +1044,9 @@ fn copying_to_the_pressed_beam_makes_it_present() {
     assert_eq!(
         beam_switch(&html),
         [
-            ("X 左無し".to_string(), false),
-            ("X 右無し".to_string(), false),
-            ("Y 左無し".to_string(), false),
+            ("X 左、無し".to_string(), false),
+            ("X 右、無し".to_string(), false),
+            ("Y 左、無し".to_string(), false),
             ("Y 右".to_string(), true),
         ]
     );
