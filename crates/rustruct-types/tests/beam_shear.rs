@@ -563,3 +563,115 @@ fn deformed_stirrups_reject_an_ulbon_u13() {
         one(Field::StirrupDesignation, Reason::NotInBarTable)
     );
 }
+
+/// 曲げの欄の組を A から替えて確かめ、組の理由と梁の理由を返す
+fn flexure_and_beam_reasons(
+    change: impl FnOnce(&mut BeamInput),
+) -> (Vec<InvalidInput>, Vec<InvalidInput>) {
+    let mut input = input_a();
+    change(&mut input);
+    let group = input.flexure().check().expect_err("組に範囲の外の欄がある");
+    let beam = input.check().expect_err("梁に範囲の外の欄がある");
+    (group, beam)
+}
+
+/// 曲げの欄の組の確かめは、梁の確かめと同じ欄・同じ理由を返す: dt1上 = D/2、上端 1 段目 0、スラブ筋の間隔 0、
+/// sd = D、主筋 SPR785
+#[test]
+fn flexure_group_gives_the_beam_reasons() {
+    let cases: [(Change, Field, Reason); 5] = [
+        (
+            |i| i.main_bars.dt1_top = Length::mm(400.0),
+            Field::Dt1Top,
+            Reason::NotBelowHalfDepth,
+        ),
+        (
+            |i| i.main_bars.top.first = 0.0,
+            Field::TopFirst,
+            Reason::Fewer { min: 1 },
+        ),
+        (
+            |i| i.slab_bars.spacing = Length::mm(0.0),
+            Field::SlabSpacing,
+            Reason::NotPositive,
+        ),
+        (
+            |i| i.slab_bars.sd = Length::mm(800.0),
+            Field::SlabSd,
+            Reason::NotBelowDepth,
+        ),
+        (
+            |i| i.main_bars.kind = BeamBarKind::Spr785,
+            Field::MainKind,
+            Reason::NoUpperFactor,
+        ),
+    ];
+    for (change, field, reason) in cases {
+        let (group, beam) = flexure_and_beam_reasons(change);
+        assert_eq!(group, one(field, reason), "{field:?}");
+        assert_eq!(beam, group, "{field:?}");
+    }
+}
+
+/// 組の外の欄（b、Fc、dcs、あばら筋、L、Qo、1 段目の上限本数）は組の確かめに効かない
+#[test]
+fn flexure_group_ignores_the_other_fields() {
+    let mut input = input_a();
+    input.b = Length::mm(0.0);
+    input.fc = Stress::n_per_mm2(0.0);
+    input.main_bars.dcs = Some(Length::mm(-1.0));
+    input.stirrups.legs = 1.0;
+    input.span = Length::mm(0.0);
+    input.qo = Force::kn(f64::NAN);
+    input.first_layer_limit = Some(0.0);
+    assert!(input.flexure().check().is_ok());
+}
+
+/// 組の理由と組の外の理由は、合わせて欄の順に返る
+#[test]
+fn flexure_and_other_reasons_merge_in_field_order() {
+    let found = invalid(|i| {
+        i.first_layer_limit = Some(0.0);
+        i.slab_bars.sd = Length::mm(800.0);
+        i.stirrups.legs = 1.0;
+        i.main_bars.dcs = Some(Length::mm(0.0));
+        i.main_bars.dt1_top = Length::mm(400.0);
+        i.b = Length::mm(0.0);
+    });
+    let fields: Vec<Field> = found.iter().map(|e| e.field).collect();
+    assert_eq!(
+        fields,
+        [
+            Field::Width,
+            Field::Dt1Top,
+            Field::Dcs,
+            Field::SlabSd,
+            Field::Legs,
+            Field::FirstLayerLimit
+        ]
+    );
+}
+
+/// 確かめた梁の曲げの組は、組を確かめたものと同じで、本数と段数は整数
+#[test]
+fn checked_beam_holds_the_checked_flexure_group() {
+    let checked = input_a().check().expect("A は範囲の中");
+    let group = input_a().flexure().check().expect("A の組は範囲の中");
+    assert_eq!(checked.flexure(), &group);
+    assert_eq!(group.input(), &input_a().flexure());
+    assert_eq!(
+        group.top(),
+        LayerCounts {
+            first: 4,
+            second: 2
+        }
+    );
+    assert_eq!(
+        group.bottom(),
+        LayerCounts {
+            first: 4,
+            second: 0
+        }
+    );
+    assert_eq!(group.slab_layers(), 2);
+}

@@ -31,6 +31,7 @@ pub use list::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use report::render_report as render_beam_report;
+pub(crate) use report::{main_bars_text, slab_bars_text};
 pub use saved::{CASE_INPUT_KEY, restored_inputs, saved_input_json};
 
 use dioxus::prelude::*;
@@ -47,6 +48,7 @@ use rustruct_types::rebar::BarDesignation;
 use rustruct_types::rounding_rules::BINARY_ERROR;
 
 use crate::Route;
+use crate::data;
 use crate::inputs::{
     Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, Reading, Row, from_symbol,
     use_inputs,
@@ -206,7 +208,7 @@ impl BeamField {
 pub type BeamInputs = Inputs<BeamField>;
 
 /// 主筋とスラブ筋の種類の選択の欄。選択肢は上限強度の倍率のある 8 種（ADR beam-shear-0001）で、表の順
-fn main_kind_choice(initial: BeamBarKind) -> Kind {
+pub(crate) fn main_kind_choice(initial: BeamBarKind) -> Kind {
     kind_choice(
         BeamBarKind::ALL
             .iter()
@@ -239,7 +241,7 @@ pub fn beam_kind_symbol(kind: BeamBarKind) -> char {
 }
 
 /// 記号の種類
-fn kind_of(symbol: char) -> BeamBarKind {
+pub(crate) fn kind_of(symbol: char) -> BeamBarKind {
     from_symbol(BeamBarKind::ALL, beam_kind_symbol, symbol)
 }
 
@@ -254,7 +256,7 @@ fn bars() -> Vec<StirrupBar> {
 }
 
 /// 主筋とスラブ筋の呼び径の選択の欄。選択肢は異形棒鋼の呼び名（D10〜D51）
-fn deformed_bar_choice(initial: BarDesignation) -> Kind {
+pub(crate) fn deformed_bar_choice(initial: BarDesignation) -> Kind {
     bar_choice(
         table::bar_designations().map(StirrupBar::Deformed),
         StirrupBar::Deformed(initial),
@@ -326,7 +328,7 @@ fn bar_symbol(bar: StirrupBar) -> char {
 }
 
 /// 呼び径の欄の記号。選択肢の並びに無い呼び径（D4〜D8）は `None`
-fn offered_bar_symbol(bar: StirrupBar) -> Option<char> {
+pub(crate) fn offered_bar_symbol(bar: StirrupBar) -> Option<char> {
     bars().iter().position(|b| *b == bar).map(symbol_at)
 }
 
@@ -345,7 +347,7 @@ fn stirrup_bar_of(symbol: char) -> StirrupBar {
 }
 
 /// 記号の主筋とスラブ筋の呼び径
-fn deformed_bar_of(symbol: char) -> BarDesignation {
+pub(crate) fn deformed_bar_of(symbol: char) -> BarDesignation {
     let designations: Vec<BarDesignation> = table::bar_designations().collect();
     from_symbol(
         &designations,
@@ -423,10 +425,13 @@ pub struct BeamOutcome {
 impl BeamOutcome {
     /// 読めない欄は理由を集めて初期値で埋め（`Reading`）、確かめる前の入力を作って入口 `BeamInput::check` の理由を
     /// 欄に写す。Fc も入口が見る（0 より大きい）。この Tool は γ を使わないので、コンクリートのページの想定の範囲の
-    /// 警告は出さない
+    /// 警告は出さず、逆算の候補の上限 120 を超えたときだけ知らせる（[`data::above_fc_candidates`]）
     pub fn from_inputs(inputs: &BeamInputs) -> Self {
         let mut reading = inputs.reading();
         let input = read_input(&mut reading);
+        if let Some(warning) = data::above_fc_candidates(input.fc) {
+            reading.warn(&[BeamField::Fc], warning);
+        }
         let read = reading.is_complete().then(|| input.clone());
         let checked = input.check();
         if let Err(invalid) = &checked {
@@ -619,7 +624,7 @@ pub fn inputs_of(input: &BeamInput) -> Result<BeamInputs, CaseUnopenable> {
 
 /// 数を欄に入れる字にする。単位の換算の 2 進の誤差を落として（[`BINARY_ERROR`]）f64 の最短の書き方。案の一覧の
 /// 表の数（b×D・Fc・本数・ピッチ）も同じ字で書く
-fn field_text(value: f64) -> String {
+pub(crate) fn field_text(value: f64) -> String {
     BINARY_ERROR.apply(value).to_string()
 }
 

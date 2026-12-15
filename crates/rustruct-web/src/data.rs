@@ -7,8 +7,9 @@ pub(crate) use h_sections::HSectionsPage;
 
 use dioxus::prelude::*;
 use numerus::{exponential, fixed, significant};
+use rustruct_calc::beam_shear::FC_CANDIDATES;
 use rustruct_types::allowable_stress::AllowableStress;
-use rustruct_types::concrete::{BarPosition, Concrete, ConcreteKind};
+use rustruct_types::concrete::{BarPosition, Concrete, ConcreteKind, ConcreteWarning};
 use rustruct_types::quantity::Stress;
 use rustruct_types::rebar::{BarDesignation, RebarKind};
 
@@ -61,20 +62,51 @@ impl Field for ConcreteField {
 pub type ConcreteInputs = Inputs<ConcreteField>;
 
 /// Fc の欄から普通コンクリート。`Concrete` が受けない Fc は「0 より大きい値を入れる」を足して初期値で埋め、
-/// 使える Fc が想定の範囲を外れていれば警告を足す（`Reading`）。コンクリートのページと必要スラブ厚さの
-/// ページが同じ規則を使う
-pub(crate) fn concrete<F: Field>(reading: &mut Reading<'_, F>, fc: F) -> Concrete {
+/// 使える Fc が想定の範囲（`range`。Tool が γ を使うかで選ぶ）を外れていれば警告を足す（`Reading`）。
+/// コンクリートのページ、必要スラブ厚さ、Kirchhoff 板、柱梁接合部のせん断保証設計のページが同じ規則を使う
+pub(crate) fn concrete<F: Field>(reading: &mut Reading<'_, F>, fc: F, range: FcRange) -> Concrete {
     let concrete = reading.typed(
         fc,
         |fc| Concrete::new(Stress::n_per_mm2(fc), ConcreteKind::Normal),
         "0 より大きい値を入れる",
     );
     if !reading.refused(fc)
-        && let Some(warning) = concrete.warning()
+        && let Some(warning) = range.warning(concrete)
     {
-        reading.warn(&[fc], warning.to_string());
+        reading.warn(&[fc], warning);
     }
     concrete
+}
+
+/// Fc の想定の範囲。下限 18 に満たない知らせはどちらも同じで、上の端を Tool が γ を使うかで選ぶ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FcRange {
+    /// γ を使う Tool とコンクリートのページ: 単位体積重量の表の上限 100 を超えると、γ は表の最後の区分の値を
+    /// 使うと知らせる（`Concrete::warning` のまま）
+    UnitWeightTable,
+    /// γ を使わない Tool: 100 を超えても知らせず、逆算の候補の上限 120 を超えると知らせる
+    /// （[`above_fc_candidates`]）
+    FcCandidates,
+}
+
+impl FcRange {
+    /// `concrete` の Fc がこの範囲を外れていれば、その知らせの文
+    fn warning(self, concrete: Concrete) -> Option<String> {
+        match (self, concrete.warning()) {
+            (Self::UnitWeightTable, warning) => warning.map(|warning| warning.to_string()),
+            (Self::FcCandidates, Some(below @ ConcreteWarning::BelowMinimum)) => {
+                Some(below.to_string())
+            }
+            (Self::FcCandidates, _) => above_fc_candidates(concrete.fc()),
+        }
+    }
+}
+
+/// γ を使わない Tool の Fc の上の端の知らせ。逆算の候補（`FC_CANDIDATES`）の上限 120 を超えると
+/// 「Fc が 120 N/mm² を超える」。梁のせん断保証設計は下限の知らせを出さないので、これだけを使う
+pub(crate) fn above_fc_candidates(fc: Stress) -> Option<String> {
+    let max = *FC_CANDIDATES.last().expect("Fc の候補は空でない");
+    (fc > max).then(|| format!("Fc が {} N/mm² を超える", integer(max)))
 }
 
 /// Fc の入力から求めた、カルキュレータの表示（このページの計算の結果）。数値は丸めて文字にしたもの
@@ -106,7 +138,7 @@ impl ConcreteReadout {
 
     pub fn from_inputs(inputs: &ConcreteInputs) -> Self {
         let mut reading = inputs.reading();
-        let c = concrete(&mut reading, ConcreteField::Fc);
+        let c = concrete(&mut reading, ConcreteField::Fc, FcRange::UnitWeightTable);
         let record = reading.finish();
         let values = (!record.has_reasons()).then(|| ConcreteValues {
             unit_weight: fixed(c.unit_weight().as_kn_per_m3(), 1),

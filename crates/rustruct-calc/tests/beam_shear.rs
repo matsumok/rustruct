@@ -9,11 +9,14 @@ mod common;
 use common::assert_relative;
 use common::beam_shear::input_a;
 use rustruct_calc::beam_shear::{
-    Evaluation, Failure, Formula, Governing, Judgement, RATIO_LIMIT, Side, Strength, evaluate,
-    judge, rounding,
+    Evaluation, Failure, Flexure, Formula, Governing, Judgement, RATIO_LIMIT, Side, Strength,
+    evaluate, flexure, judge, rounding,
 };
-use rustruct_types::beam_shear::{BeamBarKind, BeamInput, Ends, Spr, StirrupBar, Ulbon};
+use rustruct_types::beam_shear::{
+    BeamBarKind, BeamInput, Ends, FlexureInput, Layers, SlabBars, Spr, StirrupBar, Ulbon,
+};
 use rustruct_types::quantity::{Force, Length, Stress};
+use rustruct_types::rebar::BarDesignation;
 use rustruct_types::report::{Row, Step, Verdict};
 
 /// 元の計算との相対の許容
@@ -1125,4 +1128,212 @@ fn pw_percent_rounding() {
         0.6667
     );
     assert_eq!(rounding::PW_PERCENT.significant_figures(), Some(4));
+}
+
+/// 曲げの欄の組。4 本ともスラブ筋の種類 SD295・sd 50・dt1上 80・dt1下 80
+fn flexure_input(
+    depth: f64,
+    main: (BeamBarKind, BarDesignation),
+    top: (f64, f64),
+    bottom: (f64, f64),
+    slab: (f64, BarDesignation, f64, f64),
+) -> FlexureInput {
+    let layers = |(first, second)| Layers { first, second };
+    let (layers_slab, designation, spacing, effective_width) = slab;
+    FlexureInput {
+        depth: Length::mm(depth),
+        main_kind: main.0,
+        main_designation: main.1,
+        top: layers(top),
+        bottom: layers(bottom),
+        dt1_top: Length::mm(80.0),
+        dt1_bottom: Length::mm(80.0),
+        slab_bars: SlabBars {
+            layers: layers_slab,
+            designation,
+            spacing: Length::mm(spacing),
+            effective_width: Length::mm(effective_width),
+            kind: BeamBarKind::Sd295,
+            sd: Length::mm(50.0),
+        },
+    }
+}
+
+/// 梁 A: D 800、SD390 D25、上端 5・0、下端 4・0、スラブ筋 1 段 D10 @200 有効幅 2000
+fn flexure_beam_a() -> FlexureInput {
+    flexure_input(
+        800.0,
+        (BeamBarKind::Sd390, BarDesignation::D25),
+        (5.0, 0.0),
+        (4.0, 0.0),
+        (1.0, BarDesignation::D10, 200.0, 2000.0),
+    )
+}
+
+/// 梁 B: D 750、SD390 D25、上端 4・0、下端 4・0、スラブ筋 1 段 D10 @200 有効幅 2000
+fn flexure_beam_b() -> FlexureInput {
+    flexure_input(
+        750.0,
+        (BeamBarKind::Sd390, BarDesignation::D25),
+        (4.0, 0.0),
+        (4.0, 0.0),
+        (1.0, BarDesignation::D10, 200.0, 2000.0),
+    )
+}
+
+/// 梁 C: D 900、SD490 D29、上端 6・2、下端 5・0、スラブ筋 2 段 D13 @200 有効幅 2400
+fn flexure_beam_c() -> FlexureInput {
+    flexure_input(
+        900.0,
+        (BeamBarKind::Sd490, BarDesignation::D29),
+        (6.0, 2.0),
+        (5.0, 0.0),
+        (2.0, BarDesignation::D13, 200.0, 2400.0),
+    )
+}
+
+/// 梁 NOSLAB: D 700、SD390 D25、上端 4・0、下端 3・0、スラブ筋 0 段 D13 @150 有効幅 0
+fn flexure_beam_noslab() -> FlexureInput {
+    flexure_input(
+        700.0,
+        (BeamBarKind::Sd390, BarDesignation::D25),
+        (4.0, 0.0),
+        (3.0, 0.0),
+        (0.0, BarDesignation::D13, 150.0, 0.0),
+    )
+}
+
+/// 曲げの値の期待値。at は mm²、σy・sσy は N/mm²、スラブ筋の断面積は mm²、Mu は kN·m
+struct ExpectedFlexure {
+    at_top: f64,
+    at_bottom: f64,
+    sigma_y: f64,
+    slab_area: f64,
+    sigma_y_slab: f64,
+    mu_top: f64,
+    mu_bottom: f64,
+}
+
+fn assert_flexure(actual: &Flexure, expected: ExpectedFlexure, beam: &str) {
+    let pairs = [
+        (actual.at_top().as_mm2(), expected.at_top, "at上"),
+        (actual.at_bottom().as_mm2(), expected.at_bottom, "at下"),
+        (actual.sigma_y().as_n_per_mm2(), expected.sigma_y, "σy"),
+        (
+            actual.slab_area().as_mm2(),
+            expected.slab_area,
+            "スラブ筋の断面積",
+        ),
+        (actual.mu_top().as_knm(), expected.mu_top, "Mu上"),
+        (actual.mu_bottom().as_knm(), expected.mu_bottom, "Mu下"),
+    ];
+    for (value, expected, what) in pairs {
+        assert_relative(value, expected, TOLERANCE, &format!("梁 {beam} の {what}"));
+    }
+    assert_eq!(
+        actual.sigma_y_slab().as_n_per_mm2(),
+        expected.sigma_y_slab,
+        "梁 {beam} の sσy"
+    );
+}
+
+/// 曲げの組を確かめて求める
+fn flexure_of(input: &FlexureInput) -> Flexure {
+    flexure(&input.check().expect("範囲の中"))
+}
+
+/// A を、曲げの組の欄だけ `group` に替えた梁
+fn beam_with(group: &FlexureInput) -> BeamInput {
+    let mut input = input_a();
+    input.depth = group.depth;
+    input.main_bars.kind = group.main_kind;
+    input.main_bars.designation = group.main_designation;
+    input.main_bars.top = group.top;
+    input.main_bars.bottom = group.bottom;
+    input.main_bars.dt1_top = group.dt1_top;
+    input.main_bars.dt1_bottom = group.dt1_bottom;
+    input.slab_bars = group.slab_bars;
+    input
+}
+
+/// 曲げの組からの値は元の計算の値（相対 1e-12）。梁 A・B・C・NOSLAB
+#[test]
+fn flexure_values_of_beams_a_b_c_noslab() {
+    let cases = [
+        (
+            "A",
+            flexure_beam_a(),
+            ExpectedFlexure {
+                at_top: 2535.0,
+                at_bottom: 2028.0,
+                sigma_y: 487.5,
+                slab_area: 710.0,
+                sigma_y_slab: 383.5,
+                mu_top: 984.598875,
+                mu_bottom: 640.6452,
+            },
+        ),
+        (
+            "B",
+            flexure_beam_b(),
+            ExpectedFlexure {
+                at_top: 2028.0,
+                at_bottom: 2028.0,
+                sigma_y: 487.5,
+                slab_area: 710.0,
+                sigma_y_slab: 383.5,
+                mu_top: 767.6955,
+                mu_bottom: 596.15595,
+            },
+        ),
+        (
+            "C",
+            flexure_beam_c(),
+            ExpectedFlexure {
+                at_top: 5136.0,
+                at_bottom: 3210.0,
+                sigma_y: 563.5,
+                slab_area: 3048.0,
+                sigma_y_slab: 383.5,
+                mu_top: 2980.2716720999997,
+                mu_bottom: 1334.92023,
+            },
+        ),
+        (
+            "NOSLAB",
+            flexure_beam_noslab(),
+            ExpectedFlexure {
+                at_top: 2028.0,
+                at_bottom: 1521.0,
+                sigma_y: 487.5,
+                slab_area: 0.0,
+                sigma_y_slab: 0.0,
+                mu_top: 551.6667,
+                mu_bottom: 413.750025,
+            },
+        ),
+    ];
+    for (beam, input, expected) in cases {
+        assert_flexure(&flexure_of(&input), expected, beam);
+    }
+}
+
+/// 曲げの組からの値と段は、同じ欄の梁の計算（[`evaluate`]）の値と段と同じ。段はスラブ筋の断面積と Mu（上・下）
+#[test]
+fn flexure_agrees_with_the_beam_evaluation() {
+    for input in [
+        flexure_beam_a(),
+        flexure_beam_b(),
+        flexure_beam_c(),
+        flexure_beam_noslab(),
+    ] {
+        let alone = flexure_of(&input);
+        let beam = evaluate(&beam_with(&input).check().expect("範囲の中"));
+        assert_eq!(alone.slab_area(), beam.slab_area());
+        assert_eq!(alone.mu_top(), beam.mu_top());
+        assert_eq!(alone.mu_bottom(), beam.mu_bottom());
+        let names: Vec<&str> = alone.stages().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["スラブ筋の断面積", "Mu（上・下）"]);
+        assert_eq!(alone.stages(), &beam.stages()[..2]);
+    }
 }

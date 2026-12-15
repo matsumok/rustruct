@@ -29,6 +29,7 @@ pub mod bolted_splice;
 pub mod concrete;
 pub mod h_section;
 pub mod high_strength_bolt;
+pub mod joint_shear;
 pub mod kirchhoff_plate;
 pub mod list;
 pub mod quantity;

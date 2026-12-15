@@ -19,7 +19,7 @@ use rustruct_types::quantity::{AreaLoad, Length};
 
 use crate::Route;
 use crate::chart::{self, PointTerm, PointValue, PointedFigure, Pointer, use_pointer};
-use crate::data::{concrete, young_modulus};
+use crate::data::{FcRange, concrete, young_modulus};
 use crate::inputs::{Definition, Field, InputGroup, InputRecord, Inputs, Kind, Layout, use_inputs};
 use crate::page::Page;
 use crate::table::{Block, Caption, Column, Columns, Notes, Table, TableColumn};
@@ -192,7 +192,7 @@ impl SlabOutcome {
     /// 不正な欄を足す
     pub fn from_inputs(inputs: &SlabInputs) -> Self {
         let mut reading = inputs.reading();
-        let concrete = concrete(&mut reading, SlabField::Fc);
+        let concrete = concrete(&mut reading, SlabField::Fc, FcRange::UnitWeightTable);
         let [finish_load, live_load] = [SlabField::FinishLoad, SlabField::LiveLoad]
             .map(|field| AreaLoad::n_per_m2(reading.number(field)));
         let conditions = Conditions {

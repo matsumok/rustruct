@@ -2,5 +2,6 @@
 
 pub mod beam_shear;
 pub mod bolted_splice;
+pub mod joint_shear;
 pub mod kirchhoff_plate;
 pub mod slab_thickness;

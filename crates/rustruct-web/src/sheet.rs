@@ -291,31 +291,32 @@ fn return_focus_to_trigger() {
     }
 }
 
-/// Sheet のセルに入れる選択の欄。選択肢は（記号, 名前）の並びで、値は記号。振る舞いは `dioxus-primitives` の
-/// select（リストを開くボタン、矢印と Enter と Esc、打った文字で選択肢に移る、読み上げの `listbox`）。
+/// Sheet のセルに入れる選択の欄。選択肢は（値, 名前）の並び（入力の欄は記号、梁の案から写す欄は案の id）。振る舞いは
+/// `dioxus-primitives` の select（リストを開くボタン、矢印と Enter と Esc、打った文字で選択肢に移る、読み上げの
+/// `listbox`）。
 /// ボタンは書けるセルと同じ形で、選んだ名前と開く印（`chevron--down`）を出す。リストはセルの真下に重ね、
 /// 選んだ選択肢を `ink` で塗り（量の切替と同じ）、フォーカスは書けるセルと同じ `ink` の内枠。
 /// リストは位置を指定しない `absolute` で、置かれる位置はボタンの下のまま、包む箱は Sheet の外になる。
 /// Sheet の角を丸める `overflow-hidden` に切られないのはこのため（セルや Sheet に `relative` を付けない。
 /// `inputs.rs` のテストが見る）
 #[component]
-pub(crate) fn SheetSelect(
+pub(crate) fn SheetSelect<V: Clone + PartialEq + 'static>(
     label: String,
-    options: Vec<(char, &'static str)>,
-    selected: ReadSignal<char>,
-    onchange: EventHandler<char>,
+    options: Vec<(V, String)>,
+    selected: ReadSignal<V>,
+    onchange: EventHandler<V>,
 ) -> Element {
     let name = options
         .iter()
-        .find(|(symbol, _)| *symbol == selected())
-        .map(|(_, name)| *name);
+        .find(|(value, _)| *value == selected())
+        .map(|(_, name)| name.clone());
     let value = use_memo(move || Some(selected()));
     rsx! {
-        Select::<char> {
+        Select::<V> {
             value: ReadSignal::from(value),
-            on_value_change: move |symbol: Option<char>| {
-                if let Some(symbol) = symbol {
-                    onchange.call(symbol);
+            on_value_change: move |value: Option<V>| {
+                if let Some(value) = value {
+                    onchange.call(value);
                 }
             },
             on_open_change: move |open: bool| {
@@ -331,12 +332,12 @@ pub(crate) fn SheetSelect(
                 ChevronIcon { class: "size-3 text-muted" }
             }
             SelectList { class: "absolute z-10 border border-line bg-paper focus:outline-2 focus:-outline-offset-2 focus:outline-ink",
-                for (index , (symbol , name)) in options.into_iter().enumerate() {
-                    SelectOption::<char> {
+                for (index , (value , name)) in options.into_iter().enumerate() {
+                    SelectOption::<V> {
                         class: "flex h-6 items-center whitespace-nowrap px-2 text-body focus:outline-2 focus:-outline-offset-2 focus:outline-ink aria-selected:bg-ink aria-selected:text-paper aria-selected:focus:outline-paper",
                         index,
-                        value: symbol,
-                        text_value: name.to_string(),
+                        value,
+                        text_value: name.clone(),
                         {name}
                     }
                 }

@@ -12,8 +12,8 @@ use super::{Failure, Judgement, evaluate};
 /// 目標値の既定。逆算で満たす検定値の上限
 pub const DEFAULT_TARGET: f64 = 0.9;
 
-/// Fc の候補 [N/mm²]。小さい方から見る
-const FC_CANDIDATES: [Stress; 11] = [
+/// Fc の候補 [N/mm²]。小さい方から見る。柱梁接合部の逆算も同じ並びを使う
+pub const FC_CANDIDATES: [Stress; 11] = [
     Stress::n_per_mm2(36.0),
     Stress::n_per_mm2(42.0),
     Stress::n_per_mm2(48.0),

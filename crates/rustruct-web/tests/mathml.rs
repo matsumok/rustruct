@@ -212,6 +212,28 @@ fn negative_numbers_are_bracketed_inside_the_numeric_expression() {
     );
 }
 
+/// 実数の冪は `msup` の指数に小数の `mn`。数値の式では底に値が入り、指数は書いたまま。負の指数は「−」と数
+#[test]
+fn real_powers_have_a_decimal_exponent() {
+    let e = 0.8 * sub("F", "c", 36.0).powf(0.7);
+    assert_eq!(
+        mathml::symbolic(&e),
+        "<math><mn>0.8</mn><mo>·</mo>\
+         <msup><msub><mi>F</mi><mi>c</mi></msub><mn>0.7</mn></msup></math>"
+    );
+    assert_eq!(
+        mathml::numeric(&e, &plain),
+        "<math><mn>0.8</mn><mo>×</mo><msup><mn>36</mn><mn>0.7</mn></msup></math>"
+    );
+    assert_eq!(
+        mathml::symbolic(&(sym("a", 1.0) + sym("b", 3.0)).powf(-1.5)),
+        format!(
+            "<math><msup>{}<mrow><mo>−</mo><mn>1.5</mn></mrow></msup></math>",
+            bracket("<mi>a</mi><mo>+</mo><mi>b</mi>")
+        )
+    );
+}
+
 /// 記号の葉と定数を 1 字に、演算子の「·」を「×」に置き換え、商の形と括弧を外した並び。記号の式と数値の式で
 /// 同じになるはず
 fn skeleton(html: &str) -> String {
