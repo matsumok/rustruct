@@ -3,7 +3,7 @@
 @layer theme, base, components, utilities;
 @layer theme {
   :root, :host {
-    --font-sans: "IBM Plex Sans JP", "Hiragino Sans", "BIZ UDPGothic", sans-serif;
+    --font-sans: "IBM Plex Sans", "IBM Plex Sans JP", "Hiragino Sans", "BIZ UDPGothic", sans-serif;
     --font-mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
     --font-weight-normal: 400;
     --default-font-family: var(--font-sans);
