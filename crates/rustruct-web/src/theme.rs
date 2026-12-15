@@ -1,4 +1,4 @@
-//! `docs/design/tokens.json` → Tailwind v4 の `@theme` ブロックと、Google Fonts の読込 URL。
+//! `docs/design/tokens.json` → Tailwind v4 の `@theme` ブロックと、Google Fonts の読込 URL の並び。
 //!
 //! 継ぎ目 B の純粋関数。I/O を持たず、文字列を受けて文字列を返す。`build.rs` がこれを
 //! `#[path]` で取り込んで `theme.css` と `fonts.rs` を書き、`cargo test` が同じ関数を
@@ -42,7 +42,8 @@ impl From<serde_json::Error> for Error {
 /// 出し方（Tailwind の名前空間 → マークアップのクラス）:
 /// - 色 `--color-<役割>`: `bg-paper` `text-ink` `border-line`
 /// - 文字 `--text-<役割>` と `--line-height` `--font-weight` `--letter-spacing` の組: `text-body`
-/// - 書体 `--font-sans` `--font-mono`: `font-sans` `font-mono`
+/// - 書体 `--font-sans` `--font-mono`: `font-sans` `font-mono`。決まった字だけを読む書体（tokens の `glyphs`）を
+///   families の並びの前に置く
 /// - 余白 `--spacing-<n>`（tokens の `space-<n>`）: `p-5` `gap-4`
 /// - シェルの寸法 `--spacing-<名前>[-<幅>]`（tokens の `layout` の `margin` `gap` `header`）: `px-margin-sm`
 ///   `md:gap-gap-md` `h-header`
@@ -95,7 +96,7 @@ pub fn theme_css(tokens_json: &str) -> Result<String, Error> {
     out.push_str("  /* 書体: font-sans / font-mono */\n");
     out.push_str("  --font-serif: initial;\n");
     for f in &tokens.families {
-        out.push_str(&format!("  --font-{}: {};\n", f.name, f.stack));
+        out.push_str(&format!("  --font-{}: {};\n", f.name, f.font_family()));
     }
 
     out.push_str(
@@ -212,7 +213,7 @@ pub fn chart_theme_rs(tokens_json: &str) -> Result<String, Error> {
             .families
             .iter()
             .find(|f| f.name == name)
-            .map(|f| f.stack.clone())
+            .map(Family::font_family)
             .ok_or_else(|| Error::Shape(format!("/type/families/{name} が無い")))
     };
     let mut out = String::from(
@@ -265,12 +266,29 @@ pub fn note_line_height(tokens_json: &str) -> Result<u32, Error> {
     Ok(line + space)
 }
 
-/// tokens.json の文字列から、Google Fonts CSS の URL を作る。
+/// tokens.json の文字列から、Google Fonts CSS の URL の並びを作る。
 ///
-/// 書体は families の先頭の名前（引用符つきの最初の一つ）、太さは各書体を使う文字スタイルの
-/// `fontWeight` の集合。文字スタイルを足せば必要な太さが自動で増え、使わない太さは読まない。
-pub fn google_fonts_url(tokens_json: &str) -> Result<String, Error> {
+/// 先頭の URL は families の書体を字を限らずに読む。書体は families の先頭の名前（引用符つきの最初の一つ）、
+/// 太さは各書体を使う文字スタイルの `fontWeight` の集合。文字スタイルを足せば必要な太さが自動で増え、使わない
+/// 太さは読まない。
+///
+/// 続く URL は `glyphs` の 1 つずつで、その字だけを `text=` で読む。Google Fonts はその字だけの小さなフォントと、
+/// `unicode-range` をその字に限った `@font-face` を返すので、並びの先頭に置いてもほかの字はその書体で描かれない。
+/// `text=` は 1 つの URL のすべての書体に掛かるので、families の URL とは分ける。太さは役割の書体と同じ集合。
+pub fn google_fonts_urls(tokens_json: &str) -> Result<Vec<String>, Error> {
     let tokens = Tokens::parse(tokens_json)?;
+    let weights = |family: &str| -> Option<String> {
+        let mut weights: Vec<u64> = tokens
+            .text_styles
+            .iter()
+            .filter(|s| s.family == family)
+            .map(|s| s.font_weight)
+            .collect();
+        weights.sort_unstable();
+        weights.dedup();
+        let weights: Vec<String> = weights.iter().map(u64::to_string).collect();
+        (!weights.is_empty()).then(|| weights.join(";"))
+    };
     let mut params = Vec::new();
     for f in &tokens.families {
         let primary = f
@@ -284,28 +302,45 @@ pub fn google_fonts_url(tokens_json: &str) -> Result<String, Error> {
                     f.name, f.stack
                 ))
             })?;
-        let mut weights: Vec<u64> = tokens
-            .text_styles
-            .iter()
-            .filter(|s| s.family == f.name)
-            .map(|s| s.font_weight)
-            .collect();
-        weights.sort_unstable();
-        weights.dedup();
-        if weights.is_empty() {
-            continue;
+        if let Some(weights) = weights(&f.name) {
+            params.push(format!(
+                "family={}:wght@{weights}",
+                primary.replace(' ', "+")
+            ));
         }
-        let weights: Vec<String> = weights.iter().map(u64::to_string).collect();
-        params.push(format!(
-            "family={}:wght@{}",
-            primary.replace(' ', "+"),
-            weights.join(";")
-        ));
     }
-    Ok(format!(
-        "https://fonts.googleapis.com/css2?{}&display=swap",
-        params.join("&")
-    ))
+    let mut urls = vec![css2_url(&params.join("&"))];
+    for f in &tokens.families {
+        let Some(weights) = weights(&f.name) else {
+            continue;
+        };
+        for g in &f.glyphs {
+            urls.push(css2_url(&format!(
+                "family={}:wght@{weights}&text={}",
+                g.font.replace(' ', "+"),
+                percent_encoded(&g.text)
+            )));
+        }
+    }
+    Ok(urls)
+}
+
+/// Google Fonts の css2 の URL。`query` は `&display=swap` の前に置く問い合わせ。
+fn css2_url(query: &str) -> String {
+    format!("https://fonts.googleapis.com/css2?{query}&display=swap")
+}
+
+/// URL の問い合わせに置ける形。英数字と `-_.~` のほかは UTF-8 のバイトごとに `%XX`。
+fn percent_encoded(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 /// tokens.json のうち、ここで使う部分。参照は解決済み。
@@ -333,10 +368,32 @@ struct Color {
     dark: String,
 }
 
-/// 書体の役割名（`sans` / `mono`）とフォールバック込みの font-family。
+/// 書体の役割名（`sans` / `mono`）と、その書体の並び。
 struct Family {
     name: String,
+    /// tokens の families の並び（フォールバック込み）。先頭が字を限らずに読む書体。
     stack: String,
+    /// 並びの前に置く、決まった字だけを読む書体（tokens の `glyphs` のうちこの役割のもの）。
+    glyphs: Vec<Glyph>,
+}
+
+impl Family {
+    /// CSS の font-family。決まった字だけを読む書体を先に、families の並びを後に置く。
+    fn font_family(&self) -> String {
+        self.glyphs
+            .iter()
+            .map(|g| format!("\"{}\", ", g.font))
+            .chain(std::iter::once(self.stack.clone()))
+            .collect()
+    }
+}
+
+/// 決まった字だけを読む書体。Google Fonts の `text=` でその字だけを読む。
+struct Glyph {
+    /// 書体の名前（`IBM Plex Sans`）。
+    font: String,
+    /// その書体で描く字。
+    text: String,
 }
 
 /// 文字の役割と、その大きさ・行送り・太さ・字間。
@@ -446,8 +503,13 @@ fn resolve<'a>(
     Ok(current.to_string())
 }
 
+/// families の並びと、`/type/glyphs`（無ければ空）の字だけを読む書体を役割ごとに束ねたもの。
 fn families(v: &Value) -> Result<Vec<Family>, Error> {
-    at(v, "/type/families")?
+    let glyphs: &[Value] = match v.pointer("/type/glyphs") {
+        None => &[],
+        Some(_) => array(v, "/type/glyphs")?,
+    };
+    let mut families: Vec<Family> = at(v, "/type/families")?
         .as_object()
         .ok_or_else(|| Error::Shape("/type/families がオブジェクトでない".into()))?
         .iter()
@@ -458,9 +520,24 @@ fn families(v: &Value) -> Result<Vec<Family>, Error> {
                     .as_str()
                     .ok_or_else(|| Error::Shape(format!("/type/families/{name} が文字列でない")))?
                     .to_string(),
+                glyphs: Vec::new(),
             })
         })
-        .collect()
+        .collect::<Result<_, Error>>()?;
+    for g in glyphs {
+        let role = str_at(g, "/family")?;
+        let family = families
+            .iter_mut()
+            .find(|f| f.name == role)
+            .ok_or_else(|| {
+                Error::Shape(format!("/type/glyphs の family {role} が families に無い"))
+            })?;
+        family.glyphs.push(Glyph {
+            font: str_at(g, "/font")?.to_string(),
+            text: str_at(g, "/text")?.to_string(),
+        });
+    }
+    Ok(families)
 }
 
 fn text_styles(v: &Value) -> Result<Vec<TextStyle>, Error> {
@@ -570,7 +647,7 @@ fn str_at<'a>(v: &'a Value, pointer: &str) -> Result<&'a str, Error> {
 /// `docs/design/tokens.json` そのものを固定資料として読む。期待値は tokens.json に書いてある値。
 #[cfg(test)]
 mod tests {
-    use super::{chart_theme_rs, column_width, google_fonts_url, note_line_height, theme_css};
+    use super::{chart_theme_rs, column_width, google_fonts_urls, note_line_height, theme_css};
     use serde_json::Value;
 
     const TOKENS: &str = include_str!("../../../docs/design/tokens.json");
@@ -813,11 +890,11 @@ mod tests {
     }
 
     #[test]
-    fn font_families_come_from_tokens_with_their_fallbacks() {
+    fn font_families_come_from_tokens_with_their_glyph_fonts_first_and_their_fallbacks() {
         let css = css();
         assert!(
             css.contains(
-                "--font-sans: \"IBM Plex Sans JP\", \"Hiragino Sans\", \"BIZ UDPGothic\", sans-serif;"
+                "--font-sans: \"IBM Plex Sans\", \"IBM Plex Sans JP\", \"Hiragino Sans\", \"BIZ UDPGothic\", sans-serif;"
             ),
             "sans が families どおりでない:\n{css}"
         );
@@ -954,7 +1031,7 @@ mod tests {
         );
         assert!(!rs.contains("{ink}"));
         assert!(
-            rs.contains("FONT_SANS: &str = \"\\\"IBM Plex Sans JP\\\""),
+            rs.contains("FONT_SANS: &str = \"\\\"IBM Plex Sans\\\", \\\"IBM Plex Sans JP\\\""),
             "{rs}"
         );
         assert!(
@@ -964,10 +1041,26 @@ mod tests {
     }
 
     #[test]
-    fn google_fonts_url_loads_both_plex_families_in_the_weights_the_styles_use() {
+    fn google_fonts_urls_load_both_plex_families_then_the_prime_alone_in_the_weights_the_styles_use()
+     {
         assert_eq!(
-            google_fonts_url(TOKENS).unwrap(),
-            "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=IBM+Plex+Sans+JP:wght@300;400;500&display=swap"
+            google_fonts_urls(TOKENS).unwrap(),
+            [
+                "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=IBM+Plex+Sans+JP:wght@300;400;500&display=swap",
+                "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500&text=%E2%80%B2&display=swap",
+            ]
+        );
+    }
+
+    #[test]
+    fn tokens_without_glyph_fonts_load_the_families_alone() {
+        let json = r##"{"color":{"tokens":[]},
+            "type":{"families":{"sans":"\"A B\", sans-serif"},"groups":[{"family":"sans","styles":[
+                {"name":"body","fontSize":"13px","lineHeight":"22px","fontWeight":400}]}]},
+            "spacing":{"tokens":[]},"radius":{"tokens":[]},"layout":{"tokens":[]},"breakpoint":{"tokens":[]}}"##;
+        assert_eq!(
+            google_fonts_urls(json).unwrap(),
+            ["https://fonts.googleapis.com/css2?family=A+B:wght@400&display=swap"]
         );
     }
 

@@ -167,7 +167,9 @@ pub fn App() -> Element {
     rsx! {
         document::Link { rel: "preconnect", href: "https://fonts.googleapis.com" }
         document::Link { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "anonymous" }
-        document::Stylesheet { href: GOOGLE_FONTS_CSS }
+        for href in GOOGLE_FONTS_CSS {
+            document::Stylesheet { href: *href }
+        }
         document::Stylesheet { href: TAILWIND_CSS }
         document::Script { {shell::APPLY_REMEMBERED_THEME} }
         Router::<Route> {}
