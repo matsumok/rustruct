@@ -612,7 +612,7 @@ impl JointBeamPlace {
         std::iter::once(self.presence()).chain(JointBeamField::ALL.map(|field| self.field(field)))
     }
 
-    /// 梁の組の Sheet の行: 有無の行（1 欄）、梁が「あり」なら続けて梁の欄の行
+    /// 梁の組の Sheet の行: 有無の行（1 欄。2 組の行の幅で、空いた組は `fill`）、梁が「あり」なら続けて梁の欄の行
     fn rows(self, present: bool) -> Vec<Row<JointField>> {
         use JointBeamField as B;
         let pair = |a, b| Row::Fields(vec![self.field(a), self.field(b)]);
@@ -930,6 +930,7 @@ fn BeamGroup(
                         inputs,
                         notes: beam_notes(present),
                         layout: Layout::RowHeads(place.rows(present)),
+                        pairs: 2,
                         record,
                         {children}
                     }

@@ -930,7 +930,8 @@ fn the_beam_group_shows_the_pressed_beam_only_and_starts_on_the_x_left() {
     );
 }
 
-/// 「無し」の梁は有無の行だけを出し、切り替えのその梁に「無し」と添える。「あり」に戻すと元の字が出る
+/// 「無し」の梁は有無の行だけを（あるときと同じ 2 組の行の幅で）出し、切り替えのその梁に「無し」と添える。「あり」に
+/// 戻すと元の字が出る
 #[test]
 fn an_absent_beam_shows_only_its_presence_and_keeps_its_values() {
     let width = JointField::Beam(Direction::X, Side::Left, JointBeamField::Width);
@@ -946,6 +947,11 @@ fn an_absent_beam_shows_only_its_presence_and_keeps_its_values() {
         "{group}"
     );
     assert_eq!(markup::count_tags(group, "input", &[]), 0, "{group}");
+    assert_eq!(
+        markup::count_tags(group, "td", &[("colspan", "2")]),
+        1,
+        "有無の行は 2 組の行の幅で、空いた組を埋める: {group}"
+    );
     assert_eq!(
         beam_switch(&absent),
         [
