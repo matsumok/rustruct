@@ -1,4 +1,5 @@
-//! 案の一覧（Issue #260、ADR beam-shear-0005）: `/tools/beam-shear/list` の行の Sheet と表「案の諸元と検定値」、
+//! 案の一覧（Issue #260、ADR beam-shear-0005）: `/tools/beam-shear/list` の行の Sheet（表「案の諸元と検定値」の列を
+//! 並べる。Issue #327）、
 //! 梁のせん断保証設計の画面の「一覧に足す」と「一覧の N 番を書き換える」、書き出しと読み込みの往復、案の一覧の
 //! 計算書、画面の今の入力の保存。一覧は `render_path_with` で渡して描く。
 //!
@@ -7,7 +8,10 @@
 
 mod common;
 use common::markup::{self, elements};
-use common::{assert_in_order, element, heading_row, list_steps, step_buttons, text_of};
+use common::{
+    assert_in_order, element, heading_row, list_sheet_heads, list_sheet_rows, list_steps,
+    step_buttons, text_of,
+};
 use rustruct_calc::beam_shear::evaluate;
 use rustruct_types::beam_shear::{BeamBarKind, BeamInput};
 use rustruct_types::list::Item;
@@ -64,29 +68,21 @@ fn three() -> CaseListState {
     list
 }
 
-/// 本文の、見出しが `caption` の表の本体の行ごとのセルの文字
-fn table_rows(html: &str, caption: &str) -> Vec<Vec<String>> {
-    let main = element(html, "main");
-    let at = main
-        .find(&format!("{caption}</h2>"))
-        .unwrap_or_else(|| panic!("表「{caption}」が無い: {main}"));
-    let body = element(&main[at..], "tbody");
-    elements(body, "tr")
+/// 一覧のページの行の Sheet の行ごとの、表「案の諸元と検定値」の列（番号・名称・判定・検定値・b×D・L・Fc・主筋・
+/// あばら筋・備考）のセルの文字。行の Sheet はその後ろに詳細の欄を持つ
+fn table_rows(html: &str) -> Vec<Vec<String>> {
+    list_sheet_rows(html)
         .into_iter()
-        .map(|row| {
-            elements(row, "td")
-                .into_iter()
-                .map(|cell| text_of(cell).replace('\u{2007}', ""))
-                .collect()
-        })
+        .map(|row| row[..10].to_vec())
         .collect()
 }
 
+/// 案の一覧の計算書の表の見出し
 const TABLE: &str = "案の諸元と検定値";
 
 /// 表の行ごとの名称・判定・検定値
 fn verdicts(html: &str) -> Vec<[String; 3]> {
-    table_rows(html, TABLE)
+    table_rows(html)
         .into_iter()
         .map(|row| [row[1].clone(), row[2].clone(), row[3].clone()])
         .collect()
@@ -110,7 +106,7 @@ fn adding_a_b_and_e_lists_three_rows_with_their_judgement_and_ratio() {
             ["E", "NG", "-0.329"],
         ])
     );
-    let rows = table_rows(&html, TABLE);
+    let rows = table_rows(&html);
     assert_eq!(rows[0][0], "1");
     assert_eq!(
         rows[0][4..],
@@ -141,7 +137,7 @@ fn the_table_judgement_and_ratio_are_the_screen_ones_for_the_same_input() {
     }
 }
 
-/// 範囲の外の欄のある案（b が 0）も足せ、表の判定・検定値は「—」、行の検定値のセルは「—」と理由。
+/// 範囲の外の欄のある案（b が 0）も足せ、行の判定・検定値は「—」で、Sheet の注記に番号と理由。
 /// 値に読めない字の欄（「読めない欄」）とは言葉を分けて「範囲の外の欄」
 #[test]
 fn a_case_out_of_range_is_listed_with_dashes() {
@@ -154,9 +150,9 @@ fn a_case_out_of_range_is_listed_with_dashes() {
     assert_eq!(add_case(&mut list, &zero), Some(4));
     let html = render_path_with(PATH, list.clone());
     assert_eq!(verdicts(&html)[3], ["Z", "—", "—"].map(str::to_string));
-    assert_eq!(
-        sheet_ratios(&html)[3],
-        "—範囲の外の欄があるので計算できない"
+    assert!(
+        text_of(&html).contains("4 番は範囲の外の欄があるので計算できない"),
+        "{html}"
     );
     assert!(
         text_of(&html).contains("範囲の外の欄のある案は「—」"),
@@ -194,34 +190,46 @@ fn the_screen_tells_an_unreadable_field_from_one_out_of_range() {
     assert!(!zero.contains("読めない欄"), "{zero}");
 }
 
-/// 行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、検定値のセル（名称のセルの次）の文字
-fn sheet_ratios(html: &str) -> Vec<String> {
-    let main = element(html, "main");
-    elements(main, "tr")
-        .into_iter()
-        .filter(|row| markup::tags(row)[0].get("aria-selected").is_some())
-        .map(|row| text_of(elements(row, "td")[2]))
-        .collect()
-}
-
-/// 行の Sheet は番号・名称・検定値・備考・詳細で、検定値のセルに検定値と判定、NG のわけ、適用式の名
+/// 行の Sheet と表「案の諸元と検定値」は 1 つの表: 列は番号・名称・表の列（判定・検定値・b×D・L・Fc・主筋・
+/// あばら筋）・備考・詳細。表の列は読むだけの欄（`output`、`fill` の地、名は「2 番の検定値」）で、NG のわけは
+/// Sheet の注記に番号を付けて。案の一覧の計算書の表「案の諸元と検定値」は画面に出さない
 #[test]
-fn the_row_sheet_has_the_ratio_and_judgement_of_each_case() {
+fn the_row_sheet_and_the_case_table_are_one_table() {
     let html = render_path_with(PATH, three());
     let main = element(&html, "main");
-    let heads: Vec<String> = elements(element(main, "thead"), "th")
-        .into_iter()
-        .map(text_of)
-        .collect();
-    assert_eq!(heads, ["番号", "名称", "検定値", "備考", "詳細"]);
     assert_eq!(
-        sheet_ratios(&html),
+        list_sheet_heads(&html),
         [
-            "0.523OKトラス・アーチの式",
-            "0.298OK塑性理論の式（SPR）",
-            "-0.329NGQsu ≦ Qoトラス・アーチの式",
+            "番号",
+            "名称",
+            "判定",
+            "検定値",
+            "b×D（mm）",
+            "L（mm）",
+            "Fc（N/mm²）",
+            "主筋",
+            "あばら筋",
+            "備考",
+            "詳細"
         ]
     );
+    assert_eq!(elements(main, "table").len(), 1, "{main}");
+    assert!(!text_of(main).contains(TABLE), "{main}");
+    assert_eq!(
+        list_sheet_rows(&html)
+            .into_iter()
+            .map(|row| row[10].clone())
+            .collect::<Vec<_>>(),
+        ["", "", ""]
+    );
+    let ratio = elements(main, "td")
+        .into_iter()
+        .find(|cell| cell.contains("aria-label=\"2 番の検定値\""))
+        .expect("2 番の検定値の欄");
+    let tags = markup::tags(ratio);
+    assert!(tags[0].classes().any(|class| class == "bg-fill"), "{ratio}");
+    assert_eq!(tags[1].name, "output", "{ratio}");
+    assert!(text_of(main).contains("3 番は Qsu ≦ Qo で NG"), "{main}");
     assert_eq!(
         markup::count_tags(
             &html,
@@ -241,7 +249,7 @@ fn the_ssg_html_has_the_heading_and_the_actions_only() {
     let text = text_of(main);
     assert!(text.starts_with("梁のせん断保証設計の案の一覧"), "{text}");
     assert_in_order(&text, &["印刷", "書き出す", "読み込む", "上へ", "下へ"]);
-    assert!(!text.contains(TABLE), "{text}");
+    assert!(!main.contains("<table"), "{main}");
     assert!(!text.contains("まだ無い"), "{text}");
 }
 
@@ -255,7 +263,7 @@ fn an_empty_list_says_so_and_links_to_the_screen() {
         "{text}"
     );
     assert!(html.contains("href=\"/tools/beam-shear\""), "{html}");
-    assert!(!text.contains(TABLE), "{text}");
+    assert!(!element(&html, "main").contains("<table"), "{html}");
 }
 
 /// 画面の結果の下のボタン（「計算書」の後）の文字と、主ボタン（`bg-ink`）か

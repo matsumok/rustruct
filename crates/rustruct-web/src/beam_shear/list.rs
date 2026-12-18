@@ -1,12 +1,10 @@
 //! 案の一覧（`/tools/beam-shear/list`、ADR beam-shear-0005）。梁のせん断保証設計の画面の「一覧に足す」で並べた案
 //! の一覧。言葉は `docs/tools/beam-shear/GLOSSARY.md`「案の一覧」。状態・保存・書き出しと読み込み・行の操作と行の
 //! Sheet・開いて書き換えるのはどの Tool も同じ一覧の仕組み（[`crate::list`]、ADR site-0029）で、ここは案の言葉と、
-//! 行の検定値のセル、表「案の諸元と検定値」、案の一覧の計算書の中身、画面の「一覧に足す」のボタンと、見出しの行の
-//! 案の一覧へのリンクと開いた案の前後へ移る並びを持つ。
+//! 表「案の諸元と検定値」（画面では行の Sheet の列）、案の一覧の計算書の中身、画面の「一覧に足す」のボタンと、
+//! 見出しの行の案の一覧へのリンクと開いた案の前後へ移る並びを持つ。
 //!
 //! 案の名称は画面の名称の欄で、一覧では行の名称に持つ（`BeamInput::into_item`・`from_item`）。判定・検定値は保存せず、描くたびに確かめの入口と計算核（`evaluate`）で求める（導出できる値は保存しない）。
-
-use std::rc::Rc;
 
 use dioxus::prelude::*;
 use rustruct_calc::beam_shear::{Evaluation, Judgement, evaluate};
@@ -19,16 +17,13 @@ use super::report::ReportBody;
 use super::{BeamField, BeamInputs, BeamOutcome, field_text as number, inputs_of, ratio_text};
 use crate::Route;
 use crate::list::view::{
-    Done, ListButtons, ListLink, ListPage, ListSteps, RowCells, ToolRows, list_report, step_name,
+    Done, ListButtons, ListLink, ListPage, ListSteps, ToolRows, list_report, step_name,
     use_list_page,
 };
 use crate::list::{ListChange, ListState, ListTool, Place, Step, same_saved, use_list};
 use crate::page::Page;
 use crate::report::{Layer, use_report_layer};
-use crate::sheet::{RowColumn, RowSheetName, RowWidth};
-use crate::table::{
-    Block, Caption, Cell, NO_VALUE, Notes, Table, TableColumn, VERDICT_NG, VERDICT_OK,
-};
+use crate::table::{Block, Caption, Cell, Notes, Table, TableColumn};
 
 /// 案の一覧を保存する鍵
 pub const CASE_LIST_KEY: &str = "rustruct.beam-shear.list";
@@ -267,9 +262,15 @@ fn stirrups_text(input: &BeamInput) -> String {
 
 /// 表「案の諸元と検定値」の列（Issue #260 の列に番号を前に足した）
 fn case_columns() -> Vec<TableColumn> {
+    let mut columns = vec![TableColumn::number("番号"), TableColumn::name("名称")];
+    columns.extend(case_value_columns());
+    columns.push(TableColumn::name("備考"));
+    columns
+}
+
+/// 表「案の諸元と検定値」の、番号・名称・備考のほかの列。一覧のページでは行の Sheet の読むだけの欄
+fn case_value_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::number("番号"),
-        TableColumn::name("名称"),
         TableColumn::name("判定"),
         TableColumn::number("検定値"),
         TableColumn::name("b×D").unit("mm"),
@@ -277,18 +278,26 @@ fn case_columns() -> Vec<TableColumn> {
         TableColumn::number("Fc").unit("N/mm²"),
         TableColumn::name("主筋"),
         TableColumn::name("あばら筋"),
-        TableColumn::name("備考"),
     ]
 }
 
-/// 表「案の諸元と検定値」の 1 行。判定・検定値は計算核の値（検定値は画面と同じ字、`rounding::RATIO`）で、
-/// 範囲の外の欄のある案は「—」
+/// 表「案の諸元と検定値」の 1 行
 fn case_row(number_in_list: usize, item: &Item<BeamInput>) -> Vec<Cell> {
+    let mut row = vec![
+        number_in_list.to_string().into(),
+        item.fields.name.clone().into(),
+    ];
+    row.extend(case_values(item));
+    row.push(item.fields.remark.clone().into());
+    row
+}
+
+/// 表「案の諸元と検定値」の 1 行の、番号・名称・備考のほかの値（[`case_value_columns`]）。判定・検定値は計算核の値
+/// （検定値は画面と同じ字、`rounding::RATIO`）で、範囲の外の欄のある案は「—」
+fn case_values(item: &Item<BeamInput>) -> Vec<Cell> {
     let input = &item.input;
     let evaluation = evaluation_of(input);
     vec![
-        number_in_list.to_string().into(),
-        item.fields.name.clone().into(),
         Cell::Verdict(evaluation.as_ref().map(|e| e.judgement().passes())),
         evaluation.as_ref().map(|e| ratio_text(e.ratio())).into(),
         format!(
@@ -301,12 +310,8 @@ fn case_row(number_in_list: usize, item: &Item<BeamInput>) -> Vec<Cell> {
         number(input.fc.as_n_per_mm2()).into(),
         main_bars_text(input).into(),
         stirrups_text(input).into(),
-        item.fields.remark.clone().into(),
     ]
 }
-
-/// 表「案の諸元と検定値」の全部の列（画面）
-const ALL_COLUMNS: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /// 表「案の諸元と検定値」の、案の一覧の計算書で 2 つに分ける列。番号・名称と判定・検定値・備考、番号・名称と
 /// b×D・L・Fc・主筋・あばら筋
@@ -326,38 +331,29 @@ fn pick(
     )
 }
 
-/// 表「案の諸元と検定値」。画面では 1 つの表で、1 単位を超えるので横に動く。案の一覧の計算書（`report`）では A4 縦の
-/// 本文の幅に収めるため、列を 2 つの表（[`REPORT_HALVES`]）に分けて上下に `space-4` で積み、印刷で字を
-/// `label` にする（継手リストの計算書の表と同じ。紙では横に動かせず、1 つの表では備考の列が切れた）。詳細の印を
-/// 付けたのに範囲の外の欄があって計算書を付けない案の番号を注記に足す
+/// 案の一覧の計算書の表「案の諸元と検定値」。A4 縦の本文の幅に収めるため、列を 2 つの表（[`REPORT_HALVES`]）に
+/// 分けて上下に `space-4` で積み、印刷で字を `label` にする（継手リストの計算書の表と同じ。紙では横に動かせず、
+/// 1 つの表では備考の列が切れた）。詳細の印を付けたのに範囲の外の欄があって計算書を付けない案の番号を注記に足す。
+/// 一覧のページでは同じ列と値を行の Sheet に並べる（[`case_notes`] が注記）
 #[component]
-fn CaseTable(items: Vec<Item<BeamInput>>, report: bool) -> Element {
-    let unread: Vec<String> = if report {
-        items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.fields.detailed && evaluation_of(&item.input).is_none())
-            .map(|(at, _)| format!("{} 番は範囲の外の欄があるので計算書を付けない", at + 1))
-            .collect()
-    } else {
-        Vec::new()
-    };
+fn CaseTable(items: Vec<Item<BeamInput>>) -> Element {
+    let unread: Vec<String> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.fields.detailed && evaluation_of(&item.input).is_none())
+        .map(|(at, _)| format!("{} 番は範囲の外の欄があるので計算書を付けない", at + 1))
+        .collect();
     let rows: Vec<Vec<Cell>> = items
         .iter()
         .enumerate()
         .map(|(at, item)| case_row(at + 1, item))
         .collect();
-    let parts: Vec<&[usize]> = if report {
-        REPORT_HALVES.to_vec()
-    } else {
-        vec![ALL_COLUMNS]
-    };
     let columns = case_columns();
     rsx! {
         Block {
             Caption { "案の諸元と検定値" }
-            div { class: if report { "flex flex-col gap-4 print:**:text-label" } else { "" },
-                for part in parts {
+            div { class: "flex flex-col gap-4 print:**:text-label",
+                for part in REPORT_HALVES {
                     {
                         let (columns, rows) = pick(&columns, &rows, part);
                         rsx! {
@@ -367,12 +363,45 @@ fn CaseTable(items: Vec<Item<BeamInput>>, report: bool) -> Element {
                 }
             }
             Notes {
-                li { "判定・検定値は開くたびに計算する。範囲の外の欄のある案は「—」" }
-                li { "主筋は 1 段目/2 段目の本数" }
+                li { {CASE_NOTES[0]} }
+                li { {CASE_NOTES[1]} }
                 for reason in unread {
                     li { class: "text-ng", {reason} }
                 }
             }
+        }
+    }
+}
+
+/// 表「案の諸元と検定値」の注記（計算書の表と一覧のページの行の Sheet で同じ）
+const CASE_NOTES: [&str; 2] = [
+    "判定・検定値は開くたびに計算する。範囲の外の欄のある案は「—」",
+    "主筋は 1 段目/2 段目の本数",
+];
+
+/// 一覧のページの行の Sheet の注記: 表の注記（[`CASE_NOTES`]）と、行ごとのわけ（`ng`）。範囲の外の欄のある案は
+/// 「4 番は範囲の外の欄があるので計算できない」、NG の案は NG のわけ（「3 番は Qsu ≦ Qo で NG」）。番号の順
+fn case_notes(items: &[Item<BeamInput>]) -> Element {
+    let reasons: Vec<String> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, item)| {
+            let number = at + 1;
+            match evaluation_of(&item.input) {
+                None => Some(format!("{number} 番は範囲の外の欄があるので計算できない")),
+                Some(evaluation) => match evaluation.judgement() {
+                    Judgement::Fail(failure) => Some(format!("{number} 番は {failure} で NG")),
+                    Judgement::Pass => None,
+                },
+            }
+        })
+        .collect();
+    rsx! {
+        for note in CASE_NOTES {
+            li { {note} }
+        }
+        for reason in reasons {
+            li { class: "text-ng", {reason} }
         }
     }
 }
@@ -393,48 +422,10 @@ fn Empty() -> Element {
     }
 }
 
-/// 行の Sheet の検定値のセル: 検定値（`num`）と判定（OK・NG、NG は `ng`）、その下に適用式の名（`label` の
-/// `muted`）と NG のわけ（`ng`）。範囲の外の欄があれば「—」と理由。押すと行を選ぶ
-#[component]
-fn RatioCell(input: BeamInput, onpick: EventHandler<()>) -> Element {
-    let evaluation = evaluation_of(&input);
-    let judgement = evaluation.as_ref().map(Evaluation::judgement);
-    let failure = match judgement {
-        Some(Judgement::Fail(failure)) => Some(failure.to_string()),
-        _ => None,
-    };
-    rsx! {
-        RowSheetName { onpick: move |_| onpick.call(()),
-            match evaluation {
-                Some(evaluation) => rsx! {
-                    div { class: "flex items-baseline gap-2",
-                        p { class: "font-mono text-num", {ratio_text(evaluation.ratio())} }
-                        if let Some(judgement) = judgement {
-                            p {
-                                class: "text-label error:text-ng",
-                                "data-state": (!judgement.passes()).then_some("error"),
-                                {if judgement.passes() { VERDICT_OK } else { VERDICT_NG }}
-                            }
-                        }
-                    }
-                    if let Some(failure) = failure {
-                        p { class: "text-label text-ng", {failure} }
-                    }
-                    p { class: "text-label text-muted", {evaluation.formula().name()} }
-                },
-                None => rsx! {
-                    p { class: "font-mono text-num", {NO_VALUE} }
-                    p { class: "text-label text-ng", "範囲の外の欄があるので計算できない" }
-                },
-            }
-        }
-    }
-}
-
 /// `/tools/beam-shear/list`。一覧のページ（[`crate::list::view`]）の並びに案の部分を足す: 上に一覧の操作（印刷・
-/// 書き出す・読み込む）と読み込めなかった理由、その下に行の操作と行の Sheet（番号・名称・検定値・備考・詳細）、
-/// 読めなかった案の表（1 単位の幅）、表「案の諸元と検定値」を本文の箱いっぱいの幅に 1 列で積み、末尾に保存の注記。
-/// 表は 1 単位を超えるので、その表だけ横に動く。SSG では見出しと操作だけを描き、行・表・「まだ無い」は WASM が
+/// 書き出す・読み込む）と読み込めなかった理由、その下に行の操作と行の Sheet（番号・名称・表「案の諸元と検定値」の
+/// 列・備考・詳細）とその注記、読めなかった案の表（1 単位の幅）を本文の箱いっぱいの幅に 1 列で積み、末尾に保存の
+/// 注記。Sheet は本文の箱を超えると、Sheet だけ横に動く。SSG では見出しと操作だけを描き、行・「まだ無い」は WASM が
 /// 起きて一覧の状態が決まってから描く。「印刷」は案の一覧の計算書の層を開く
 #[component]
 pub(crate) fn BeamShearListPage() -> Element {
@@ -451,17 +442,10 @@ pub(crate) fn BeamShearListPage() -> Element {
             }
         };
     }
-    let cells: RowCells<BeamInput> = Rc::new(|item: &Item<BeamInput>, onpick: EventHandler<()>| {
-        rsx! {
-            RatioCell { input: item.input.clone(), onpick }
-        }
-    });
     let tool = ToolRows {
-        columns: vec![RowColumn {
-            head: "検定値",
-            width: RowWidth::Rest,
-        }],
-        cells,
+        columns: case_value_columns(),
+        cells: case_values,
+        notes: case_notes(rows.map_or(&[], Vec::as_slice)),
         empty: rsx! {
             Empty {}
         },
@@ -475,9 +459,6 @@ pub(crate) fn BeamShearListPage() -> Element {
                     {page.file_actions(EventHandler::new(move |_| report_layer.open()))}
                     {page.rows(tool)}
                     {page.rejected()}
-                    if let Some(items) = rows {
-                        CaseTable { items: items.clone(), report: false }
-                    }
                 }
                 {page.saved()}
             }
@@ -508,7 +489,7 @@ fn ListReport(items: Vec<Item<BeamInput>>, printed: String) -> Element {
         })
         .collect();
     let tables = rsx! {
-        CaseTable { items: items.clone(), report: true }
+        CaseTable { items: items.clone() }
     };
     list_report(
         LIST_REPORT_TITLE,

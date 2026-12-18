@@ -1,5 +1,5 @@
-//! 接合部の一覧（Issue #306、ADR joint-shear-0008）: `/tools/joint-shear/list` の行の Sheet と表「接合部の諸元と
-//! 検定値」、柱梁接合部のせん断保証設計の画面の「一覧に足す」と「一覧の N 番を書き換える」、見出しの行の一覧への
+//! 接合部の一覧（Issue #306、ADR joint-shear-0008）: `/tools/joint-shear/list` の行の Sheet（表「接合部の諸元と
+//! 検定値」の列を並べる。Issue #327）、柱梁接合部のせん断保証設計の画面の「一覧に足す」と「一覧の N 番を書き換える」、見出しの行の一覧への
 //! リンクと前後へ移る並び、書き出しと読み込みの往復、読めなかった接合部の表、接合部の一覧の計算書。一覧は
 //! `render_path_with` で渡して描く。
 //!
@@ -15,7 +15,10 @@ mod case;
 
 use case::{case_1, case_4, case_5, case_6};
 use common::markup::{self, elements};
-use common::{assert_in_order, element, heading_row, list_steps, step_buttons, text_of};
+use common::{
+    assert_in_order, element, heading_row, list_sheet_heads, list_sheet_rows, list_steps,
+    step_buttons, text_of,
+};
 use rustruct_calc::joint_shear::evaluate;
 use rustruct_types::beam_shear::BeamBarKind;
 use rustruct_types::joint_shear::{ColumnField, Direction, JointInput, Side};
@@ -83,9 +86,18 @@ fn table_rows(html: &str, caption: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// 一覧のページの行の Sheet の行ごとの、表「接合部の諸元と検定値」の列（番号・名称・X の判定・X の検定値・Y の
+/// 判定・Y の検定値・柱 b×D・柱 Fc・形・備考）のセルの文字。行の Sheet はその後ろに詳細の欄を持つ
+fn joint_rows(html: &str) -> Vec<Vec<String>> {
+    list_sheet_rows(html)
+        .into_iter()
+        .map(|row| row[..10].to_vec())
+        .collect()
+}
+
 /// 表の行ごとの名称・X の判定・X の検定値・Y の判定・Y の検定値
 fn verdicts(html: &str) -> Vec<[String; 5]> {
-    table_rows(html, TABLE)
+    joint_rows(html)
         .into_iter()
         .map(|row| std::array::from_fn(|at| row[at + 1].clone()))
         .collect()
@@ -119,7 +131,7 @@ fn adding_cases_1_4_and_5_lists_three_rows_with_their_judgements_and_ratios() {
             ["C5", "OK", "0.596", "梁なし", "—"],
         ])
     );
-    let rows = table_rows(&html, TABLE);
+    let rows = joint_rows(&html);
     assert_eq!(rows[0][0], "1");
     let specs: Vec<&[String]> = rows.iter().map(|row| &row[6..]).collect();
     assert_eq!(
@@ -130,14 +142,8 @@ fn adding_cases_1_4_and_5_lists_three_rows_with_their_judgements_and_ratios() {
             ["700×700", "36", "ト・梁なし", ""],
         ]
     );
-    let main = element(&html, "main");
-    let at = main.find(&format!("{TABLE}</h2>")).expect("表");
-    let heads: Vec<String> = elements(element(&main[at..], "thead"), "th")
-        .into_iter()
-        .map(text_of)
-        .collect();
     assert_eq!(
-        heads,
+        list_sheet_heads(&html),
         [
             "番号",
             "名称",
@@ -147,6 +153,7 @@ fn adding_cases_1_4_and_5_lists_three_rows_with_their_judgements_and_ratios() {
             "柱 Fc（N/mm²）",
             "形（X・Y）",
             "備考",
+            "詳細",
             "判定",
             "検定値",
             "判定",
@@ -222,10 +229,10 @@ fn a_joint_out_of_range_is_listed_with_dashes() {
         verdicts(&html)[3],
         ["Z", "—", "—", "—", "—"].map(str::to_string)
     );
-    assert_eq!(table_rows(&html, TABLE)[3][6..9], ["700×700", "36", "—"]);
-    assert_eq!(
-        sheet_ratios(&html)[3],
-        "—範囲の外の欄があるので計算できない"
+    assert_eq!(joint_rows(&html)[3][6..9], ["700×700", "36", "—"]);
+    assert!(
+        text_of(&html).contains("4 番は範囲の外の欄があるので計算できない"),
+        "{html}"
     );
     list.change(ListChange::Detailed(4, true));
     let report = render_joint_list_report(list.list().clone(), "2026-12-11");
@@ -241,30 +248,25 @@ fn a_joint_out_of_range_is_listed_with_dashes() {
     );
 }
 
-/// 行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、検定値のセル（名称のセルの次）の文字
-fn sheet_ratios(html: &str) -> Vec<String> {
-    let main = element(html, "main");
-    elements(main, "tr")
-        .into_iter()
-        .filter(|row| markup::tags(row)[0].get("aria-selected").is_some())
-        .map(|row| text_of(elements(row, "td")[2]))
-        .collect()
-}
-
-/// 行の Sheet は番号・名称・検定値・備考・詳細で、検定値のセルに X・Y の検定値と判定（梁なしは「梁なし」）
+/// 行の Sheet と表「接合部の諸元と検定値」は 1 つの表で、表の列は読むだけの欄（`output`、名はまとまりを付けて
+/// 「2 番の X 方向の判定」）。接合部の一覧の計算書の表は画面に出さない
 #[test]
-fn the_row_sheet_has_the_ratios_and_judgements_of_each_joint() {
+fn the_row_sheet_and_the_joint_table_are_one_table() {
     let html = render_path_with(PATH, three());
     let main = element(&html, "main");
-    let heads: Vec<String> = elements(element(main, "thead"), "th")
+    assert_eq!(elements(main, "table").len(), 1, "{main}");
+    assert!(!text_of(main).contains(TABLE), "{main}");
+    let verdict = elements(main, "td")
         .into_iter()
-        .map(text_of)
-        .collect();
-    assert_eq!(heads, ["番号", "名称", "検定値", "備考", "詳細"]);
-    assert_eq!(
-        sheet_ratios(&html),
-        ["X0.333OKY0.315OK", "X1.243NGY0.400OK", "X0.596OKY梁なし",]
+        .find(|cell| cell.contains("aria-label=\"2 番の X 方向の判定\""))
+        .expect("2 番の X 方向の判定の欄");
+    let tags = markup::tags(verdict);
+    assert!(
+        tags[0].classes().any(|class| class == "bg-fill"),
+        "{verdict}"
     );
+    assert_eq!(tags[1].name, "output", "{verdict}");
+    assert_eq!(text_of(verdict), "NG");
     assert_eq!(
         markup::count_tags(
             &html,
@@ -292,7 +294,7 @@ fn the_ssg_html_has_the_heading_and_the_actions_only() {
         "{text}"
     );
     assert_in_order(&text, &["印刷", "書き出す", "読み込む", "上へ", "下へ"]);
-    assert!(!text.contains(TABLE), "{text}");
+    assert!(!element(&html, "main").contains("<table"), "{html}");
     assert!(!text.contains("まだ無い"), "{text}");
 }
 
@@ -306,7 +308,7 @@ fn an_empty_list_says_so_and_links_to_the_screen() {
         "{text}"
     );
     assert!(html.contains("href=\"/tools/joint-shear\""), "{html}");
-    assert!(!text.contains(TABLE), "{text}");
+    assert!(!element(&html, "main").contains("<table"), "{html}");
 }
 
 /// 画面の結果の下のボタン（「一覧に足す」か「一覧の N 番を書き換える」）の文字と、主ボタン（`bg-ink`）か

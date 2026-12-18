@@ -1,4 +1,5 @@
-//! 継手リストのページ（Issue #180）: `/tools/bolted-splice/list` の行の Sheet と 2 つの表、リストを変える
+//! 継手リストのページ（Issue #180）: `/tools/bolted-splice/list` の行の Sheet（2 つの表の列を並べる。Issue #327）、
+//! リストを変える
 //! 1 つの入口（`SpliceListState::change`）。リストは `render_path_with` で渡して描く。継手の諸元は標準の決め方の
 //! 値で、性能の期待値は計算核の表示値から作る（数を書き写さない）。
 //!
@@ -13,7 +14,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use common::markup::{self, elements};
-use common::{assert_in_order, element, text_of};
+use common::{assert_in_order, element, list_sheet_heads, list_sheet_rows, text_of};
 use numerus::{fixed, significant};
 use rustruct_calc::bolted_splice::beam::{self, BeamSpliceInput};
 use rustruct_calc::bolted_splice::column::{self, ColumnSpliceInput};
@@ -168,15 +169,39 @@ fn table_rows(html: &str, caption: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// 行の Sheet の行（`aria-selected` を持つ `tr`）ごとの、番号と継手のセルの文字（名称のセルの次）
+/// 行の Sheet の行ごとの、番号と継手名称（名称のセルの次）
 fn sheet_rows(html: &str) -> Vec<(String, String)> {
-    let main = element(html, "main");
-    elements(main, "tr")
+    list_sheet_rows(html)
         .into_iter()
-        .filter(|row| markup::tags(row)[0].get("aria-selected").is_some())
+        .map(|row| (row[0].clone(), row[2].clone()))
+        .collect()
+}
+
+/// 行の Sheet の列のうち、表「継手の諸元」の列（番号・名称・継手名称・…・ウェブの添板）の終わりと、表「継手の性能」の
+/// 列（部材・…・出どころ）の終わり。その後ろに備考と詳細
+const SPEC_END: usize = 13;
+const PERFORMANCE_END: usize = 26;
+
+/// 行の Sheet の行ごとの、表「継手の諸元」の列（番号・名称・継手名称・断面・…・ウェブの添板・備考）のセルの文字
+fn spec_rows(html: &str) -> Vec<Vec<String>> {
+    list_sheet_rows(html)
+        .into_iter()
         .map(|row| {
-            let cells = elements(row, "td");
-            (text_of(cells[0]), text_of(cells[2]))
+            let mut spec = row[..SPEC_END].to_vec();
+            spec.push(row[PERFORMANCE_END].clone());
+            spec
+        })
+        .collect()
+}
+
+/// 行の Sheet の行ごとの、表「継手の性能」の列（番号・断面・部材・My・…・出どころ）のセルの文字
+fn performance_table(html: &str) -> Vec<Vec<String>> {
+    list_sheet_rows(html)
+        .into_iter()
+        .map(|row| {
+            let mut performance = vec![row[0].clone(), row[3].clone()];
+            performance.extend_from_slice(&row[SPEC_END..PERFORMANCE_END]);
+            performance
         })
         .collect()
 }
@@ -194,7 +219,7 @@ fn moving_up_and_down_reorders_and_the_numbers_follow_the_order() {
     let html = render_path_with(PATH, list.list().clone());
     let numbers: Vec<String> = sheet_rows(&html).into_iter().map(|(n, _)| n).collect();
     assert_eq!(numbers, ["1", "2", "3"]);
-    let names: Vec<String> = table_rows(&html, "継手の性能")
+    let names: Vec<String> = performance_table(&html)
         .into_iter()
         .map(|row| row[1].clone())
         .collect();
@@ -254,7 +279,7 @@ fn the_remark_and_the_detail_mark_go_into_the_list() {
         1,
         "{html}"
     );
-    let remarks: Vec<String> = table_rows(&html, "継手の諸元")
+    let remarks: Vec<String> = spec_rows(&html)
         .into_iter()
         .map(|row| row.last().cloned().unwrap_or_default())
         .collect();
@@ -277,33 +302,71 @@ fn adding_appends_with_a_new_id() {
     assert_eq!(list.len(), 4);
 }
 
-/// 行の Sheet は番号・名称・継手・備考・詳細の列で、継手のセルは継手名称と出どころ
+/// 行の Sheet と表「継手の諸元」「継手の性能」は 1 つの表: 列は番号・名称・諸元の列・性能の列（断面は 1 つ）・備考・
+/// 詳細で、見出しのまとまり（フランジ・ウェブ・短期許容耐力・保有耐力接合・長さ）は表のまま。行は継手名称と出どころ
 #[test]
-fn the_row_sheet_has_number_joint_remark_and_detail() {
+fn the_row_sheet_and_the_two_tables_are_one_table() {
     let html = render_path_with(PATH, three());
     let main = element(&html, "main");
-    let heads: Vec<String> = elements(element(main, "thead"), "th")
-        .into_iter()
-        .map(text_of)
-        .collect();
-    assert_eq!(heads, ["番号", "名称", "継手", "備考", "詳細"]);
     assert_eq!(
-        sheet_rows(&html),
+        list_sheet_heads(&html),
         [
-            (
-                "1".to_string(),
-                "H-400×200×8×13　S10T M20標準の決め方".to_string()
-            ),
-            (
-                "2".to_string(),
-                "H-600×200×11×17　S10T M20入れた継手（検定）".to_string()
-            ),
-            (
-                "3".to_string(),
-                "H-300×300×10×15　S10T M20標準の決め方".to_string()
-            ),
+            "番号",
+            "名称",
+            "継手名称",
+            "断面",
+            "母材の級",
+            "ボルト",
+            "フランジ",
+            "ウェブ",
+            "部材",
+            "短期許容耐力",
+            "保有耐力接合",
+            "長さ",
+            "検定比",
+            "出どころ",
+            "備考",
+            "詳細",
+            "ボルトnF×mF",
+            "g1・g2（mm）",
+            "外添板t×L（mm）",
+            "内添板t×b（mm）",
+            "ボルトmW×nW",
+            "Pc（mm）",
+            "添板t×b×L（mm）",
+            "My（kN·m）",
+            "Qy（kN）",
+            "Ny（kN）",
+            "Mu（kN·m）",
+            "αJ",
+            "Lq（m）",
+            "L1（m）",
+            "L2（m）",
         ]
     );
+    assert_eq!(elements(main, "table").len(), 1, "{main}");
+    assert!(!main.contains("継手の諸元</h2>"), "{main}");
+    assert!(!main.contains("継手の性能</h2>"), "{main}");
+    let rows = list_sheet_rows(&html);
+    let joints: Vec<[&str; 3]> = rows
+        .iter()
+        .map(|row| {
+            [
+                row[0].as_str(),
+                row[2].as_str(),
+                row[PERFORMANCE_END - 1].as_str(),
+            ]
+        })
+        .collect();
+    assert_eq!(
+        joints,
+        [
+            ["1", "H-400×200×8×13　S10T M20", "標準"],
+            ["2", "H-600×200×11×17　S10T M20", "入力"],
+            ["3", "H-300×300×10×15　S10T M20", "標準"],
+        ]
+    );
+    assert_eq!(rows[0].len(), PERFORMANCE_END + 2);
     // 行を選ぶまで、行の操作は使えない
     assert_in_order(
         &text_of(main),
@@ -317,19 +380,19 @@ fn the_row_sheet_has_number_joint_remark_and_detail() {
     assert!(!text_of(main).contains("元に戻す"));
 }
 
-/// 表は「継手の諸元」「継手の性能」の順で、諸元は積の文字と標準の決め方の値
+/// 行の Sheet の列は「継手の諸元」「継手の性能」の順で、諸元は積の文字と標準の決め方の値
 #[test]
 fn the_spec_table_writes_the_products_of_the_bolts_and_plates() {
     let html = render_path_with(PATH, three());
     assert_in_order(
         &text_of(element(&html, "main")),
-        &["継手の諸元", "フランジ", "ウェブ", "継手の性能"],
+        &["継手名称", "フランジ", "ウェブ", "短期許容耐力"],
     );
     let list = three();
     let s = &list.items()[0].input;
     let mm = |l: Length| l.as_mm().to_string();
     let inner = s.flange.inner.expect("呼称幅 200 は内添板がある");
-    let row = &table_rows(&html, "継手の諸元")[0];
+    let row = &spec_rows(&html)[0];
     assert_eq!(
         row[..7],
         [
@@ -377,7 +440,7 @@ fn a_shifted_pitch_is_starred_and_missing_parts_are_dashes() {
     let p_c = s.web.p_c.expect("mW ≥ 2 は Pc がある").as_mm();
     let g1 = s.flange.g1.as_mm();
     let html = render_path_with(PATH, list_of(vec![s]));
-    let row = &table_rows(&html, "継手の諸元")[0];
+    let row = &spec_rows(&html)[0];
     assert_eq!(row[7], format!("{g1}・40"));
     assert_eq!(row[9], "—");
     assert_eq!(row[11], format!("*{p_c}"));
@@ -387,7 +450,7 @@ fn a_shifted_pitch_is_starred_and_missing_parts_are_dashes() {
 #[test]
 fn a_column_row_has_ny_and_beam_rows_have_l1_and_l2() {
     let html = render_path_with(PATH, three());
-    let rows = table_rows(&html, "継手の性能");
+    let rows = performance_table(&html);
     assert_eq!(rows.len(), 3);
     let list = three();
     // 列: 番号、断面、部材、My、Qy、Ny、Mu、αJ、NG、Lq、L1、L2、検定比、NG、出どころ
@@ -476,13 +539,13 @@ fn an_exceeding_ratio_is_ng_and_origins_are_short() {
         ..over.clone()
     };
     let html = render_path_with(PATH, list_of(vec![over, standard]));
-    let rows = table_rows(&html, "継手の性能");
+    let rows = performance_table(&html);
     assert_eq!(rows[0][13], "NG");
     assert_eq!(rows[0][14], "SH");
     assert_eq!(rows[1][14], STANDARD_TABLE_NAME);
 }
 
-/// 計算核が不正とする継手は、行の Sheet に理由を出し、性能は「—」
+/// 計算核が不正とする継手は、行の Sheet の注記に番号と理由を出し、性能は「—」
 #[test]
 fn a_splice_the_core_refuses_shows_why_and_dashes() {
     let mut s = splice(
@@ -494,12 +557,12 @@ fn a_splice_the_core_refuses_shows_why_and_dashes() {
     );
     s.flange.n_f = 1;
     let html = render_path_with(PATH, list_of(vec![s]));
-    let (_, joint) = &sheet_rows(&html)[0];
+    let text = text_of(element(&html, "main"));
     assert!(
-        joint.contains("計算できない（フランジの材軸方向の列数 nF: 2 以上にする）"),
-        "{joint}"
+        text.contains("1 番は計算できない（フランジの材軸方向の列数 nF: 2 以上にする）"),
+        "{text}"
     );
-    let row = &table_rows(&html, "継手の性能")[0];
+    let row = &performance_table(&html)[0];
     for at in [3, 4, 6, 7, 9, 10, 11, 12] {
         assert_eq!(row[at], "—", "{at}: {row:?}");
     }
@@ -671,7 +734,7 @@ fn reopening_the_saved_value_gives_the_same_list() {
     let screen = render_path_with("/tools/bolted-splice", reopened.clone());
     assert!(screen.contains("継手リスト（3）"), "{screen}");
     let page = render_path_with(PATH, reopened);
-    let names: Vec<String> = table_rows(&page, "継手の諸元")
+    let names: Vec<String> = spec_rows(&page)
         .into_iter()
         .map(|row| row[3].clone())
         .collect();
@@ -922,7 +985,7 @@ fn a_name_shows_on_its_row_and_survives_saving_and_files() {
         1,
         "{html}"
     );
-    let spec_names: Vec<String> = table_rows(&html, "継手の諸元")
+    let spec_names: Vec<String> = spec_rows(&html)
         .into_iter()
         .map(|row| row[1].clone())
         .collect();
@@ -1082,7 +1145,7 @@ fn open_enabled(main: &str) -> bool {
     markup::tags(open)[0].get("disabled").is_none()
 }
 
-/// Tool で選べない呼び径（M12・M24・M27・M30）の継手のファイルは読めてリストに入り、行は「計算できない」で
+/// Tool で選べない呼び径（M12・M24・M27・M30）の継手のファイルは読めてリストに入り、行の注記は「計算できない」で
 /// 理由の頭が呼び径。開くと別の呼び径になるので開かず、選んだ行の「開く」は使えない状態で理由を添える（Issue #223）
 #[test]
 fn a_read_splice_with_a_size_the_tool_does_not_offer_does_not_open() {
@@ -1096,10 +1159,9 @@ fn a_read_splice_with_a_size_the_tool_does_not_offer_does_not_open() {
             assert_eq!(open_splice(splice), Err(Unopenable { size }));
             assert_eq!(open_splice(splice).unwrap_err().to_string(), why);
         }
-        let (_, joint) = &sheet_rows(&main)[1];
         assert!(
-            joint.contains("計算できない（呼び径: M16・M20・M22 から選ぶ"),
-            "{joint}"
+            text_of(&main).contains("2 番は計算できない（呼び径: M16・M20・M22 から選ぶ"),
+            "{main}"
         );
         assert!(!open_enabled(&main), "{size:?}");
         assert!(text_of(&main).contains(why), "{size:?}");
@@ -1265,7 +1327,8 @@ fn beam_tables_ready() -> TableState {
     state
 }
 
-/// 自動入力で標準の決め方の諸元を保存した継手は、表が読めてその行が違えば「標準の継手の表と違う」。表の諸元を
+/// 自動入力で標準の決め方の諸元を保存した継手は、表が読めてその行が違えば行の Sheet の注記に「1 番は標準の継手の
+/// 表と違う」。表の諸元を
 /// 保存した継手は、表が読めなければ（今の埋める元は標準の決め方）「標準の決め方と違う」。手で入れた継手と、表を
 /// 読んでいる最中は比べない。諸元は保存した方のまま
 #[test]
@@ -1305,22 +1368,22 @@ fn a_splice_unlike_the_current_table_is_noted_on_its_row() {
     assert_eq!(standard_differs(&rules, &TableState::default()), None);
     let list = list_of(vec![rules, from_table, manual]);
     let html = render_path_with(PATH, (list.clone(), ready));
-    let joints: Vec<String> = sheet_rows(&html).into_iter().map(|(_, j)| j).collect();
-    assert!(
-        joints[0].ends_with("標準の決め方標準の継手の表と違う"),
-        "{joints:?}"
-    );
-    assert!(!joints[1].contains("違う"), "{joints:?}");
-    assert!(!joints[2].contains("違う"), "{joints:?}");
+    let differs = |html: &str| -> Vec<String> {
+        elements(element(html, "main"), "li")
+            .into_iter()
+            .map(text_of)
+            .filter(|note| note.contains("違う"))
+            .collect()
+    };
+    assert_eq!(differs(&html), ["1 番は標準の継手の表と違う"]);
+    let origins: Vec<String> = performance_table(&html)
+        .into_iter()
+        .map(|row| row[14].clone())
+        .collect();
+    assert_eq!(origins, ["標準", STANDARD_TABLE_NAME, "入力"]);
     let html = render_path_with(PATH, (list, missing));
-    let joints: Vec<String> = sheet_rows(&html).into_iter().map(|(_, j)| j).collect();
-    assert!(
-        joints[1].ends_with(&format!(
-            "標準の継手（{STANDARD_TABLE_NAME}）標準の決め方と違う"
-        )),
-        "{joints:?}"
-    );
-    assert!(!joints[0].contains("違う"), "{joints:?}");
+    assert_eq!(differs(&html), ["2 番は標準の決め方と違う"]);
+    assert_eq!(performance_table(&html)[1][14], STANDARD_TABLE_NAME);
 }
 
 /// 標準の決め方の継手の入力の組（梁の入力。柱は同じ欄で組み替える）
@@ -1417,7 +1480,7 @@ fn column_that_differs() -> Splice {
 }
 
 fn performance_rows(splice: Splice) -> Vec<Vec<String>> {
-    table_rows(&render_path_with(PATH, list_of(vec![splice])), "継手の性能")
+    performance_table(&render_path_with(PATH, list_of(vec![splice])))
 }
 
 /// 標準の継手の表（梁）の継手の Mu・αJ・L1・L2 は、継手の画面と同じ表に合わせた読みで求める
