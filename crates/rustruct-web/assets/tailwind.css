@@ -341,6 +341,10 @@
   .table-header-group {
     display: table-header-group;
   }
+  .size-2 {
+    width: var(--spacing-2);
+    height: var(--spacing-2);
+  }
   .size-3 {
     width: var(--spacing-3);
     height: var(--spacing-3);
@@ -561,6 +565,9 @@
   .bg-ink {
     background-color: var(--color-ink);
   }
+  .bg-ng {
+    background-color: var(--color-ng);
+  }
   .bg-paper {
     background-color: var(--color-paper);
   }
@@ -772,6 +779,11 @@
   .group-aria-expanded\:rotate-0 {
     &:is(:where(.group)[aria-expanded="true"] *) {
       rotate: 0deg;
+    }
+  }
+  .group-aria-pressed\:text-paper {
+    &:is(:where(.group)[aria-pressed="true"] *) {
+      color: var(--color-paper);
     }
   }
   .group-aria-selected\:border-l-ink {

@@ -681,6 +681,8 @@ impl<F: Field> Layout<F> {
 /// 入力の組。Sheet、注記、読めない欄の理由（「欄の名前: 理由」を欄の順に、件数なし）、欄をまたぐ
 /// 理由、警告（「! …」）の順に `space-1` で積み、子（結果の表）をその下に `space-6` 空けて置く。
 /// 切り替え（`switch`。Kirchhoff 板の材料）があれば、組のいちばん上に置いて Sheet との間を `space-2` 空ける。
+/// 行見出しの Sheet の 1 行の組の数は、`pairs` があればそれ（切り替えで行が減っても列の幅を変えない。柱梁接合部の
+/// 梁の組で、「無し」の梁の有無の行だけのとき）、無ければ行の組の数の最大。
 /// 読むだけの欄の値は `record` が持つ（無ければ「—」）。
 /// `record` はページの記録をそのまま受け、この Sheet の欄のものだけを出す。欄をまたぐ理由は、関わる欄の
 /// うち最初の欄（`Field::ALL` の順）が載る組に 1 回だけ出し、関わる欄の見出しはそれぞれの組で `ng` にする。
@@ -698,6 +700,7 @@ pub(crate) fn InputGroup<F: Field>(
     #[props(default)] notes: Vec<String>,
     record: InputRecord<F>,
     switch: Option<Element>,
+    pairs: Option<usize>,
     onedit: Option<EventHandler<(F, String)>>,
     #[props(default)] choices: Vec<(F, Vec<(char, &'static str)>)>,
     children: Element,
@@ -720,9 +723,11 @@ pub(crate) fn InputGroup<F: Field>(
             .map(|(_, text)| text.clone())
             .collect()
     };
-    // 1 行の組の数の最大。これより少ない行は空きで埋め、行いっぱいの欄はその列まで広げる
+    // 1 行の組の数（無ければ最大）。これより少ない行は空きで埋め、行いっぱいの欄はその列まで広げる
     let pairs = match &layout {
-        Layout::RowHeads(rows) => rows.iter().map(|row| row.fields().len()).max().unwrap_or(0),
+        Layout::RowHeads(rows) => {
+            pairs.unwrap_or_else(|| rows.iter().map(|row| row.fields().len()).max().unwrap_or(0))
+        }
         Layout::ColumnHeads(_) => 0,
     };
     let across = here(record.across());

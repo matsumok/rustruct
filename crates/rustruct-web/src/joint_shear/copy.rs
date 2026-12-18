@@ -1,7 +1,8 @@
-//! 梁の案から写す（ADR joint-shear-0004）。言葉は `docs/tools/joint-shear/GLOSSARY.md`「梁の案から写す」。
+//! 梁の案から写す（ADR joint-shear-0004、置き場は ADR joint-shear-0009）。言葉は `docs/tools/joint-shear/GLOSSARY.md`
+//! 「梁の案から写す」。
 //!
 //! 梁のせん断保証設計の案の一覧（[`crate::list`] の一覧の状態。ADR beam-shear-0005）から案を選び、その案の b・D・
-//! 主筋・dt1・スラブ筋・L と行の名称を、接合部の方向の左か右の梁の欄に移す。その側は「あり」にする。梁の Fc・
+//! 主筋・dt1・スラブ筋・L と行の名称を、接合部の梁の組で押している梁の欄に移す。その側は「あり」にする。梁の Fc・
 //! あばら筋・Qo・端の条件・dcs・σwy の上書き・1 段目の上限本数と、ずれ（接合部の欄のまま）は写さない。写すのは欄の
 //! 字だけで、案の名も案の id も持たないので、写した後に案を直しても接合部は変わらない。一覧は読むだけ。
 
@@ -10,7 +11,7 @@ use rustruct_types::beam_shear::BeamInput;
 use rustruct_types::joint_shear::{Direction, Side};
 use rustruct_types::list::Item;
 
-use super::{BeamPlace, JointField, JointInputs, JointUnopenable, PRESENT};
+use super::{JointBeamPlace, JointField, JointInputs, JointUnopenable, PRESENT};
 use crate::Route;
 use crate::list::use_list;
 use crate::list::view::RowAction;
@@ -26,7 +27,7 @@ pub fn copy_case(
     side: Side,
     item: &Item<BeamInput>,
 ) -> Result<JointInputs, JointUnopenable> {
-    let texts = case_texts(BeamPlace { direction, side }, item)?;
+    let texts = case_texts(JointBeamPlace { direction, side }, item)?;
     let mut copied = inputs.clone();
     for (field, text) in texts {
         copied.set(field, text);
@@ -35,9 +36,9 @@ pub fn copy_case(
     Ok(copied)
 }
 
-/// 梁の案 `item` を `place` の梁に写す欄と字（ずれを除く。[`BeamPlace::texts`]）
+/// 梁の案 `item` を `place` の梁に写す欄と字（ずれを除く。[`JointBeamPlace::texts`]）
 fn case_texts(
-    place: BeamPlace,
+    place: JointBeamPlace,
     item: &Item<BeamInput>,
 ) -> Result<Vec<(JointField, String)>, JointUnopenable> {
     let case = &item.input;
@@ -52,14 +53,15 @@ fn option_name(number: usize, name: &str) -> String {
     }
 }
 
-/// 方向の組の見出しと Sheet の間に置く「梁の案から写す」。梁の案の一覧の 1 行の Sheet（見出し「梁の案」、選ぶ欄は
-/// 番号と名称で、初めは 1 番）、その下に `space-2` 空けて枠のボタン「左の梁に写す」「右の梁に写す」（行の操作の
-/// ボタンと同じ形）。方向の Sheet との間は組が `space-4` 空ける。選んだ案が接合部の欄の選択肢に無い種類・呼び名を持てば、どちらのボタンも使えない状態にして、
-/// 下に `space-1` 空けて「写せない（主筋「SHD685」は選べない）」（`label` の `muted`）。一覧が空なら、Sheet と
+/// 梁の組の切り替えと Sheet の間に置く「梁の案から写す」。梁の案の一覧の 1 行の Sheet（見出し「梁の案」、選ぶ欄は
+/// 番号と名称で、初めは 1 番）、その下に `space-2` 空けて枠のボタン「この梁に写す」（行の操作のボタンと同じ形）。
+/// 押すと押している梁 `place` に写す。梁の Sheet との間は組が `space-4` 空ける。選んだ案が接合部の欄の選択肢に無い
+/// 種類・呼び名を持てば、ボタンを使えない状態にして、下に `space-1` 空けて「写せない（主筋「SHD685」は選べない）」
+/// （`label` の `muted`）。一覧が空なら、Sheet と
 /// ボタンの代わりに梁のせん断保証設計の画面への案内。SSG の HTML では一覧がまだ無いので何も描かず、WASM が起きて
 /// 一覧の状態が決まってから描く
 #[component]
-pub(super) fn CaseCopy(inputs: Signal<JointInputs>, direction: Direction) -> Element {
+pub(super) fn CaseCopy(inputs: Signal<JointInputs>, place: JointBeamPlace) -> Element {
     let list = use_list::<BeamInput>();
     let mut chosen = use_signal(|| None::<u32>);
     let Some(items) = list
@@ -82,28 +84,18 @@ pub(super) fn CaseCopy(inputs: Signal<JointInputs>, direction: Direction) -> Ele
         .and_then(|id| items.iter().find(|item| item.id == id))
         .unwrap_or(first)
         .clone();
-    let unopenable = case_texts(
-        BeamPlace {
-            direction,
-            side: Side::Left,
-        },
-        &item,
-    )
-    .err();
+    let unopenable = case_texts(place, &item).err();
     let options: Vec<(u32, String)> = items
         .iter()
         .enumerate()
         .map(|(at, item)| (item.id, option_name(at + 1, &item.fields.name)))
         .collect();
     let id = item.id;
-    let copy = move |side: Side| {
-        let item = item.clone();
-        EventHandler::new(move |_| {
-            let copied = copy_case(&inputs.peek(), direction, side, &item);
-            if let Ok(copied) = copied {
-                inputs.set(copied);
-            }
-        })
+    let copy = move |_| {
+        let copied = copy_case(&inputs.peek(), place.direction, place.side, &item);
+        if let Ok(copied) = copied {
+            inputs.set(copied);
+        }
     };
     rsx! {
         div { class: "flex flex-col gap-2",
@@ -122,18 +114,11 @@ pub(super) fn CaseCopy(inputs: Signal<JointInputs>, direction: Direction) -> Ele
                     }
                 }
             }
-            div { class: "flex flex-col gap-1",
-                div { class: "flex flex-wrap gap-2",
-                    RowAction {
-                        name: "左の梁に写す",
-                        enabled: unopenable.is_none(),
-                        onpress: copy(Side::Left),
-                    }
-                    RowAction {
-                        name: "右の梁に写す",
-                        enabled: unopenable.is_none(),
-                        onpress: copy(Side::Right),
-                    }
+            div { class: "flex flex-col items-start gap-1",
+                RowAction {
+                    name: "この梁に写す",
+                    enabled: unopenable.is_none(),
+                    onpress: copy,
                 }
                 if let Some(why) = unopenable {
                     p { class: "text-label text-muted", "写せない（{why}）" }

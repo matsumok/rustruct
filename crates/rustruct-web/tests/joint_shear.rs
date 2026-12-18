@@ -1,5 +1,5 @@
-//! 柱梁接合部のせん断保証設計（Issue #301・#302・#303・#304）: `/tools` の一覧と `/tools/joint-shear` のページ、梁の
-//! 案から写す、平面図、柱の Fc の逆算。
+//! 柱梁接合部のせん断保証設計（Issue #301・#302・#303・#304・#325）: `/tools` の一覧と `/tools/joint-shear` のページ、
+//! 梁の組の切り替え、梁の案から写す、平面図、柱の Fc の逆算。
 //! 言葉は `docs/tools/joint-shear/GLOSSARY.md`。判定と検定値と途中の値は `rustruct-calc` が出し、ここでは表示の文字を
 //! 見る。期待値は仕様 #296 の作った入力（案 1〜6 と、足した入力）を元の計算に入れて出した値。梁の案の一覧は
 //! `render_path_with` で根の context に渡して描く。
@@ -20,8 +20,8 @@ use rustruct_types::list::{Item, ListInput};
 use rustruct_types::quantity::{Force, Length, Stress};
 use rustruct_types::rebar::BarDesignation;
 use rustruct_web::{
-    BeamInputs, BeamOutcome, CaseListState, JOINT_INPUT_KEY, JointBeamField, JointField,
-    JointInputs, JointOutcome, JointUnopenable, ListChange, copy_case, joint_inputs_of,
+    BeamInputs, BeamOutcome, CaseListState, JOINT_INPUT_KEY, JointBeamField, JointBeamPlace,
+    JointField, JointInputs, JointOutcome, JointUnopenable, ListChange, copy_case, joint_inputs_of,
     joint_restored_inputs, joint_saved_json, render_path, render_path_with,
 };
 
@@ -179,27 +179,35 @@ fn case_4_with_a_low_lower_height_cannot_check_x_and_shows_ok_for_y() {
     assert_eq!(result_notes(&html), "X 方向: Qdju ≦ 0 なので検定できない");
 }
 
-/// 範囲の外の欄は、その欄の名とわけが組の下に出て、結果と途中の値は「—」
+/// 範囲の外の欄は、その欄の名とわけが組の下に出て、結果と途中の値は「—」。梁の欄のわけは、その梁を押している
+/// ときに梁の組の下に出る
 #[test]
 fn a_field_out_of_range_is_named_with_its_reason_and_the_results_are_blank() {
     let beam = |side, field| JointField::Beam(Direction::X, side, field);
-    let cases: [(JointInputs, &str); 4] = [
+    let x = |side| JointBeamPlace {
+        direction: Direction::X,
+        side,
+    };
+    let cases: [(JointInputs, JointBeamPlace, &str); 4] = [
         (
             inputs_of(&case_1(), |i| {
                 i.set(JointField::Column(ColumnField::Width), "0")
             }),
+            x(Side::Left),
             "b（mm）: 0 より大きい値を入れる",
         ),
         (
             inputs_of(&case_1(), |i| {
                 i.set(beam(Side::Right, JointBeamField::Dt1Top), "400")
             }),
+            x(Side::Right),
             "dt1上（mm）: D/2 より小さくする",
         ),
         (
             inputs_of(&case_5(), |i| {
                 i.set(beam(Side::Left, JointBeamField::Offset), "200")
             }),
+            x(Side::Left),
             "ずれ（mm）: |ずれ| を (bc − b)/2 以下にする",
         ),
         (
@@ -210,11 +218,12 @@ fn a_field_out_of_range_is_named_with_its_reason_and_the_results_are_blank() {
                     }
                 }
             }),
+            x(Side::Left),
             "左の梁: X・Y のどこかに梁を入れる",
         ),
     ];
-    for (inputs, reason) in cases {
-        let html = page(inputs);
+    for (inputs, pressed, reason) in cases {
+        let html = render_path_with(PATH, (inputs, pressed));
         assert!(
             paragraphs(&html).contains(&reason.to_string()),
             "「{reason}」が無い: {html}"
@@ -504,7 +513,7 @@ fn c_and_noslab() -> CaseListState {
     ])
 }
 
-/// 方向の組 `group` の、写すボタンの文字と押せるか（`disabled` が無いか）
+/// 組 `group` の、写すボタンの文字と押せるか（`disabled` が無いか）
 fn copy_buttons(group: &str) -> Vec<(String, bool)> {
     markup::elements(group, "button")
         .into_iter()
@@ -618,7 +627,7 @@ fn changing_a_case_after_copying_does_not_change_the_joint() {
     });
     assert_eq!(item(&list, 1).input.b, Length::mm(650.0));
     let html = render_path_with(PATH, (list, inputs));
-    let x_left = section(&html, "X 方向 左の梁");
+    let x_left = beam_group(&html);
     assert_eq!(
         markup::count_tags(
             x_left,
@@ -696,50 +705,61 @@ fn the_copied_values_are_the_values_of_the_case_in_its_saved_form() {
     }
 }
 
-/// 梁の案があれば、X・Y の方向の組に、選ぶ欄「梁の案」（番号と名称。初めは 1 番）と「左の梁に写す」「右の梁に写す」
+/// 梁の案があれば、梁の組の切り替えと Sheet の間に、選ぶ欄「梁の案」（番号と名称。初めは 1 番）と「この梁に写す」が
+/// 1 つずつ。方向の組には写す所が無い
 #[test]
-fn each_direction_offers_the_cases_to_copy_to_its_left_and_right_beams() {
+fn the_beam_group_offers_the_cases_to_copy_to_the_pressed_beam() {
     let html = render_path_with(PATH, c_and_noslab());
+    let group = beam_group(&html);
+    assert_eq!(
+        markup::count_tags(group, "button", &[("aria-label", "梁の案")]),
+        1,
+        "{group}"
+    );
+    assert_in_order(
+        &text_of(group),
+        &[
+            "X 左",
+            "Y 右",
+            "梁の案",
+            "1 C",
+            "この梁に写す",
+            "左の梁",
+            "名称",
+        ],
+    );
+    assert_eq!(
+        copy_buttons(group),
+        [("この梁に写す".to_string(), true)],
+        "{group}"
+    );
     for direction in ["X 方向", "Y 方向"] {
         let group = section(&html, direction);
         assert_eq!(
             markup::count_tags(group, "button", &[("aria-label", "梁の案")]),
-            1,
+            0,
             "{direction}: {group}"
         );
-        assert_in_order(
-            &text_of(group),
-            &["梁の案", "1 C", "左の梁に写す", "右の梁に写す", "h下（mm）"],
-        );
-        assert_eq!(
-            copy_buttons(group),
-            [
-                ("左の梁に写す".to_string(), true),
-                ("右の梁に写す".to_string(), true)
-            ],
-            "{direction}"
-        );
+        assert!(copy_buttons(group).is_empty(), "{direction}: {group}");
     }
 }
 
-/// 梁の案の一覧が空なら、選ぶ欄の代わりに梁のせん断保証設計の画面への案内
+/// 梁の案の一覧が空なら、梁の組の選ぶ欄の代わりに梁のせん断保証設計の画面への案内
 #[test]
 fn an_empty_case_list_points_to_the_beam_page() {
     let html = render_path_with(PATH, CaseListState::default());
-    for direction in ["X 方向", "Y 方向"] {
-        let group = section(&html, direction);
-        assert!(
-            text_of(group).contains(
-                "梁の案はまだ無い。梁のせん断保証設計の画面の「一覧に足す」で足すと、ここで写せる"
-            ),
-            "{direction}: {group}"
-        );
-        assert!(group.contains("href=\"/tools/beam-shear\""), "{group}");
-        assert_eq!(
-            markup::count_tags(group, "button", &[("aria-label", "梁の案")]),
-            0
-        );
-    }
+    let group = beam_group(&html);
+    assert!(
+        text_of(group).contains(
+            "梁の案はまだ無い。梁のせん断保証設計の画面の「一覧に足す」で足すと、ここで写せる"
+        ),
+        "{group}"
+    );
+    assert!(group.contains("href=\"/tools/beam-shear\""), "{group}");
+    assert_eq!(
+        markup::count_tags(group, "button", &[("aria-label", "梁の案")]),
+        0
+    );
 }
 
 /// SSG の HTML では梁の案の一覧がまだ無いので、選ぶ欄も案内も出さない（WASM が起きてから出す）
@@ -773,20 +793,14 @@ fn a_case_with_a_kind_not_offered_is_not_copied() {
         })
     );
     let html = render_path_with(PATH, list);
-    let group = section(&html, "X 方向");
+    let group = beam_group(&html);
     assert!(
         markup::elements(group, "p")
             .into_iter()
             .any(|p| text_of(p) == "写せない（主筋「SHD685」は選べない）"),
         "{group}"
     );
-    assert_eq!(
-        copy_buttons(group),
-        [
-            ("左の梁に写す".to_string(), false),
-            ("右の梁に写す".to_string(), false)
-        ]
-    );
+    assert_eq!(copy_buttons(group), [("この梁に写す".to_string(), false)]);
 }
 
 /// 梁の確かめを通らない値（b 0）の案も字のまま写し、接合部の確かめがその欄にわけを出す。結果は「—」
@@ -809,7 +823,7 @@ fn a_case_value_the_beam_check_refuses_is_copied_as_it_is() {
         "0"
     );
     let html = render_path_with(PATH, (list, inputs));
-    let x_left = section(&html, "X 方向 左の梁");
+    let x_left = beam_group(&html);
     assert!(
         markup::elements(x_left, "p")
             .into_iter()
@@ -817,6 +831,261 @@ fn a_case_value_the_beam_check_refuses_is_copied_as_it_is() {
         "{x_left}"
     );
     assert_eq!(result_rows(&html), ["X——", "Y——"]);
+}
+
+// 梁の組の切り替え（Issue #325）。梁の欄は「Y 方向」の組の下の梁の組 1 つに、切り替えで 1 本ずつ出す
+
+/// 梁の組（見出し「梁」の一まとまり）
+fn beam_group(html: &str) -> &str {
+    section(html, "梁")
+}
+
+/// 梁の組の切り替えのボタンの、文字（読み上げの文言と区切りの「、」を含む）と押されているか。並びの順
+fn beam_switch(html: &str) -> Vec<(String, bool)> {
+    let group = beam_group(html);
+    let at = group
+        .find("aria-label=\"梁\"")
+        .unwrap_or_else(|| panic!("梁の切り替えが無い: {group}"));
+    let start = group[..at].rfind('<').expect("開きタグ");
+    let switch = element(&group[start..], "div");
+    assert_eq!(
+        markup::tags(switch)[0].get("role"),
+        Some("group"),
+        "{switch}"
+    );
+    markup::elements(switch, "button")
+        .into_iter()
+        .map(|button| {
+            let pressed = markup::tags(button)[0].get("aria-pressed") == Some("true");
+            (text_of(button), pressed)
+        })
+        .collect()
+}
+
+/// 切り替えの名と押されているか（印の無いボタン）
+fn plain(names: [&str; 4], pressed: usize) -> Vec<(String, bool)> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| (name.to_string(), at == pressed))
+        .collect()
+}
+
+/// 梁の組の、文字の欄 `label` の字。無ければ `None`
+fn beam_text(html: &str, label: &str) -> Option<String> {
+    markup::tags(beam_group(html))
+        .into_iter()
+        .find(|tag| tag.name == "input" && tag.get("aria-label") == Some(label))
+        .map(|tag| tag.get("value").unwrap_or("").trim_matches('"').to_string())
+}
+
+/// 梁 4 本の名称を XL・XR・YL・YR にした案 1
+fn case_1_named() -> JointInputs {
+    inputs_of(&case_1(), |i| {
+        for (place, name) in JointBeamPlace::ALL
+            .into_iter()
+            .zip(["XL", "XR", "YL", "YR"])
+        {
+            i.set(
+                JointField::Beam(place.direction, place.side, JointBeamField::Name),
+                name,
+            );
+        }
+    })
+}
+
+const PLACES: [&str; 4] = ["X 左", "X 右", "Y 左", "Y 右"];
+
+/// 梁の組は「Y 方向」の組の下に 1 つ。いちばん上の切り替え X 左・X 右・Y 左・Y 右で押した梁の欄だけを出し、既定は
+/// X 左。Sheet の最初の行は梁の有無で、方向の組には有無も梁の欄も無い
+#[test]
+fn the_beam_group_shows_the_pressed_beam_only_and_starts_on_the_x_left() {
+    let html = page(case_1_named());
+    assert_in_order(
+        &text_of(element(&html, "main")),
+        &[
+            "X 方向",
+            "Y 方向",
+            "梁",
+            "X 左",
+            "左の梁",
+            "名称",
+            "検定値と判定",
+        ],
+    );
+    assert_eq!(beam_switch(&html), plain(PLACES, 0));
+    for direction in ["X 方向", "Y 方向"] {
+        let group = section(&html, direction);
+        for label in ["左の梁", "右の梁", "b（mm）"] {
+            assert_eq!(
+                markup::count_tags(group, "button", &[("aria-label", label)])
+                    + markup::count_tags(group, "input", &[("aria-label", label)]),
+                0,
+                "{direction} に {label}: {group}"
+            );
+        }
+    }
+    for (at, (place, name)) in JointBeamPlace::ALL
+        .into_iter()
+        .zip(["XL", "XR", "YL", "YR"])
+        .enumerate()
+    {
+        let html = render_path_with(PATH, (case_1_named(), place));
+        assert_eq!(beam_switch(&html), plain(PLACES, at), "{place:?}");
+        assert_eq!(beam_text(&html, "名称").as_deref(), Some(name), "{place:?}");
+        let group = beam_group(&html);
+        assert_eq!(
+            markup::count_tags(group, "input", &[("aria-label", "b（mm）")]),
+            1,
+            "{place:?}: {group}"
+        );
+        let presence = match place.side {
+            Side::Left => "左の梁",
+            Side::Right => "右の梁",
+        };
+        assert_eq!(
+            markup::count_tags(group, "button", &[("aria-label", presence)]),
+            1,
+            "{place:?}: {group}"
+        );
+        assert_in_order(&text_of(group), &[presence, "名称"]);
+    }
+    assert_eq!(
+        result_rows(&render_path_with(
+            PATH,
+            (
+                case_1_named(),
+                JointBeamPlace {
+                    direction: Direction::Y,
+                    side: Side::Right
+                }
+            )
+        )),
+        ["X0.333OK", "Y0.315OK"],
+        "押している梁で結果は変わらない"
+    );
+}
+
+/// 「無し」の梁は有無の行だけを（あるときと同じ 2 組の行の幅で）出し、切り替えのその梁に「無し」と添える。「あり」に
+/// 戻すと元の字が出る
+#[test]
+fn an_absent_beam_shows_only_its_presence_and_keeps_its_values() {
+    let width = JointField::Beam(Direction::X, Side::Left, JointBeamField::Width);
+    let presence = JointField::Presence(Direction::X, Side::Left);
+    let absent = page(inputs_of(&case_1(), |i| {
+        i.set(presence, "N");
+        i.set(width, "777");
+    }));
+    let group = beam_group(&absent);
+    assert_eq!(
+        markup::count_tags(group, "button", &[("aria-label", "左の梁")]),
+        1,
+        "{group}"
+    );
+    assert_eq!(markup::count_tags(group, "input", &[]), 0, "{group}");
+    assert_eq!(
+        markup::count_tags(group, "td", &[("colspan", "2")]),
+        1,
+        "有無の行は 2 組の行の幅で、空いた組を埋める: {group}"
+    );
+    assert_eq!(
+        beam_switch(&absent),
+        [
+            ("X 左、無し".to_string(), true),
+            ("X 右".to_string(), false),
+            ("Y 左".to_string(), false),
+            ("Y 右".to_string(), false),
+        ]
+    );
+    let present = page(inputs_of(&case_1(), |i| {
+        i.set(presence, "N");
+        i.set(width, "777");
+        i.set(presence, "Y");
+    }));
+    assert_eq!(beam_text(&present, "b（mm）").as_deref(), Some("777"));
+    assert_eq!(beam_switch(&present), plain(PLACES, 0));
+}
+
+/// 押していない梁に読めない欄のわけがあれば、その梁の切り替えに印（読み上げは「直す欄がある」）。わけは
+/// その梁を押すと組の下に出る。押している梁には印を付けない
+#[test]
+fn a_reason_in_a_beam_not_pressed_marks_its_switch() {
+    let y_right = JointBeamPlace {
+        direction: Direction::Y,
+        side: Side::Right,
+    };
+    let unreadable = || {
+        inputs_of(&case_1(), |i| {
+            i.set(
+                JointField::Beam(Direction::Y, Side::Right, JointBeamField::Width),
+                "abc",
+            )
+        })
+    };
+    let html = page(unreadable());
+    assert_eq!(
+        beam_switch(&html),
+        [
+            ("X 左".to_string(), true),
+            ("X 右".to_string(), false),
+            ("Y 左".to_string(), false),
+            ("Y 右、直す欄がある".to_string(), false),
+        ]
+    );
+    assert!(
+        !paragraphs(&html).iter().any(|p| p.starts_with("b（mm）")),
+        "{html}"
+    );
+    let pressed = render_path_with(PATH, (unreadable(), y_right));
+    assert_eq!(beam_switch(&pressed), plain(PLACES, 3));
+    assert!(
+        paragraphs(&pressed)
+            .iter()
+            .any(|p| p.starts_with("b（mm）: ")),
+        "{pressed}"
+    );
+    let no_beam = inputs_of(&case_1(), |i| {
+        for place in JointBeamPlace::ALL {
+            i.set(JointField::Presence(place.direction, place.side), "N");
+        }
+    });
+    assert_eq!(
+        beam_switch(&render_path_with(PATH, (no_beam, y_right))),
+        [
+            ("X 左、無し、直す欄がある".to_string(), false),
+            ("X 右、無し".to_string(), false),
+            ("Y 左、無し".to_string(), false),
+            ("Y 右、無し".to_string(), true),
+        ]
+    );
+}
+
+/// 「この梁に写す」は押している梁に写し、その梁を「あり」にする（ページの関数 `copy_case` に押している梁を渡す）
+#[test]
+fn copying_to_the_pressed_beam_makes_it_present() {
+    let list = c_and_noslab();
+    let y_right = JointBeamPlace {
+        direction: Direction::Y,
+        side: Side::Right,
+    };
+    let inputs = copy_case(
+        &case_4_without_beams(),
+        y_right.direction,
+        y_right.side,
+        &item(&list, 2),
+    )
+    .expect("NOSLAB は写せる");
+    let html = render_path_with(PATH, ((list, inputs), y_right));
+    assert_eq!(beam_text(&html, "名称").as_deref(), Some("NOSLAB"));
+    assert_eq!(
+        beam_switch(&html),
+        [
+            ("X 左、無し".to_string(), false),
+            ("X 右、無し".to_string(), false),
+            ("Y 左、無し".to_string(), false),
+            ("Y 右".to_string(), true),
+        ]
+    );
 }
 
 /// 平面図の一まとまりの、図の文字（SVG の `text` を並びの順に空白でつないだもの）。1 行の言葉と数は書体ごとに
@@ -909,15 +1178,371 @@ fn the_plan_of_case_5_draws_only_the_x_left_beam_and_no_y_joint_width() {
     }
 }
 
-/// 読めない欄か範囲の外の欄があれば、図を描かずに「—」
+/// どの数値と文字の欄も空にし、`change` で打った後の欄。梁の有無と上の柱と種類・呼び名の選択は初期値のまま
+fn emptied(change: impl FnOnce(&mut JointInputs)) -> JointInputs {
+    let mut inputs = JointInputs::default();
+    let mut fields = vec![
+        JointField::Name,
+        JointField::Column(ColumnField::Width),
+        JointField::Column(ColumnField::Depth),
+        JointField::Column(ColumnField::Fc),
+    ];
+    for direction in [Direction::X, Direction::Y] {
+        fields.push(JointField::LowerHeight(direction));
+        fields.push(JointField::UpperHeight(direction));
+    }
+    for place in JointBeamPlace::ALL {
+        for field in JointBeamField::ALL {
+            fields.push(JointField::Beam(place.direction, place.side, field));
+        }
+    }
+    for field in fields {
+        inputs.set(field, "");
+    }
+    change(&mut inputs);
+    inputs
+}
+
+/// 平面図の線の開きタグ: 柱の外形と Bj の範囲（`rect`）、梁の帯の辺（`path`）。並びは描いた順
+fn plan_shapes(html: &str) -> Vec<markup::Tag<'_>> {
+    markup::tags(section(html, "平面図（mm）"))
+        .into_iter()
+        .filter(|tag| tag.name == "rect" || tag.name == "path")
+        .collect()
+}
+
+/// `muted` の破線か
+fn dashed_muted(tag: &markup::Tag<'_>) -> bool {
+    tag.get("style")
+        .is_some_and(|style| style.contains("stroke: var(--color-muted)"))
+        && tag.get("stroke-dasharray").is_some()
+}
+
+/// `ink` の実線か
+fn solid_ink(tag: &markup::Tag<'_>) -> bool {
+    tag.get("style")
+        .is_some_and(|style| style.contains("stroke: var(--color-ink)"))
+        && tag.get("stroke-dasharray").is_none()
+}
+
+/// 梁の帯の辺（`path` の「M x y L x y」）の y
+fn path_y(tag: &markup::Tag<'_>) -> f64 {
+    let d = tag.get("d").expect("path の d");
+    let start = d
+        .trim_start_matches('M')
+        .split('L')
+        .next()
+        .expect("始まりの点");
+    start
+        .split_whitespace()
+        .nth(1)
+        .and_then(|y| y.parse().ok())
+        .unwrap_or_else(|| panic!("d「{d}」の y が読めない"))
+}
+
+/// 平面図の文字のうち、字が `text` の `text` の開きタグ
+fn plan_texts<'a>(html: &'a str, text: &str) -> Vec<markup::Tag<'a>> {
+    markup::elements(section(html, "平面図（mm）"), "text")
+        .into_iter()
+        .filter(|element| text_of(element) == text)
+        .map(|element| markup::tags(element).remove(0))
+        .collect()
+}
+
+/// 平面図の読み上げの文言
+fn plan_label(html: &str) -> String {
+    markup::tags(element(section(html, "平面図（mm）"), "figure"))[0]
+        .get("aria-label")
+        .expect("図の読み上げ")
+        .to_string()
+}
+
+/// SVG の座標の字の丸め（小数 2 桁）で、2 つの座標の差と比に生じうる差
+const SVG_ROUNDING: f64 = 0.02;
+
+/// 仮の寸法の注記
+const PROVISIONAL_NOTE: &str = "破線は仮の寸法（柱 900×900、梁の幅 600）";
+
+/// 空の入力: 仮の寸法（柱 900×900、梁の幅 600、ずれ 0）の柱と 4 本の梁を `muted` の破線で描き、注記に仮の寸法。
+/// 寸法の字は「—」で、Bj は描かない。読み上げにも仮の寸法の所を書く
 #[test]
-fn the_plan_is_not_drawn_while_a_field_is_unreadable() {
+fn an_empty_input_draws_the_column_and_four_beams_at_provisional_sizes_dashed() {
+    let html = page(emptied(|_| {}));
+    let shapes = plan_shapes(&html);
+    let [column] = shapes
+        .iter()
+        .filter(|tag| tag.name == "rect")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("rect は柱の外形の 1 つだけ: {}", shapes.len());
+    };
+    assert!(dashed_muted(column), "{:?}", column.attributes);
+    let side: f64 = column
+        .get("width")
+        .and_then(|w| w.parse().ok())
+        .expect("幅");
+    let tall: f64 = column
+        .get("height")
+        .and_then(|h| h.parse().ok())
+        .expect("高さ");
+    assert!(
+        (side - tall).abs() <= SVG_ROUNDING,
+        "柱は 900×900: {side} {tall}"
+    );
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    assert_eq!(bands.len(), 8, "4 本の梁の帯の 2 辺");
+    assert!(bands.iter().all(|tag| dashed_muted(tag)));
+    let width = (path_y(bands[0]) - path_y(bands[1])).abs();
+    assert!(
+        (width - tall * 600.0 / 900.0).abs() <= SVG_ROUNDING,
+        "梁の幅 600、柱 900: {width} {tall}"
+    );
+    let column_centre = column
+        .get("y")
+        .and_then(|y| y.parse::<f64>().ok())
+        .expect("y")
+        + tall / 2.0;
+    let band_centre = (path_y(bands[0]) + path_y(bands[1])) / 2.0;
+    assert!(
+        (band_centre - column_centre).abs() <= SVG_ROUNDING,
+        "ずれ 0 で梁心は柱心: {band_centre} {column_centre}"
+    );
+    let text = plan_text(&html);
+    for line in ["X 左", "X 右", "Y 左", "Y 右", "—×—", "柱 —×—"] {
+        assert!(text.contains(line), "「{line}」が無い: {text}");
+    }
+    for value in ["900", "600", "Bj"] {
+        assert!(!text.contains(value), "「{value}」がある: {text}");
+    }
+    assert!(
+        text_of(section(&html, "平面図（mm）")).contains(PROVISIONAL_NOTE),
+        "{html}"
+    );
+    let label = plan_label(&html);
+    assert!(label.contains("柱 —×—（仮の寸法）"), "{label}");
+    assert!(label.contains("X 左 —×—（仮の寸法）"), "{label}");
+}
+
+/// 一部の欄だけ入れた入力: 入れた柱（1000×800）と、b を入れてずれが空（0）の X の左の梁は `ink` の実線で入れた
+/// 寸法の字。b の空いた梁と、ずれの読めない Y の右の梁は破線で、その寸法の字は「—」
+#[test]
+fn entered_sizes_are_drawn_solid_and_the_provisional_ones_dashed() {
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Column(ColumnField::Width), "1000");
+        inputs.set(JointField::Column(ColumnField::Depth), "800");
+        inputs.set(
+            JointField::Beam(Direction::X, Side::Left, JointBeamField::Width),
+            "500",
+        );
+        inputs.set(
+            JointField::Beam(Direction::Y, Side::Right, JointBeamField::Width),
+            "400",
+        );
+        inputs.set(
+            JointField::Beam(Direction::Y, Side::Right, JointBeamField::Offset),
+            "x",
+        );
+    }));
+    let shapes = plan_shapes(&html);
+    let column = shapes.iter().find(|tag| tag.name == "rect").expect("柱");
+    assert!(solid_ink(column), "{:?}", column.attributes);
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    let solid: Vec<bool> = bands.iter().map(|tag| solid_ink(tag)).collect();
+    let dashed: Vec<bool> = bands.iter().map(|tag| dashed_muted(tag)).collect();
+    // X 左、X 右、Y 左、Y 右の順に 2 辺ずつ
+    assert_eq!(
+        solid,
+        [true, true, false, false, false, false, false, false]
+    );
+    assert_eq!(dashed, [false, false, true, true, true, true, true, true]);
+    let text = plan_text(&html);
+    for line in ["柱 1000×800", "500×—", "400×—", "ずれ —"] {
+        assert!(text.contains(line), "「{line}」が無い: {text}");
+    }
+    assert!(
+        text_of(section(&html, "平面図（mm）")).contains(PROVISIONAL_NOTE),
+        "{html}"
+    );
+    let label = plan_label(&html);
+    assert!(label.contains("柱 1000×800。"), "{label}");
+    assert!(label.contains("X 左 500×—、"), "{label}");
+    assert!(label.contains("Y 右 400×— ずれ —（仮の寸法）"), "{label}");
+}
+
+/// 「無し」の梁は帯を描かず、その側に「無し」（梁の文字と同じ大きさの `muted`）。案 5（X の左の梁だけ）と、空の
+/// 入力で X の右の梁を「無し」にしたもの。読み上げにも「無し」の梁を書く
+#[test]
+fn an_absent_beam_draws_no_band_and_writes_absent_on_its_side() {
+    let html = page(fields_of(&case_5()));
+    let bands = plan_shapes(&html)
+        .into_iter()
+        .filter(|tag| tag.name == "path")
+        .count();
+    assert_eq!(bands, 2, "X の左の梁の帯の 2 辺だけ");
+    let absent = plan_texts(&html, "無し");
+    assert_eq!(absent.len(), 3);
+    let beam = &plan_texts(&html, "X 左 NOSLAB")[0];
+    for tag in &absent {
+        let style = tag.get("style").expect("文字の色");
+        assert!(style.contains("fill: var(--color-muted)"), "{style}");
+        assert_eq!(tag.get("font-size"), beam.get("font-size"));
+    }
+    let label = plan_label(&html);
+    for place in ["X 右 無し", "Y 左 無し", "Y 右 無し"] {
+        assert!(label.contains(place), "「{place}」が無い: {label}");
+    }
+    assert!(
+        !text_of(section(&html, "平面図（mm）")).contains(PROVISIONAL_NOTE),
+        "{html}"
+    );
+
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Presence(Direction::X, Side::Right), "N")
+    }));
+    let bands = plan_shapes(&html)
+        .into_iter()
+        .filter(|tag| tag.name == "path")
+        .count();
+    assert_eq!(bands, 6);
+    assert_eq!(plan_texts(&html, "無し").len(), 1);
+    assert!(plan_label(&html).contains("X 右 無し"));
+}
+
+/// 梁の帯の辺（`path` の「M x y L x y」）の x
+fn path_x(tag: &markup::Tag<'_>) -> f64 {
+    let d = tag.get("d").expect("path の d");
+    d.trim_start_matches('M')
+        .split_whitespace()
+        .next()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or_else(|| panic!("d「{d}」の x が読めない"))
+}
+
+/// 矩形（`rect`）の属性 `name` の数
+fn rect_number(tag: &markup::Tag<'_>, name: &str) -> f64 {
+    tag.get(name)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("rect の {name} が読めない"))
+}
+
+/// 柱の b だけ仮で D を入れた入力（D 800）: 柱の外形は破線で、字は「柱 —×800」
+#[test]
+fn a_provisional_column_b_with_an_entered_depth_writes_a_dash_and_the_depth() {
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Column(ColumnField::Depth), "800")
+    }));
+    let text = plan_text(&html);
+    assert!(text.contains("柱 —×800"), "{text}");
+    let column = plan_shapes(&html)
+        .into_iter()
+        .find(|tag| tag.name == "rect")
+        .expect("柱");
+    assert!(dashed_muted(&column), "{:?}", column.attributes);
+    let [width, height] = [
+        rect_number(&column, "width"),
+        rect_number(&column, "height"),
+    ];
+    assert!(
+        (height - width * 800.0 / 900.0).abs() <= SVG_ROUNDING,
+        "柱は仮の b 900 と D 800: {width} {height}"
+    );
+}
+
+/// 入れた柱（500×500）が仮の梁の幅 600 より小さいとき: 梁の幅を空にした X の左の梁の帯は、柱の面（D 500）の幅に収め、破線
+#[test]
+fn a_provisional_beam_width_does_not_exceed_the_column_face() {
+    let html = page(emptied(|inputs| {
+        inputs.set(JointField::Column(ColumnField::Width), "500");
+        inputs.set(JointField::Column(ColumnField::Depth), "500");
+    }));
+    let shapes = plan_shapes(&html);
+    let column = shapes.iter().find(|tag| tag.name == "rect").expect("柱");
+    assert!(solid_ink(column));
+    let [top, height] = [rect_number(column, "y"), rect_number(column, "height")];
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    for edge in &bands[..2] {
+        assert!(dashed_muted(edge));
+        let y = path_y(edge);
+        assert!(
+            y >= top - SVG_ROUNDING && y <= top + height + SVG_ROUNDING,
+            "帯の辺 {y} が柱の面 {top}〜{} の外",
+            top + height
+        );
+    }
+}
+
+/// 柱の b が範囲の外（仮の 900）で確かめが柱と比べないずれ（Y の右の梁に 2000）: 帯は仮の柱の面（b 900）の中に
+/// 収めて破線にし、ずれの字は入れた値
+#[test]
+fn a_band_outside_a_provisional_column_is_kept_on_its_face_and_dashed() {
+    let html = page(inputs_of(&case_1(), |inputs| {
+        inputs.set(JointField::Column(ColumnField::Width), "0");
+        inputs.set(
+            JointField::Beam(Direction::Y, Side::Right, JointBeamField::Offset),
+            "2000",
+        );
+    }));
+    let shapes = plan_shapes(&html);
+    let column = shapes.iter().find(|tag| tag.name == "rect").expect("柱");
+    let [left, width] = [rect_number(column, "x"), rect_number(column, "width")];
+    let bands: Vec<_> = shapes.iter().filter(|tag| tag.name == "path").collect();
+    assert!(
+        bands[..6].iter().all(|tag| solid_ink(tag)),
+        "ほかの梁は入れた寸法"
+    );
+    for edge in &bands[6..] {
+        assert!(dashed_muted(edge), "{:?}", edge.attributes);
+        let x = path_x(edge);
+        assert!(
+            x >= left - SVG_ROUNDING && x <= left + width + SVG_ROUNDING,
+            "帯の辺 {x} が柱の面 {left}〜{} の外",
+            left + width
+        );
+    }
+    assert!(plan_text(&html).contains("ずれ 2000"));
+}
+
+/// 範囲の外の欄があれば、その寸法は仮の値の破線で描き、Bj の範囲は描かない（柱の b が 0。結果は出さない）
+#[test]
+fn a_size_out_of_range_is_drawn_provisional_without_the_joint_widths() {
     let html = page(inputs_of(&case_1(), |inputs| {
         inputs.set(JointField::Column(ColumnField::Width), "0")
     }));
-    let plan = section(&html, "平面図（mm）");
-    assert!(!plan.contains("<svg"), "{plan}");
-    assert!(text_of(plan).contains('—'), "{plan}");
+    assert_eq!(result_rows(&html), ["X——", "Y——"]);
+    let shapes = plan_shapes(&html);
+    let rects: Vec<_> = shapes.iter().filter(|tag| tag.name == "rect").collect();
+    assert_eq!(rects.len(), 1, "柱の外形だけで、Bj の範囲は無い");
+    assert!(dashed_muted(rects[0]));
+    assert!(
+        shapes
+            .iter()
+            .filter(|tag| tag.name == "path")
+            .all(|tag| solid_ink(tag)),
+        "梁は入れた寸法"
+    );
+    let text = plan_text(&html);
+    assert!(text.contains("柱 —×900"), "{text}");
+    assert!(!text.contains("Bj"), "{text}");
+}
+
+/// 結果が出る入力は今のまま: 柱と梁は `ink` の実線、Bj の範囲は `muted` の破線で、仮の寸法の注記は無い
+#[test]
+fn a_checked_input_draws_entered_lines_and_no_provisional_note() {
+    let html = render_path(PATH);
+    let shapes = plan_shapes(&html);
+    let rects: Vec<_> = shapes.iter().filter(|tag| tag.name == "rect").collect();
+    assert_eq!(rects.len(), 3, "X と Y の Bj の範囲と柱");
+    assert!(rects[..2].iter().all(|tag| dashed_muted(tag)));
+    assert!(solid_ink(rects[2]));
+    assert!(
+        shapes
+            .iter()
+            .filter(|tag| tag.name == "path")
+            .all(|tag| solid_ink(tag))
+    );
+    let plan = text_of(section(&html, "平面図（mm）"));
+    assert!(!plan.contains(PROVISIONAL_NOTE), "{plan}");
+    assert!(plan.contains("破線は Bj の範囲"), "{plan}");
 }
 
 // 柱の Fc の逆算（Issue #304）。候補と「満たす」は計算核の `invert`（「満たす」は `judge` の上限 = 目標値）のまま。

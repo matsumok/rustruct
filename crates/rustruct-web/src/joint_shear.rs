@@ -1,7 +1,7 @@
 //! Tool「柱梁接合部のせん断保証設計」（`/tools/joint-shear`）。言葉は `docs/tools/joint-shear/GLOSSARY.md`、範囲・
-//! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003、
-//! 梁の案から写すことは ADR joint-shear-0004、平面図は ADR joint-shear-0005、逆算の画面は ADR joint-shear-0006、
-//! 計算書は ADR joint-shear-0007。
+//! 向きの組と決定・判定・Qdju ≦ 0 の扱い・偏心の判断は ADR joint-shear-0001、画面の欄の並べ方は ADR joint-shear-0003
+//! と、梁の組の切り替えは ADR joint-shear-0009、梁の案から写すことは ADR joint-shear-0004、平面図は
+//! ADR joint-shear-0005、逆算の画面は ADR joint-shear-0006、計算書は ADR joint-shear-0007。
 //!
 //! 欄を読んで確かめる前の入力（`JointInput`）を作り、確かめは `rustruct-types` の入口 `JointInput::check`、計算と
 //! 判定は `rustruct-calc` の `evaluate` に任せる。ここで決めるのは欄の並びと文字の読み取り、選択の欄の記号、
@@ -9,11 +9,12 @@
 //! 比べ直さない。柱の Fc はサイトの Fc の決まり（[`data::concrete`]）を γ を使わない範囲で読み、18 未満と 120 超は
 //! 知らせて計算を続ける。
 //!
-//! 入力の組は「接合部と柱」「X 方向」「Y 方向」と、梁のある側ごとの「X 方向 左の梁」などの組。梁の有無は方向の組に
-//! 置き、「無し」の側の梁の組は出さない（欄は読まず、値は残す）。h上 の欄は出したまま、上の柱なしでは読まない。結果は
-//! 最後の組の下に、X・Y の検定値と判定の表と、T 形と Qdju ≦ 0 の知らせを置く。区切りの右の列に、方向ごとの途中の値
-//! （[`intermediate`]）を置く。今の入力はブラウザに自動で保存し、開き直すと戻す（[`saved`]）。方向の組の見出しの下に、
-//! 梁のせん断保証設計の案の一覧から梁の欄に写す所を置く（[`copy`]）。区切りの右の列の上に、平面図（[`figure`]。
+//! 入力の組は「接合部と柱」「X 方向」「Y 方向」と「梁」の組。梁の組は切り替え（X 左・X 右・Y 左・Y 右）で押した
+//! 梁（[`JointBeamPlace`]）の欄だけを出し、Sheet の最初の行が梁の有無。「無し」の梁は有無の行だけを出す（欄は読まず、
+//! 値は残す）。h上 の欄は出したまま、上の柱なしでは読まない。結果は梁の組の下に、X・Y の検定値と判定の表と、T 形と
+//! Qdju ≦ 0 の知らせを置く。区切りの右の列に、方向ごとの途中の値（[`intermediate`]）を置く。今の入力はブラウザに自動で
+//! 保存し、開き直すと戻す（[`saved`]）。梁の組の切り替えの下に、梁のせん断保証設計の案の一覧から押している梁の欄に写す
+//! 所を置く（[`copy`]）。区切りの右の列の上に、平面図（[`figure`]。
 //! ADR joint-shear-0005）を置き、途中の値の下に柱の Fc の逆算の節（[`inverse`]。ADR joint-shear-0006）を置く。
 //! 結果の下の「計算書」で、本文を置き換える計算書の層（[`report`]。ADR joint-shear-0007）を開く。
 //!
@@ -67,13 +68,13 @@ use crate::inputs::{
 use crate::list::OpenSlot;
 use crate::list::view::Done;
 use crate::page::Page;
-use crate::table::{
-    Block, Caption, Cell, Column, Columns, Divider, NO_VALUE, Notes, Table, TableColumn,
-};
+use crate::sheet::{Switch, SwitchMark};
+use crate::table::{Block, Caption, Cell, Column, Columns, Divider, Notes, Table, TableColumn};
 use crate::{COLUMN_WIDTH, Route};
-use figure::PlanFigure;
+use figure::{PlanDrawing, PlanFigure, SketchBeam};
 
-/// 欄。並びは入力の組の順: 名称、柱、X 方向（h下・h上、左・右の梁の有無、左の梁、右の梁）、Y 方向
+/// 欄。並びは入力の組の順: 名称、柱、X 方向（h下・h上）、Y 方向、梁ごと（[`JointBeamPlace::ALL`] の順）に有無と
+/// 梁の欄
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JointField {
     /// 接合部の名称
@@ -84,7 +85,7 @@ pub enum JointField {
     LowerHeight(Direction),
     /// 方向の h上
     UpperHeight(Direction),
-    /// 方向の左・右の梁の有無（あり・無し）
+    /// 方向の左・右の梁の有無（あり・無し）。梁の組の Sheet の最初の行
     Presence(Direction, Side),
     /// 方向の左・右の梁の欄
     Beam(Direction, Side, JointBeamField),
@@ -207,8 +208,8 @@ impl JointBeamField {
     }
 }
 
-/// 欄の数: 名称、柱 4、方向ごとに h 2・梁の有無 2・梁 2 本の欄
-const FIELD_COUNT: usize = 1 + 4 + 2 * (2 + 2 + 2 * JointBeamField::ALL.len());
+/// 欄の数: 名称、柱 4、方向ごとに h 2、梁 4 本ごとに有無と梁の欄
+const FIELD_COUNT: usize = 1 + 4 + 2 * 2 + 4 * (1 + JointBeamField::ALL.len());
 
 /// 欄の並び（[`Field::ALL`]）
 const ALL_FIELDS: [JointField; FIELD_COUNT] = all_fields();
@@ -219,28 +220,23 @@ const fn all_fields() -> [JointField; FIELD_COUNT] {
     fields[2] = JointField::Column(ColumnField::Depth);
     fields[3] = JointField::Column(ColumnField::Fc);
     fields[4] = JointField::Column(ColumnField::Upper);
-    let mut at = 5;
-    let directions = [Direction::X, Direction::Y];
-    let sides = [Side::Left, Side::Right];
-    let mut d = 0;
-    while d < directions.len() {
-        let direction = directions[d];
-        fields[at] = JointField::LowerHeight(direction);
-        fields[at + 1] = JointField::UpperHeight(direction);
-        fields[at + 2] = JointField::Presence(direction, Side::Left);
-        fields[at + 3] = JointField::Presence(direction, Side::Right);
-        at += 4;
-        let mut s = 0;
-        while s < sides.len() {
-            let mut f = 0;
-            while f < JointBeamField::ALL.len() {
-                fields[at] = JointField::Beam(direction, sides[s], JointBeamField::ALL[f]);
-                at += 1;
-                f += 1;
-            }
-            s += 1;
+    fields[5] = JointField::LowerHeight(Direction::X);
+    fields[6] = JointField::UpperHeight(Direction::X);
+    fields[7] = JointField::LowerHeight(Direction::Y);
+    fields[8] = JointField::UpperHeight(Direction::Y);
+    let mut at = 9;
+    let mut p = 0;
+    while p < JointBeamPlace::ALL.len() {
+        let JointBeamPlace { direction, side } = JointBeamPlace::ALL[p];
+        fields[at] = JointField::Presence(direction, side);
+        at += 1;
+        let mut f = 0;
+        while f < JointBeamField::ALL.len() {
+            fields[at] = JointField::Beam(direction, side, JointBeamField::ALL[f]);
+            at += 1;
+            f += 1;
         }
-        d += 1;
+        p += 1;
     }
     fields
 }
@@ -333,6 +329,8 @@ pub struct JointOutcome {
     joint: Option<CheckedJoint>,
     /// 読む欄の字をどれも値に読めた入力（範囲の外の値を含みうる）。ブラウザに保存するのはこのときだけ
     input: Option<JointInput>,
+    /// 平面図に描くもの。結果があれば計算核の配置、無ければ確かめる前の入力から仮の寸法を入れて（[`plan_drawing`]）
+    plan: PlanDrawing,
 }
 
 impl JointOutcome {
@@ -350,12 +348,19 @@ impl JointOutcome {
         let record = reading.finish();
         let joint = checked.ok().filter(|_| !record.has_reasons());
         let evaluation = joint.as_ref().map(evaluate);
+        let plan = plan_drawing(&input, &record, evaluation.as_ref());
         Self {
             record,
             evaluation,
             joint,
             input: read,
+            plan,
         }
+    }
+
+    /// 平面図に描くもの。読めない欄か範囲の外の欄があっても、いつもある
+    fn plan_drawing(&self) -> &PlanDrawing {
+        &self.plan
     }
 
     /// 確かめた入力。読めない欄か範囲の外の欄があれば無し
@@ -443,6 +448,46 @@ fn read_input(inputs: &JointInputs, reading: &mut Reading<'_, JointField>) -> Jo
         x,
         y,
     }
+}
+
+/// 平面図に描くもの（ADR joint-shear-0005）。結果があれば計算核の配置。無ければ、確かめる前の入力 `input` の柱の
+/// b・D と「あり」の梁から作り、`record` で理由のある欄（読めない欄と範囲の外の欄）の寸法は仮の寸法にする
+fn plan_drawing(
+    input: &JointInput,
+    record: &InputRecord<JointField>,
+    evaluation: Option<&Evaluation>,
+) -> PlanDrawing {
+    if let Some(evaluation) = evaluation {
+        return PlanDrawing::of_core(evaluation.plan());
+    }
+    let entered = |field: JointField, value: Length| (!record.refused(field)).then_some(value);
+    let beams = JointBeamPlace::ALL
+        .into_iter()
+        .filter_map(|place| {
+            let direction = match place.direction {
+                Direction::X => &input.x,
+                Direction::Y => &input.y,
+            };
+            let entry = match place.side {
+                Side::Left => &direction.left,
+                Side::Right => &direction.right,
+            };
+            let beam = &entry.beam;
+            entry.present.then(|| SketchBeam {
+                direction: place.direction,
+                side: place.side,
+                name: beam.name.clone(),
+                b: entered(place.field(JointBeamField::Width), beam.b),
+                depth: entered(place.field(JointBeamField::Depth), beam.flexure.depth),
+                offset: entered(place.field(JointBeamField::Offset), beam.offset),
+            })
+        })
+        .collect();
+    PlanDrawing::sketched(
+        entered(JointField::Column(ColumnField::Width), input.column.b),
+        entered(JointField::Column(ColumnField::Depth), input.column.depth),
+        beams,
+    )
 }
 
 /// 長さの欄（mm）
@@ -561,7 +606,7 @@ pub fn joint_inputs_of(input: &JointInput) -> Result<JointInputs, JointUnopenabl
                 presence(entry.present),
             );
             let beam = &entry.beam;
-            let place = BeamPlace { direction, side };
+            let place = JointBeamPlace { direction, side };
             for (field, text) in place.texts(&beam.name, beam.b, &beam.flexure, beam.span)? {
                 inputs.set(field, text);
             }
@@ -574,17 +619,72 @@ pub fn joint_inputs_of(input: &JointInput) -> Result<JointInputs, JointUnopenabl
     Ok(inputs)
 }
 
-/// 梁の置き場（方向と側）
+/// 梁の置き場（方向と側）。梁の組の切り替えの 1 つで、押している梁（既定は X 左）。押している梁は保存しない。
+/// 描く前に根の context にあれば（テストの `render_path_with`）、その梁を押して始める
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct BeamPlace {
-    direction: Direction,
-    side: Side,
+pub struct JointBeamPlace {
+    pub direction: Direction,
+    pub side: Side,
 }
 
-impl BeamPlace {
+impl JointBeamPlace {
+    /// 切り替えの並び: X 左、X 右、Y 左、Y 右
+    pub const ALL: [Self; 4] = [
+        Self::new(Direction::X, Side::Left),
+        Self::new(Direction::X, Side::Right),
+        Self::new(Direction::Y, Side::Left),
+        Self::new(Direction::Y, Side::Right),
+    ];
+
+    const fn new(direction: Direction, side: Side) -> Self {
+        Self { direction, side }
+    }
+
+    /// 切り替えの名（「X 左」）
+    fn name(self) -> &'static str {
+        match (self.direction, self.side) {
+            (Direction::X, Side::Left) => "X 左",
+            (Direction::X, Side::Right) => "X 右",
+            (Direction::Y, Side::Left) => "Y 左",
+            (Direction::Y, Side::Right) => "Y 右",
+        }
+    }
+
+    /// この梁の有無の欄
+    fn presence(self) -> JointField {
+        JointField::Presence(self.direction, self.side)
+    }
+
     /// この梁の欄
     fn field(self, field: JointBeamField) -> JointField {
         JointField::Beam(self.direction, self.side, field)
+    }
+
+    /// この梁の有無の欄と梁の欄。並びは欄の並び（[`Field::ALL`]）の順
+    fn fields(self) -> impl Iterator<Item = JointField> {
+        std::iter::once(self.presence()).chain(JointBeamField::ALL.map(|field| self.field(field)))
+    }
+
+    /// 梁の組の Sheet の行: 有無の行（1 欄。2 組の行の幅で、空いた組は `fill`）、梁が「あり」なら続けて梁の欄の行
+    fn rows(self, present: bool) -> Vec<Row<JointField>> {
+        use JointBeamField as B;
+        let pair = |a, b| Row::Fields(vec![self.field(a), self.field(b)]);
+        let mut rows = vec![Row::Fields(vec![self.presence()])];
+        if present {
+            rows.extend([
+                Row::Wide(self.field(B::Name)),
+                pair(B::Width, B::Depth),
+                pair(B::MainKind, B::MainBar),
+                pair(B::TopFirst, B::TopSecond),
+                pair(B::BottomFirst, B::BottomSecond),
+                pair(B::Dt1Top, B::Dt1Bottom),
+                pair(B::SlabKind, B::SlabBar),
+                pair(B::SlabLayers, B::SlabSpacing),
+                pair(B::SlabWidth, B::SlabSd),
+                pair(B::Span, B::Offset),
+            ]);
+        }
+        rows
     }
 
     /// この梁の、ずれを除く欄と字: 名称 `name`、b、曲げの欄の組（D・主筋・dt1・スラブ筋）、L。数は
@@ -651,26 +751,31 @@ impl BeamPlace {
     }
 }
 
+/// 押している梁を、描く前に根の context に置く（テストの `render_path_with`）
+#[cfg(not(target_arch = "wasm32"))]
+impl crate::RootContexts for JointBeamPlace {
+    fn provide(self, dom: &VirtualDom) {
+        dom.provide_root_context(self);
+    }
+}
+
 /// 検定値の書き方。丸めは `rounding::RATIO`（小数 3 桁に +∞ の向きへ切り上げ。梁と同じ規則）
 fn ratio_text(ratio: f64) -> String {
     fixed(rounding::RATIO.apply(ratio), 3)
 }
 
-/// 入力の組: 見出し（部位の組だけ）、Sheet の行、注記、梁の案から写す方向
+/// 梁の組の外の入力の組: 見出し（部位の組だけ）、Sheet の行、注記
 #[derive(Debug, Clone, PartialEq)]
 struct Group {
     /// 組の上に置く見出し。接合部と柱の組には置かない
     caption: Option<String>,
     rows: Vec<Row<JointField>>,
     notes: Vec<String>,
-    /// 見出しと Sheet の間に「梁の案から写す」（[`copy::CaseCopy`]）を置く方向。方向の組だけ
-    copy: Option<Direction>,
 }
 
-/// 入力の組を画面の並びに。接合部と柱、X 方向、X 方向の梁のある側の梁、Y 方向、Y 方向の梁。方向の組は見出しの下に
-/// 梁の案から写す所を置く（ADR joint-shear-0004）。「無し」の側では梁の組を出さない。h上 の欄はいつも出し、上の柱
-/// なしでは読まないことを注記で言う（梁の σwy の欄と同じ出し方。ADR joint-shear-0003）
-fn groups(inputs: &JointInputs) -> Vec<Group> {
+/// 梁の組の外の入力の組を画面の並びに。接合部と柱、X 方向、Y 方向（梁の組はこの下。[`BeamGroup`]）。h上 の欄は
+/// いつも出し、上の柱なしでは読まないことを注記で言う（梁の σwy の欄と同じ出し方。ADR joint-shear-0003）
+fn groups() -> Vec<Group> {
     let pair = |a, b| Row::Fields(vec![a, b]);
     let mut groups = vec![Group {
         caption: None,
@@ -689,81 +794,55 @@ fn groups(inputs: &JointInputs) -> Vec<Group> {
             "柱の b は X 方向、D は Y 方向の寸法".into(),
             "Fc は下の柱の Fc を入れる".into(),
         ],
-        copy: None,
     }];
     for direction in [Direction::X, Direction::Y] {
-        let name = direction_name(direction);
-        let crossing = match direction {
-            Direction::X => "Y",
-            Direction::Y => "X",
-        };
-        let mut notes = vec![
-            "h下 は下の柱、h上 は上の柱の階高".to_string(),
-            "h上 は上の柱があるときだけ使う".to_string(),
-            format!("左の梁は {name} の小さい側、右の梁は大きい側"),
-            format!("ずれは梁心の柱心からのずれ。+{crossing} の向きを正"),
-        ];
-        if direction == Direction::X {
-            notes.extend(
-                [
-                    "dt1 は縁から 1 段目の主筋の中心まで",
-                    "段数・間隔・有効幅・sd はスラブ筋。有効幅は梁の両側の合計",
-                    "sd は上端の縁からスラブ筋の重心まで",
-                    "L は内法長さ",
-                ]
-                .map(String::from),
-            );
-        }
         groups.push(Group {
-            caption: Some(format!("{name} 方向")),
-            rows: vec![
-                pair(
-                    JointField::LowerHeight(direction),
-                    JointField::UpperHeight(direction),
-                ),
-                pair(
-                    JointField::Presence(direction, Side::Left),
-                    JointField::Presence(direction, Side::Right),
-                ),
+            caption: Some(format!("{} 方向", direction_name(direction))),
+            rows: vec![pair(
+                JointField::LowerHeight(direction),
+                JointField::UpperHeight(direction),
+            )],
+            notes: vec![
+                "h下 は下の柱、h上 は上の柱の階高".to_string(),
+                "h上 は上の柱があるときだけ使う".to_string(),
             ],
-            notes,
-            copy: Some(direction),
         });
-        for side in [Side::Left, Side::Right] {
-            if inputs.choice(JointField::Presence(direction, side)) != PRESENT {
-                continue;
-            }
-            groups.push(Group {
-                caption: Some(format!("{name} 方向 {}", side_name(side))),
-                rows: beam_rows(direction, side),
-                notes: Vec::new(),
-                copy: None,
-            });
-        }
     }
     groups
 }
 
-/// 梁の組の Sheet の行
-fn beam_rows(direction: Direction, side: Side) -> Vec<Row<JointField>> {
-    use JointBeamField as B;
-    let field = |field| JointField::Beam(direction, side, field);
-    let pair = |a, b| Row::Fields(vec![field(a), field(b)]);
-    vec![
-        Row::Wide(field(B::Name)),
-        pair(B::Width, B::Depth),
-        pair(B::MainKind, B::MainBar),
-        pair(B::TopFirst, B::TopSecond),
-        pair(B::BottomFirst, B::BottomSecond),
-        pair(B::Dt1Top, B::Dt1Bottom),
-        pair(B::SlabKind, B::SlabBar),
-        pair(B::SlabLayers, B::SlabSpacing),
-        pair(B::SlabWidth, B::SlabSd),
-        pair(B::Span, B::Offset),
-    ]
+/// 梁の組の注記。「無し」の梁は左右の言い方だけ
+fn beam_notes(present: bool) -> Vec<String> {
+    let mut notes = vec!["左の梁は X・Y の小さい側、右の梁は大きい側"];
+    if present {
+        notes.extend([
+            "ずれは梁心の柱心からのずれ。X の梁は +Y、Y の梁は +X の向きを正",
+            "dt1 は縁から 1 段目の主筋の中心まで",
+            "段数・間隔・有効幅・sd はスラブ筋。有効幅は梁の両側の合計",
+            "sd は上端の縁からスラブ筋の重心まで",
+            "L は内法長さ",
+        ]);
+    }
+    notes.into_iter().map(String::from).collect()
 }
 
-/// `/tools/joint-shear`。左の列に入力の組を並べて最後の組の下に結果（X・Y の検定値と判定）と「計算書」のボタンを置き、区切りの右の列に
+/// 梁の組の切り替えの印。「無し」の梁に「無し」、押していない梁で有無か梁の欄にわけがあれば `ng` の点（読み上げは
+/// 「直す欄がある」。読めない欄も範囲の外の欄も）。並びは [`JointBeamPlace::ALL`] の順
+fn beam_marks(
+    inputs: &JointInputs,
+    record: &InputRecord<JointField>,
+    pressed: JointBeamPlace,
+) -> Vec<SwitchMark> {
+    JointBeamPlace::ALL
+        .map(|place| SwitchMark {
+            note: (inputs.choice(place.presence()) != PRESENT).then_some("無し"),
+            ng: (place != pressed && place.fields().any(|field| record.flagged(field)))
+                .then_some("直す欄がある"),
+        })
+        .to_vec()
+}
+
+/// `/tools/joint-shear`。左の列に入力の組を並べて梁の組（[`BeamGroup`]）の下に結果（X・Y の検定値と判定）と「計算書」のボタンを置き、区切りの右の列に
 /// 平面図と方向ごとの途中の値と逆算の節（[`inverse`]）を置く（iPad・PC は 2 列、スマホは縦に積む。`docs/design/README.md`「ツール画面の約束」）。
 /// 計算書の層（[`report`]）を開いている間は、本文の代わりに層を描く。
 /// 入力を読むのは入力が変わったときの 1 回だけ。
@@ -787,6 +866,8 @@ pub(crate) fn JointShearPage() -> Element {
             .unwrap_or_default()
     });
     let outcome = use_memo(move || JointOutcome::from_inputs(&inputs.read()));
+    let pressed =
+        use_signal(|| try_consume_context::<JointBeamPlace>().unwrap_or(JointBeamPlace::ALL[0]));
     saved::use_saved_input(inputs, outcome, opening.is_some());
     let opened = use_signal(|| opening.as_ref().map(|(_, opened)| opened.clone()));
     let mut done = use_signal(|| None::<Done>);
@@ -810,8 +891,6 @@ pub(crate) fn JointShearPage() -> Element {
         return layer;
     }
     let record = outcome.read().record.clone();
-    let groups = groups(&inputs.read());
-    let last = groups.len() - 1;
     rsx! {
         Page {
             route: Route::ToolsJointShear {},
@@ -823,14 +902,13 @@ pub(crate) fn JointShearPage() -> Element {
             },
             Columns {
                 Column {
-                    for (at , group) in groups.into_iter().enumerate() {
-                        GroupSheet { inputs, group, record: record.clone(),
-                            if at == last {
-                                ResultBlock { outcome: outcome() }
-                                list::JointButtons { outcome, signals }
-                                report::ReportOpener { layer: report, why_not: outcome.read().why_not("開けない") }
-                            }
-                        }
+                    for group in groups() {
+                        GroupSheet { inputs, group, record: record.clone() }
+                    }
+                    BeamGroup { inputs, pressed, record,
+                        ResultBlock { outcome: outcome() }
+                        list::JointButtons { outcome, signals }
+                        report::ReportOpener { layer: report, why_not: outcome.read().why_not("開けない") }
                     }
                 }
                 Divider {}
@@ -844,15 +922,13 @@ pub(crate) fn JointShearPage() -> Element {
     }
 }
 
-/// 入力の組 1 つ。部位の組（見出しのあるもの）は組の上に見出しを置く（`docs/design/README.md`「ツール画面の約束」）。
-/// 方向の組は見出しの下に `space-2` 空けて梁の案から写す所を置き、その下に `space-4` 空けて Sheet を置く（写す所の
-/// 選ぶ欄とボタンを 1 つのまとまりに読ませ、方向の Sheet と分ける）。`children` は組の下の結果
+/// 梁の組の外の入力の組 1 つ。部位の組（見出しのあるもの）は組の上に見出しを置く（`docs/design/README.md`
+/// 「ツール画面の約束」）
 #[component]
 fn GroupSheet(
     inputs: Signal<JointInputs>,
     group: Group,
     record: InputRecord<JointField>,
-    children: Element,
 ) -> Element {
     let sheet = rsx! {
         InputGroup {
@@ -860,25 +936,60 @@ fn GroupSheet(
             notes: group.notes,
             layout: Layout::RowHeads(group.rows),
             record,
-            {children}
         }
     };
     match group.caption {
         Some(caption) => rsx! {
             Block {
                 Caption { {caption} }
-                match group.copy {
-                    Some(direction) => rsx! {
-                        div { class: "flex flex-col gap-4",
-                            copy::CaseCopy { inputs, direction }
-                            {sheet}
-                        }
-                    },
-                    None => sheet,
-                }
+                {sheet}
             }
         },
         None => sheet,
+    }
+}
+
+/// 梁の組（ADR joint-shear-0009）。見出し「梁」の下に、切り替え X 左・X 右・Y 左・Y 右（Kirchhoff 板の材料と同じ
+/// [`Switch`]。印は [`beam_marks`]）、`space-2` 空けて押している梁に梁の案から写す所（[`copy::CaseCopy`]）、
+/// `space-4` 空けて押している梁の Sheet（[`JointBeamPlace::rows`]。写す所の選ぶ欄とボタンを 1 つのまとまりに読ませ、
+/// Sheet と分ける）。写す所が無ければ（SSG）切り替えと Sheet の間は `space-2`。読めない欄の理由はこの Sheet の欄の
+/// ものだけを出し、押していない梁の理由は切り替えの印で知らせる。`children` は組の下の結果
+#[component]
+fn BeamGroup(
+    inputs: Signal<JointInputs>,
+    pressed: Signal<JointBeamPlace>,
+    record: InputRecord<JointField>,
+    children: Element,
+) -> Element {
+    let mut pressed = pressed;
+    let place = pressed();
+    let present = inputs.read().choice(place.presence()) == PRESENT;
+    let marks = beam_marks(&inputs.read(), &record, place);
+    rsx! {
+        Block {
+            Caption { "梁" }
+            div { class: "flex flex-col gap-2",
+                Switch {
+                    label: "梁",
+                    names: JointBeamPlace::ALL.map(JointBeamPlace::name).to_vec(),
+                    pressed: JointBeamPlace::ALL.iter().position(|p| *p == place).expect("梁は ALL に載る"),
+                    symbols: false,
+                    onpress: move |index: usize| pressed.set(JointBeamPlace::ALL[index]),
+                    marks,
+                }
+                div { class: "flex flex-col gap-4",
+                    copy::CaseCopy { inputs, place }
+                    InputGroup {
+                        inputs,
+                        notes: beam_notes(present),
+                        layout: Layout::RowHeads(place.rows(present)),
+                        pairs: 2,
+                        record,
+                        {children}
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -956,40 +1067,24 @@ fn ResultBlock(outcome: JointOutcome) -> Element {
 /// 画面の平面図の高さの上限。幅の 1 単位と同じにして、図を 1 単位の正方形に収める（ADR joint-shear-0005）
 const PLAN_HEIGHT: f64 = COLUMN_WIDTH;
 
-/// 平面図の注記。画面と計算書の入力の節で同じ
-const PLAN_NOTES: [&str; 3] = [
-    "柱と梁の寸法は b×D",
-    "破線は Bj の範囲。X 方向は上下、Y 方向は左右の破線の間",
-    "梁の長さは実際の長さでない",
-];
-
-/// 平面図。見出し「平面図（mm）」の下に図と注記（[`PLAN_NOTES`]）。読めない欄か範囲の外の欄があれば、図を描かずに「—」（Bj の範囲は
-/// 計算核の値なので、読めた柱と梁だけを描くことはしない。ADR joint-shear-0005）
+/// 平面図。見出し「平面図（mm）」の下に図と注記。読めない欄か範囲の外の欄があっても、その寸法を仮の寸法にして
+/// いつも描き、Bj の範囲は結果があるときだけ（ADR joint-shear-0005）
 #[component]
 fn PlanBlock(outcome: JointOutcome) -> Element {
-    let figure = outcome
-        .evaluation()
-        .map(|evaluation| PlanFigure::within(evaluation.plan(), PLAN_HEIGHT));
+    let figure = PlanFigure::within(outcome.plan_drawing(), PLAN_HEIGHT);
     rsx! {
         Block {
             Caption { "平面図（mm）" }
-            match figure {
-                Some(figure) => rsx! {
-                    figure {
-                        class: "w-fit",
-                        role: "img",
-                        "aria-label": figure.label,
-                        dangerous_inner_html: chart::svg(&figure.scene),
-                    }
-                    Notes {
-                        for note in PLAN_NOTES {
-                            li { {note} }
-                        }
-                    }
-                },
-                None => rsx! {
-                    p { class: "font-mono text-num", {NO_VALUE} }
-                },
+            figure {
+                class: "w-fit",
+                role: "img",
+                "aria-label": figure.label,
+                dangerous_inner_html: chart::svg(&figure.scene),
+            }
+            Notes {
+                for note in figure.notes {
+                    li { {note} }
+                }
             }
         }
     }
