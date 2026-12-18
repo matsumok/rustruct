@@ -130,11 +130,11 @@ pub use joint_shear::render_joint_list_report;
 #[cfg(not(target_arch = "wasm32"))]
 pub use joint_shear::render_joint_report;
 pub use joint_shear::{
-    JOINT_INPUT_KEY, JOINT_LIST_KEY, JointBeamField, JointField, JointInputs, JointInverseField,
-    JointInverseInputs, JointInverseOutcome, JointInverseState, JointListState, JointNotOpenable,
-    JointOpened, JointOutcome, JointScreen, JointUnopenable, add_joint, copy_case, joint_inputs_of,
-    joint_restored_inputs, joint_saved_json, open_joint, rewrite_joint, step_joint,
-    take_joint_candidate,
+    JOINT_INPUT_KEY, JOINT_LIST_KEY, JointBeamField, JointBeamPlace, JointField, JointInputs,
+    JointInverseField, JointInverseInputs, JointInverseOutcome, JointInverseState, JointListState,
+    JointNotOpenable, JointOpened, JointOutcome, JointScreen, JointUnopenable, add_joint,
+    copy_case, joint_inputs_of, joint_restored_inputs, joint_saved_json, open_joint, rewrite_joint,
+    step_joint, take_joint_candidate,
 };
 pub use kirchhoff_plate::{
     InputField, MAXIMUM_ROWS, Material, MaximumRow, PlateFigure, PlateInputs, PlateOutcome,
