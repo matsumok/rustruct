@@ -18,6 +18,7 @@
 mod band;
 mod finite_element;
 mod frame;
+pub mod rounding;
 mod series;
 mod solver;
 mod support_type;

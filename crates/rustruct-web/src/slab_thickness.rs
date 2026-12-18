@@ -9,13 +9,14 @@ use dioxus::prelude::*;
 use numerus::fixed;
 use rustruct_calc::slab_thickness::{
     Conditions, CriteriaSet, Criterion, Evaluation, InvalidInput, SharedValues, Spans, check,
-    evaluate, shared_values,
+    evaluate, rounding, shared_values,
 };
 
 mod figure;
 
 pub use figure::{SlabCurves, SlabFigure};
 use rustruct_types::quantity::{AreaLoad, Length};
+use rustruct_types::rounding::Rounding;
 
 use crate::Route;
 use crate::chart::{self, PointTerm, PointValue, PointedFigure, Pointer, use_pointer};
@@ -265,8 +266,16 @@ impl SharedRow {
             },
             Some(v) => Self {
                 young_modulus: Some(young_modulus(v.young_modulus)),
-                rc_unit_weight: Some(fixed(v.rc_unit_weight.as_kn_per_m3(), 1)),
-                wp: Some(fixed(v.wp.as_n_per_m2(), 0)),
+                rc_unit_weight: Some(rounded(
+                    v.rc_unit_weight.as_kn_per_m3(),
+                    rounding::RC_UNIT_WEIGHT,
+                    rounding::RC_UNIT_WEIGHT_PLACES,
+                )),
+                wp: Some(rounded(
+                    v.wp.as_n_per_m2(),
+                    rounding::WP,
+                    rounding::WP_PLACES,
+                )),
             },
         }
     }
@@ -285,12 +294,16 @@ impl PointRow {
                 allowable_deflection: None,
             };
         };
-        let mm = |l: Length| fixed(l.as_mm(), 2);
+        let mm = |l: Length| rounded(l.as_mm(), rounding::DEFLECTION, rounding::DEFLECTION_PLACES);
         Self {
             required_thickness: Some(thickness_text(ev.required_thickness)),
             governing: Some(criterion_name(ev.governing).into()),
             short_span: Some(span_text(ev.short_span)),
-            aspect_ratio: Some(fixed(ev.aspect_ratio, 2)),
+            aspect_ratio: Some(rounded(
+                ev.aspect_ratio,
+                rounding::ASPECT_RATIO,
+                rounding::ASPECT_RATIO_PLACES,
+            )),
             elastic_deflection: Some(mm(ev.elastic_deflection)),
             amplified_deflection: Some(mm(ev.amplified_deflection)),
             allowable_deflection: ev.allowable_deflection.map(mm),
@@ -298,14 +311,23 @@ impl PointRow {
     }
 }
 
-/// 必要スラブ厚の書き方（mm、小数 1 桁）。結果の表と点の値の行が使う
+/// 必要スラブ厚の書き方（mm、計算核の [`rounding::THICKNESS`]）。結果の表と点の値の行が使う
 fn thickness_text(thickness: Length) -> String {
-    fixed(thickness.as_mm(), 1)
+    rounded(
+        thickness.as_mm(),
+        rounding::THICKNESS,
+        rounding::THICKNESS_PLACES,
+    )
 }
 
-/// スパンの書き方（m、小数 2 桁）。結果の表の lx と点の値の行の Lx・Ly が使う
+/// スパンの書き方（m、計算核の [`rounding::SPAN`]）。結果の表の lx と点の値の行の Lx・Ly が使う
 fn span_text(span: Length) -> String {
-    fixed(span.as_m(), 2)
+    rounded(span.as_m(), rounding::SPAN, rounding::SPAN_PLACES)
+}
+
+/// `rule` で丸めた値を、その規則の小数 `places` 桁で書く
+fn rounded(value: f64, rule: Rounding, places: u32) -> String {
+    fixed(rule.apply(value), places)
 }
 
 /// 決定条件の呼び名
