@@ -57,6 +57,7 @@ rustruct は、構造計算のツール（Tools）、材料や規格の値（Dat
 ## 文字
 
 - 和文は IBM Plex Sans JP、数字・パス・サイト名は IBM Plex Mono（Google Fonts から配信）。
+- 「′」（U+2032。「Tu′」）だけは欧文の IBM Plex Sans で描く。IBM Plex Sans JP はこの字を全角で持ち、後ろに広い空きが出る。書体は Google Fonts の `text=` でこの 1 字だけを読み、`--font-sans` の並びの先頭に置く（tokens の `glyphs`）。ほかの字と和文の約物の詰めは変えない。印刷も同じ（ADR site-0031）。
 - 見出しの太さは 300。太字（500）は `heading` と `wordmark` だけ。
 - 数値は必ず `num`（等幅）で右揃え。単位は数字に付けず、表の名前か列の見出しに括弧で書く（「γ（kN/m³）」。ADR site-0006）。量ごとの最大とその位置の表だけは、行の名前に書く（「表」。ADR site-0006）。
 - Notes と説明書の本文だけ `prose`（15px / 28px）。ほかの本文は `body`。

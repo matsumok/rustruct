@@ -373,6 +373,10 @@ fn head_links_the_fonts_and_the_stylesheet() {
         head.contains("fonts.googleapis.com"),
         "フォントの読込が head に無い: {head}"
     );
+    assert!(
+        head.contains("family=IBM+Plex+Sans:wght@300;400;500&amp;text=%E2%80%B2"),
+        "′ だけを欧文で描く書体の読込が head に無い: {head}"
+    );
 }
 
 #[test]

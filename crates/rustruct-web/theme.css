@@ -69,7 +69,7 @@
   /* 書体: font-sans / font-mono */
   --font-serif: initial;
   --font-mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
-  --font-sans: "IBM Plex Sans JP", "Hiragino Sans", "BIZ UDPGothic", sans-serif;
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans JP", "Hiragino Sans", "BIZ UDPGothic", sans-serif;
 
   /* 文字: 役割ごとに大きさ・行送り・太さ・字間の組。text-body のように使う */
   --text-*: initial;
